@@ -25,10 +25,12 @@ Older commit IDs, paths and Actions runs can predate the current history.
 2. Read the nearest scoped instructions, choose one outcome below or use the assigned
    task, and state what would prove it. Follow the [PR workflow](git-workflow.md).
    Keep user changes intact. A missing ignored directory is normal in a fresh clone.
-3. For documentation, run `python3 tools/check_foundation.py`. For builds, start with
+3. For documentation, run `python3 tools/check_foundation.py`. For Apple builds, start with
    `python3 tools/bootstrap.py --check`, then follow [building](building.md).
    Use [testing](testing.md) to select the relevant checks. Keep toolchain downloads
    explicit and use `GOTOOLCHAIN=local` for Go.
+   For Linux work, start with the [memory fixture proposal](linux-port.md#first-experiment).
+   It needs no game files, Go toolchain or graphics SDK.
 
 ## What has been demonstrated
 
@@ -39,6 +41,7 @@ Older commit IDs, paths and Actions runs can predate the current history.
 | Execution, boot and play | [Mac playtest](../reviews/0006-p3d-boot-runtime.md) reached songs and saves. [iOS testing](../reviews/0014-ios-port.md) and [later controls](../reviews/0015-menus-and-cleanup.md) include iPad and iPhone play. [Setup](../reviews/0020-launcher-and-ios-boot-fixes.md) and [native settings](../reviews/0021-ios-settings-and-iphone-duo.md) have separate user reports. |
 | Device evidence | An Xcode 27.2 build was installed on an iPhone Duo in October. No gameplay or fold transition on that hardware was reported. Check the [device matrix](ios-device-checklist.md). |
 | Automation | [CI](testing.md#ci) exercises game-free fixtures and relaxes selected real-time deadlines. [Release](release-process.md) builds and scans the launcher. Neither runs the game. |
+| Linux x86-64 | [Nobara inventory and tool builds](linux-port.md#evidence-and-limits) only. The three tools were cross-compiled on macOS. Linux execution, game compilation, linking, boot and play remain unverified. |
 | P5D | Package metadata only. Start with independent plaintext validation and a separate executable profile. Never reuse P3D addresses or claims of compatibility. |
 
 The last changes before this review fixed the iOS graphics build after SDK changes,

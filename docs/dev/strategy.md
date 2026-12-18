@@ -8,6 +8,10 @@ and verifying individual instructions or services. P5D needs an independent
 profile. Read the [current review and next tasks](agent-handoff.md), then the
 [architecture](architecture.md) and [testing guide](testing.md).
 
+The [Linux proposal](linux-port.md) targets x86-64 with a developer CLI first.
+Validate the memory model and Vulkan presentation separately before attempting
+full boot. The Apple builds remain the gameplay baseline.
+
 The original slice plan below is historical. [Decision 0002](../decisions/0002-full-macos-before-ios.md)
 moved full macOS execution ahead of iOS. The [early boot trap](../../archive/docs/full-macos-status.md)
 was superseded by [playable macOS](../reviews/0006-p3d-boot-runtime.md) and the
