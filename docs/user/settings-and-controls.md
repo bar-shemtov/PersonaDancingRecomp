@@ -19,7 +19,8 @@ A malformed file is reported and ignored (and never overwritten). Per-run overri
 `PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR` and `PS4_SAVEDATA_DIR`.
 
 **Opening the settings menu.** macOS: F1 (Esc asks to quit). Controller: hold L3+R3 for one second.
-Touch: during a song, long-press the pause button at the top centre (a tap pauses the game);
+Touch: during a song, long-press the pause button at the top centre, or beside the fold on a partly folded
+iPhone Duo (a tap pauses the game);
 elsewhere hold two fingers still for one second. The game sees no input while the menu is open.
 
 **Keyboard** (remappable): arrows or WASD for the d-pad; Space, Return, K or Z for Cross; L, O or X

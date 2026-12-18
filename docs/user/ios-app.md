@@ -51,6 +51,7 @@ visible in the Files app under the app's name.
 
 The app supports iPhone Duo: opening or closing the device moves the game to the other display and resizes
 it while it keeps running; the picture stays clear of the camera and, when the device is partly folded, of
-the fold. The inner display ignores the app's landscape-only setting, so the game can appear in portrait
+the fold. When the fold runs down the middle of the picture, the pause button moves just to its right.
+A finger that stays on the screen while you fold or rotate keeps what it was doing. The inner display ignores the app's landscape-only setting, so the game can appear in portrait
 there, letterboxed. The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
 Not yet checked on a real iPhone Duo; details for developers: [iOS app internals](../dev/ios-app-internals.md).

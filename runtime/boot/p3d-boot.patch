@@ -7407,10 +7407,10 @@ index 0000000..2ee2959
 +#endif // PS4_CONFIG_H
 diff --git a/pkg/runtime/core/ps4_game_mouse.c b/pkg/runtime/core/ps4_game_mouse.c
 new file mode 100644
-index 0000000..2f97cbf
+index 0000000..21ee8a9
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_game_mouse.c
-@@ -0,0 +1,759 @@
+@@ -0,0 +1,810 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host mouse for the game's own menus (see ps4_game_mouse.h).
 +#include "ps4_game_mouse.h"
@@ -7440,6 +7440,15 @@ index 0000000..2f97cbf
 +// The image area as fractions of the view (ps4_game_mouse_set_image_area), packed as four 16-bit fixed-point
 +// values x, y, w, h (0..65535 = 0..1) so that a reader never sees half of an update. 0 = the whole view.
 +static _Atomic uint64_t g_image_area;
++static _Atomic float g_pause_shift; // ps4_game_mouse_set_pause_shift
++
++void ps4_game_mouse_set_pause_shift(float layout_units) {
++    atomic_store(&g_pause_shift, isfinite(layout_units) ? layout_units : 0.f);
++}
++
++float ps4_game_mouse_pause_shift(void) {
++    return atomic_load(&g_pause_shift);
++}
 +
 +int ps4_game_mouse_set_image_area(float x, float y, float w, float h) {
 +    if (!(x >= 0.f) || !(y >= 0.f) || !(w > 0.f) || !(h > 0.f) || x + w > 1.0001f || y + h > 1.0001f) {
@@ -7452,6 +7461,16 @@ index 0000000..2f97cbf
 +    atomic_store(&g_image_area, whole ? 0 : (q[0] | q[1] << 16 | q[2] << 32 | q[3] << 48));
 +    return 0;
 +}
++
++// A contact that outlives a layout change (iPhone Duo folded, opened or closed, a rotation, a resized
++// window): the image rectangle its last position was mapped through, and the offset that keeps its layout
++// position where it was. Without it a finger at rest jumps with the image, which the game would take for
++// a swipe (a scratch), a slide to another note button or a drag. Under g_lock.
++typedef struct {
++    Ps4ViewRect image;
++    float dx, dy;
++} Contact;
++static Contact g_pointer_contact, g_finger_contact[PS4_GAME_TOUCH_MAX];
 +
 +// The game image in a view of view_w x view_h: the largest 16:9 rectangle centred in the image area
 +// (the presenter's FitImage into the same area).
@@ -7484,6 +7503,31 @@ index 0000000..2f97cbf
 +    if (*lx < 0.f) *lx = 0.f;
 +    if (*ly < 0.f) *ly = 0.f;
 +    return 1;
++}
++
++static void contact_begin(Contact *c, float view_w, float view_h) {
++    c->image = image_rect(view_w, view_h);
++    c->dx = c->dy = 0.f;
++}
++
++// Turns the freshly mapped (*lx, *ly) of a contact last seen at (last_x, last_y) into its position. The
++// first event after the image rectangle changed (by more than half a point) stays where the contact was;
++// later movement counts from there.
++static void contact_follow(Contact *c, float view_w, float view_h, float last_x, float last_y, float *lx, float *ly) {
++    const Ps4ViewRect img = image_rect(view_w, view_h);
++    if (ps4_view_rect_empty(img)) {
++        *lx = last_x;
++        *ly = last_y;
++        return;
++    }
++    if (fabsf(img.x - c->image.x) > 0.5f || fabsf(img.y - c->image.y) > 0.5f || fabsf(img.w - c->image.w) > 0.5f ||
++        fabsf(img.h - c->image.h) > 0.5f) {
++        c->image = img;
++        c->dx = last_x - *lx;
++        c->dy = last_y - *ly;
++    }
++    *lx += c->dx;
++    *ly += c->dy;
 +}
 +
 +int ps4_game_mouse_unmap(float lx, float ly, float view_w, float view_h, float *nx, float *ny) {
@@ -7716,6 +7760,9 @@ index 0000000..2f97cbf
 +    memset(&g_state, 0, sizeof(g_state));
 +    memset(g_fingers, 0, sizeof(g_fingers));
 +    memset(g_finger_id, 0, sizeof(g_finger_id));
++    memset(&g_pointer_contact, 0, sizeof(g_pointer_contact));
++    memset(g_finger_contact, 0, sizeof(g_finger_contact));
++    atomic_store(&g_pause_shift, 0.f);
 +    g_script_count = -1;
 +    g_script_next = 0;
 +    g_script_x = g_script_y = -1.f;
@@ -7804,11 +7851,13 @@ index 0000000..2f97cbf
 +        f->x0 = f->x = lx;
 +        f->y0 = f->y = ly;
 +        f->down_us = t_us ? t_us : 1;
++        contact_begin(&g_finger_contact[slot], view_w, view_h);
 +        return;
 +    }
 +    if (slot < 0) return;
 +    Ps4GameTouchPoint *f = &g_fingers[slot];
 +    if (have_pos && phase != PS4_GAME_TOUCH_CANCELLED) {
++        contact_follow(&g_finger_contact[slot], view_w, view_h, f->x, f->y, &lx, &ly);
 +        f->travel += hypotf(lx - f->x, ly - f->y);
 +        f->x = lx;
 +        f->y = ly;
@@ -7871,6 +7920,7 @@ index 0000000..2f97cbf
 +        s->buttons = 0;
 +        s->touch_down = 1;
 +        s->gesture = GESTURE_PENDING;
++        contact_begin(&g_pointer_contact, view_w, view_h);
 +        s->down_x = s->last_x = lx;
 +        s->down_y = s->last_y = ly;
 +        s->touch_seq++;
@@ -7880,6 +7930,7 @@ index 0000000..2f97cbf
 +    }
 +    if (!s->touch_down) return;
 +    if (have_pos && (phase == PS4_GAME_TOUCH_MOVED || phase == PS4_GAME_TOUCH_ENDED)) {
++        contact_follow(&g_pointer_contact, view_w, view_h, s->last_x, s->last_y, &lx, &ly);
 +        if (s->gesture == GESTURE_PENDING) {
 +            const float dx = lx - s->down_x, dy = ly - s->down_y;
 +            if (dx * dx + dy * dy > PS4_GAME_MOUSE_TOUCH_SLOP * PS4_GAME_MOUSE_TOUCH_SLOP) {
@@ -8172,10 +8223,10 @@ index 0000000..2f97cbf
 +}
 diff --git a/pkg/runtime/core/ps4_game_mouse.h b/pkg/runtime/core/ps4_game_mouse.h
 new file mode 100644
-index 0000000..4224c20
+index 0000000..ff2fec2
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_game_mouse.h
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,215 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host mouse for the game's own menus (not libSceMouse: the game reads no mouse). Window mouse
 +// events are mapped to the game's 2D layout space and kept here; executable-profile instruction
@@ -8283,6 +8334,8 @@ index 0000000..4224c20
 +//     PS4_GAME_MOUSE_COAST_STOP, a finger touches again or a hook stops it;
 +//   - a horizontal drag of at least PS4_GAME_MOUSE_SWIPE_MIN that lifts is a swipe (left or right).
 +// Positions as for ps4_game_mouse_host_event. A finger that goes down outside the game image is ignored.
++// A finger that is down while the image moves or changes size (fold, rotation, resize) keeps its layout
++// position at its next event and moves relative to it from then on (also for ps4_game_touch_event).
 +enum {
 +    PS4_GAME_TOUCH_BEGAN,
 +    PS4_GAME_TOUCH_MOVED,
@@ -8301,6 +8354,12 @@ index 0000000..4224c20
 +// A hook took the finger that is down now (it pressed a button when it went down): lifting it is not a
 +// tap and moving it not a drag.
 +void ps4_game_mouse_touch_consume(void);
++
++// The song screen's pause button moved sideways by this many layout units (menu_gesture.h
++// ps4gpu_pause_button_shift_for_fold: off the fold of a partially folded iPhone Duo). The host gives the
++// presenter the same value; 0 = the top centre. Any thread.
++void ps4_game_mouse_set_pause_shift(float layout_units);
++float ps4_game_mouse_pause_shift(void);
 +
 +// Every finger on the screen, for input that needs more than the one pointer above (note buttons under
 +// fingers while a song is played: modules/libScePad/ps4_p3d_menu_mouse.c). The host reports each direct
@@ -9311,10 +9370,10 @@ index 0000000..13b952a
 +#endif // PS4_PROCESS_START_H
 diff --git a/pkg/runtime/core/ps4_view_area.h b/pkg/runtime/core/ps4_view_area.h
 new file mode 100644
-index 0000000..fc8d05b
+index 0000000..f1765dd
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_view_area.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,153 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The part of the game view the game image may use (its "image area"), and the 16:9 image in it.
 +//
@@ -9443,6 +9502,24 @@ index 0000000..fc8d05b
 +    if (ps4_view_rect_empty(area)) return area;
 +    for (int i = 0; i < count; ++i) area = ps4_view_area_avoid(area, regions[i], kinds[i], aspect);
 +    return area;
++}
++
++// The part of the image's width that a fold running down the screen covers, within the top `strip`
++// (a fraction of the image's height): *from and *to as fractions of the image's width. Returns 0 when no
++// division region crosses that strip. Horizontal folds (tabletop) are not reported.
++static inline int ps4_view_fold_span(Ps4ViewRect image, const Ps4ViewRect *regions, const Ps4ViewRegionKind *kinds,
++                                     int count, float strip, float *from, float *to) {
++    if (ps4_view_rect_empty(image)) return 0;
++    const Ps4ViewRect top = {image.x, image.y, image.w, image.h * strip};
++    for (int i = 0; i < count; ++i) {
++        if (kinds[i] != PS4_VIEW_REGION_DIVISION || regions[i].h < regions[i].w) continue;
++        const Ps4ViewRect r = ps4_view_intersect(top, regions[i]);
++        if (ps4_view_rect_empty(r)) continue;
++        *from = (r.x - image.x) / image.w;
++        *to = (r.x + r.w - image.x) / image.w;
++        return 1;
++    }
++    return 0;
 +}
 +
 +#ifdef __cplusplus
@@ -24021,7 +24098,7 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..ff33734
+index 0000000..7d4f889
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 @@ -0,0 +1,2172 @@
@@ -24708,7 +24785,7 @@ index 0000000..ff33734
 +
 +static int pause_hit(float x, float y) {
 +#if P3D_PAUSE_BUTTON
-+    return ps4gpu_pause_button_hit(x, y);
++    return ps4gpu_pause_button_hit(x - ps4_game_mouse_pause_shift(), y);
 +#else
 +    (void)x;
 +    (void)y;
@@ -28477,10 +28554,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..75c0c00
+index 0000000..1e1af59
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1271 @@
+@@ -0,0 +1,1287 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -28530,6 +28607,7 @@ index 0000000..75c0c00
 +#include "ps4_ios_view_area.h"
 +
 +#if PS4_GPU_BACKEND_SHADPS4
++#include "menu_gesture.h"
 +#include "ps4gpu.h"
 +#endif
 +
@@ -28851,6 +28929,18 @@ index 0000000..75c0c00
 +    (void)ps4_game_mouse_set_image_area(x, y, w, h);
 +#if PS4_GPU_BACKEND_SHADPS4
 +    (void)ps4gpu_set_image_area(x, y, w, h);
++    // The book posture's fold runs through the pause button at the top centre: it moves beside the fold, for
++    // the presenter's drawing and the touch hit test alike.
++    float from = 0.f, to = 0.f, shift = 0.f;
++    if (ps4_view_fold_span(a.image, a.regions, a.kinds, a.count, PS4GPU_PAUSE_HIT_Y1 / 540.f, &from, &to))
++        shift = ps4gpu_pause_button_shift_for_fold(from * 960.f, to * 960.f);
++    static float last_shift = 0.f;
++    if (shift != last_shift) {
++        last_shift = shift;
++        fprintf(stderr, "[ps4-ios] pause button moved %.0f layout units (fold)\n", shift);
++    }
++    ps4_game_mouse_set_pause_shift(shift);
++    ps4gpu_set_pause_button_shift(shift);
 +#endif
 +    static NSString *last = nil;
 +    NSString *text = ps4_ios_view_area_describe(&a);
@@ -29174,7 +29264,10 @@ index 0000000..75c0c00
 +- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 +    [self route:touches event:event down:NO];
 +    [self gameTouches:touches event:event phase:PS4_GAME_TOUCH_CANCELLED];
-+    g_game_finger = NULL;
++    // ps4_game_mouse_leave lifts every finger. The system can cancel one touch (a palm, an edge gesture)
++    // while others hold notes, so it runs only when no touch is left.
++    for (UITouch *touch in event.allTouches)
++        if (touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) return;
 +    ps4_game_mouse_leave();
 +}
 +
@@ -29786,10 +29879,10 @@ index 0000000..0144947
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..dcede4a
+index 0000000..27009b1
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,1469 @@
+@@ -0,0 +1,1489 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS native settings screen (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
@@ -29865,6 +29958,7 @@ index 0000000..dcede4a
 +@class PS4SettingsPage;
 +static UINavigationController *g_nav;  // the presented settings screen, nil when closed
 +static CADisplayLink *g_pad_link;      // controller navigation while it is shown
++static NSArray<id> *g_pad_observers;   // controller connect / disconnect while it is shown
 +static BOOL g_paused;                  // PS4_HOST_PAUSE_MENU is set by this screen
 +
 +static void settings_closed(void);
@@ -31195,6 +31289,8 @@ index 0000000..dcede4a
 +    g_nav = nil;
 +    [g_pad_link invalidate];
 +    g_pad_link = nil;
++    for (id observer in g_pad_observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
++    g_pad_observers = nil;
 +    controls_command(PS4GPU_CONTROLS_CANCEL, -1, -1, 0); // a capture never outlives the screen
 +    ps4_settings_native_set_open(0);
 +    if (g_paused) {
@@ -31241,6 +31337,23 @@ index 0000000..dcede4a
 +    g_pad_link = [CADisplayLink displayLinkWithTarget:g_navigator selector:@selector(tick:)];
 +    g_pad_link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
 +    [g_pad_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
++    // A controller connected or disconnected while the screen is open: the page on top shows the current
++    // list (the pages below rebuild when they appear again).
++    NSMutableArray<id> *observers = [NSMutableArray array];
++    for (NSNotificationName name in @[ GCControllerDidConnectNotification, GCControllerDidDisconnectNotification ]) {
++        [observers addObject:[NSNotificationCenter.defaultCenter
++                                 addObserverForName:name
++                                             object:nil
++                                              queue:NSOperationQueue.mainQueue
++                                         usingBlock:^(NSNotification *note) {
++                                             (void)note;
++                                             fprintf(stderr, "[ps4-ios-settings] controllers changed: %lu connected\n",
++                                                     (unsigned long)GCController.controllers.count);
++                                             if ([g_nav.topViewController isKindOfClass:PS4SettingsPage.class])
++                                                 [(PS4SettingsPage *)g_nav.topViewController rebuild];
++                                         }]];
++    }
++    g_pad_observers = observers;
 +}
 +
 +void ps4_ios_settings_dismiss(void) {

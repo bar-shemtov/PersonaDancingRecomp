@@ -46,7 +46,9 @@ menu_gesture.h: the hold behind L3+R3 fires once after 1 s and not for a short p
 by default, shown only during note input, tap = OPTIONS on the lift, a sub-frame tap, no second OPTIONS right
 after, long press = the settings menu at 800 ms with drawn progress, sliding off cancels, mouse click and hold,
 hidden while paused and with the mouse off; two fingers held still outside songs open the menu after 1 s, moving
-fingers cancel, three fingers / one finger / two fingers holding notes in a song open nothing).
+fingers cancel, three fingers / one finger / two fingers holding notes in a song open nothing); fingers
+held while the image moves or resizes (no scratch, slide, drag or lost tap) and the pause button beside
+the fold of the book posture.
 
 Usage: python3 tests/runtime/game_mouse_test.py [--build-dir DIR]
 """

@@ -392,6 +392,9 @@ int ps4gpu_menu_pad(uint32_t buttons, uint8_t lx, uint8_t ly);
  * hold: progress of the long press that opens the settings menu, 0..1, or < 0 for none. Without a
  * call for 500 ms the button is hidden (the game stopped updating its pad). */
 void ps4gpu_set_pause_button(int visible, int pressed, float hold);
+/* Any thread: the pause button's sideways offset in layout units (menu_gesture.h
+ * ps4gpu_pause_button_shift_for_fold), the same value as the runtime's hit test; 0 = top centre. */
+void ps4gpu_set_pause_button_shift(float layout_units);
 /* Host or runtime, any thread: progress 0..1 of another hold that opens the settings menu (two
  * fingers held on iOS), < 0 = none. Drawn as a small "Settings" bar at the top centre; hidden when
  * not refreshed for 500 ms. (The L3+R3 hold draws its own.) */

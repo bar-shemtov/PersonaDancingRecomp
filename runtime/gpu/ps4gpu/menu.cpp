@@ -128,6 +128,7 @@ uint64_t NowUs() {
 }
 constexpr uint64_t kOverlayStaleUs = 500000; // a state not refreshed for this long is hidden
 std::atomic<bool> g_pause_visible{false};
+std::atomic<float> g_pause_shift{0.f}; // ps4gpu_set_pause_button_shift
 std::atomic<bool> g_pause_pressed{false};
 std::atomic<float> g_pause_hold{-1.f};
 std::atomic<uint64_t> g_pause_stamp_us{0};
@@ -1155,7 +1156,7 @@ void DrawPauseButton(ImDrawList* dl, const ImageRect& r, bool pressed, float hol
     auto col = [a](int red, int green, int blue) {
         return IM_COL32(red, green, blue, static_cast<int>(255.f * a));
     };
-    const float cx = PS4GPU_PAUSE_BUTTON_X;
+    const float cx = PS4GPU_PAUSE_BUTTON_X + g_pause_shift.load();
     const float top = PS4GPU_PAUSE_BUTTON_Y - PS4GPU_PAUSE_BUTTON_H * 0.5f;
     const float bottom = top + PS4GPU_PAUSE_BUTTON_H;
     const float lw = PS4GPU_PAUSE_BUTTON_W, lh = 16.f; // label
@@ -1556,6 +1557,10 @@ extern "C" void ps4gpu_menu_set_pixels_per_point(float pixels_per_point) {
 extern "C" void ps4gpu_menu_set_side_insets(float left, float right) {
     g_inset_left.store(std::max(0.f, left));
     g_inset_right.store(std::max(0.f, right));
+}
+
+extern "C" void ps4gpu_set_pause_button_shift(float layout_units) {
+    g_pause_shift.store(std::isfinite(layout_units) ? layout_units : 0.f);
 }
 
 extern "C" void ps4gpu_set_pause_button(int visible, int pressed, float hold) {

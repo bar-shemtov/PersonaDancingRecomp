@@ -41,6 +41,18 @@ static inline int ps4gpu_pause_button_hit(float x, float y) {
            y < PS4GPU_PAUSE_HIT_Y1;
 }
 
+/* The book posture of a foldable iPhone runs the fold down the middle of the image, through the button.
+ * For a fold covering x0..x1 (layout units) returns how far the button (drawing and hit rectangle) moves
+ * sideways to clear it: to the right (trailing) unless the left is clearly shorter; 0 when the fold does
+ * not reach the hit rectangle or neither side fits in the image. */
+static inline float ps4gpu_pause_button_shift_for_fold(float x0, float x1) {
+    if (!(x1 > x0) || x1 <= PS4GPU_PAUSE_HIT_X0 || x0 >= PS4GPU_PAUSE_HIT_X1) return 0.0f;
+    const float right = x1 - PS4GPU_PAUSE_HIT_X0, left = PS4GPU_PAUSE_HIT_X1 - x0;
+    const int right_fits = PS4GPU_PAUSE_HIT_X1 + right <= 960.0f, left_fits = PS4GPU_PAUSE_HIT_X0 >= left;
+    if (right_fits && (!left_fits || right <= left + 8.0f)) return right;
+    return left_fits ? -left : 0.0f;
+}
+
 /* A hold: feed it a sample whenever the condition may have changed (at least once per frame). */
 typedef struct Ps4GpuHold {
     uint64_t start_us; /* when the condition began to hold; 0 = not holding */
