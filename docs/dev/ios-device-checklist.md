@@ -97,6 +97,15 @@ open. Check the following separately on each device.
    without receiving the closing input. Test d-pad navigation and press-to-bind.
 4. Open the sheet across rotations and folds and try the folder pickers.
 
+## Look and dialogs (checked in the simulator only)
+
+1. Settings, setup, a save dialog, a text-entry dialog and the launch error: text readable, nothing under
+   the camera or the fold, also at the largest text size and with Increase Contrast and Reduce Motion.
+2. Controller only: move, choose and cancel in each; the prompt pills match the controller's symbols. The
+   press that answers a dialog does not act in the game.
+3. Disconnect and reconnect the controller while a dialog is open.
+4. A dialog that appears during gameplay while fingers are on the screen: nothing is answered by them.
+
 ## Leaving and returning
 
 Scripted on the iPad with a background/foreground cycle (`life-1..3`): same process, 60 fps after.

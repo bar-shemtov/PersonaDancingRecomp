@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Development preview of the iOS native settings screen (ps4_ios_settings.m) for the iOS simulator,
-// built by tools/dev/ios_settings_preview.py. No game code and no GPU backend: the host functions the screen
-// calls (ps4_settings_menu.h, libScePad, the host pause, the setup screen's folder helpers) are stubs
-// that keep the values in memory and log every call, so the layout, scrolling, controls, navigation and
-// dark mode can be checked without a device. It does not check that a change reaches the game or
+// Development preview of the iOS native screens for the iOS simulator, built by
+// tools/dev/ios_settings_preview.py: the settings (ps4_ios_settings.m), the setup screen (ps4_ios_setup.m),
+// the dialogs and the launch-problem view (ps4_ui_kit.m). No game code and no GPU backend: the host
+// functions the settings call (ps4_settings_menu.h, libScePad, the host pause) are stubs that keep the
+// values in memory and log every call, so the layout, scrolling, controls and navigation can be checked
+// without a device. It does not check that a change reaches the game or
 // config.toml: that path is the shared host code (ps4_settings_apply), checked on a device.
 #import <UIKit/UIKit.h>
 #import <GameController/GameController.h>
@@ -15,6 +16,7 @@
 #include "ps4_ios_setup.h"
 #include "ps4_settings_menu.h"
 #include "ps4_ios_view_area.h"
+#include "ps4_ui_kit.h"
 
 // ---- stubbed host ----
 
@@ -23,7 +25,6 @@ static Ps4GpuMenuSettings g_settings = {
     .scaling_filter = 1, .sharpness = 8, .anisotropy = 0, .anti_aliasing = 0, .pause_button = 0,
 };
 static int g_open;
-static NSString *g_dlc_folder;
 
 static const char *env_names[PS4GPU_MENU_ENV_COUNT];
 
@@ -196,24 +197,6 @@ void ps4_host_pause_set(unsigned reason, int on) {
     fprintf(stderr, "[preview] host pause reason 0x%x %s\n", reason, on ? "on" : "off");
 }
 
-NSString *ps4_ios_setup_dlc_folder(void) { return g_dlc_folder; }
-
-NSString *ps4_ios_setup_set_dlc_folder(NSURL *url) {
-    g_dlc_folder = url.path;
-    return nil;
-}
-
-void ps4_ios_copy_folder(NSURL *source, NSString *target, BOOL merge, BOOL (^cancelled)(void),
-                         void (^progress)(float fraction, NSString *status),
-                         void (^done)(NSString *error, NSUInteger files)) {
-    (void)source;
-    (void)target;
-    (void)merge;
-    (void)cancelled;
-    progress(0.5f, @"Copying… 0.0 of 0.0 GB");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ done(nil, 2); });
-}
-
 // ---- a stand-in for the game view ----
 //
 // Shows the image area the iOS host computes for the game view (ps4_ios_view_area.h, the same code): black
@@ -316,6 +299,83 @@ void ps4_ios_copy_folder(NSURL *source, NSString *target, BOOL merge, BOOL (^can
 }
 @end
 
+// The launch arguments that show one screen for a screenshot; each logs what it showed.
+static BOOL argument(NSString *name) { return [NSProcessInfo.processInfo.arguments containsObject:name]; }
+
+static void show_setup(UIViewController *parent) {
+    PS4SetupViewController *setup = [[PS4SetupViewController alloc] initWithReason:@"Welcome." start:^{
+        fprintf(stderr, "[preview] setup: start\n");
+    }];
+    [parent addChildViewController:setup];
+    setup.view.frame = parent.view.bounds;
+    setup.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [parent.view addSubview:setup.view];
+    [setup didMoveToParentViewController:parent];
+}
+
+static void show_problem(UIViewController *parent) {
+    UIView *view = ps4_ui_problem_view(@"The game cannot start",
+                                       @"The game folder has no eboot.bin. Choose the folder that contains it.",
+                                       @"iOS 27.1 · 8 GB memory · preview, not a game");
+    view.frame = parent.view.bounds;
+    view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [parent.view addSubview:view];
+}
+
+static GCVirtualController *virtual_controller;
+static long dialog_answer = -1;
+
+// -PreviewDialog: a two-button question; -PreviewTextDialog: the text-entry dialog with the keyboard.
+static void show_dialog(UIViewController *parent, BOOL text) {
+    PS4UIDialog *dialog = [[PS4UIDialog alloc]
+        initWithTitle:text ? @"Enter a name" : @"Save data"
+              message:text ? nil : @"A save file already exists. Do you want to overwrite it?"
+              buttons:@[ @PS4_UI_LABEL_OK, @PS4_UI_LABEL_CANCEL ]
+           completion:^(NSInteger index, NSString *entered) {
+               dialog_answer = (long)index;
+               fprintf(stderr, "[preview] dialog answer %ld %s\n", (long)index, entered ? entered.UTF8String : "-");
+           }];
+    if (text) [dialog addTextField:@"Player" placeholder:@"Name" secure:NO];
+    [parent presentViewController:dialog animated:NO completion:nil];
+}
+
+static void later(double seconds, dispatch_block_t block) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+}
+
+// Holds A on the virtual controller for a moment.
+static void press_a(double at) {
+    later(at, ^{ [virtual_controller setValue:1 forButtonElement:GCInputButtonA]; });
+    later(at + 0.3, ^{ [virtual_controller setValue:0 forButtonElement:GCInputButtonA]; });
+}
+
+// -PreviewDialogCovered: A pressed while another screen covers the dialog (as the settings can) must not
+// answer it; A pressed after that screen is gone must. Logs PASS or FAIL.
+static void check_covered_dialog(UIViewController *parent) {
+    show_dialog(parent, NO);
+    later(2, ^{
+        UIViewController *cover = [UIViewController new];
+        cover.view.backgroundColor = UIColor.darkGrayColor;
+        cover.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        [parent.presentedViewController presentViewController:cover animated:NO completion:nil];
+    });
+    press_a(3);
+    later(4.5, ^{
+        fprintf(stderr, "[preview] %s covered dialog ignores the controller\n", dialog_answer < 0 ? "PASS" : "FAIL");
+        [parent.presentedViewController.presentedViewController dismissViewControllerAnimated:NO completion:nil];
+    });
+    press_a(6);
+    later(7.5, ^{
+        fprintf(stderr, "[preview] %s uncovered dialog takes the controller's answer\n",
+                dialog_answer == 0 && !parent.presentedViewController ? "PASS" : "FAIL");
+    });
+}
+
+@interface NSObject (PreviewPageCursor) // the settings page's controller cursor, for screenshots
+- (void)moveCursor:(NSInteger)step;
+- (void)activate;
+@end
+
 @interface PreviewGameController : UIViewController
 @end
 @implementation PreviewGameController
@@ -327,8 +387,43 @@ void ps4_ios_copy_folder(NSURL *source, NSString *target, BOOL merge, BOOL (^can
     static BOOL once;
     if (!once) {
         once = YES;
-        if (![NSProcessInfo.processInfo.arguments containsObject:@"-PreviewArea"])
-            ps4_ios_settings_present("preview launch");
+        if (argument(@"-PreviewSetup")) show_setup(self);
+        else if (argument(@"-PreviewProblem")) show_problem(self);
+        else if (argument(@"-PreviewDialog")) show_dialog(self, NO);
+        else if (argument(@"-PreviewDialogCovered")) check_covered_dialog(self);
+        else if (argument(@"-PreviewTextDialog")) show_dialog(self, YES);
+        else if (!argument(@"-PreviewArea")) ps4_ios_settings_present("preview launch");
+        // -PreviewController: the system's on-screen virtual controller, so that the controller prompts and
+        // glyphs show in the simulator. -PreviewFocus: the settings open with the cursor on their third row.
+        if (argument(@"-PreviewController") || argument(@"-PreviewDialogCovered")) {
+            GCVirtualControllerConfiguration *c = [GCVirtualControllerConfiguration new];
+            c.elements = [NSSet setWithArray:@[ GCInputButtonA, GCInputButtonB, GCInputDirectionPad,
+                                                GCInputLeftShoulder, GCInputRightShoulder ]];
+            virtual_controller = [GCVirtualController virtualControllerWithConfiguration:c];
+            [virtual_controller connectWithReplyHandler:^(NSError *error) {
+                fprintf(stderr, "[preview] virtual controller %s\n", error ? error.localizedDescription.UTF8String : "connected");
+            }];
+        }
+        // -PreviewControls / -PreviewCapture: walk the settings with the cursor to the controls page, or on to
+        // the press-to-bind card.
+        if (argument(@"-PreviewControls") || argument(@"-PreviewCapture")) {
+            const int steps = argument(@"-PreviewCapture") ? 3 : 1;
+            static const int moves[] = {11, 2, 1};
+            for (int step = 0; step < steps; step++)
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (step + 1) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    UINavigationController *nav = (UINavigationController *)self.presentedViewController;
+                    if (![nav isKindOfClass:UINavigationController.class]) return;
+                    NSObject *page = (NSObject *)nav.topViewController;
+                    for (int i = 0; i < moves[step]; i++) [page moveCursor:1];
+                    [page activate];
+                });
+        }
+        if (argument(@"-PreviewFocus"))
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                UINavigationController *nav = (UINavigationController *)self.presentedViewController;
+                if (![nav isKindOfClass:UINavigationController.class]) return;
+                for (int i = 0; i < 3; i++) [(NSObject *)nav.topViewController moveCursor:1];
+            });
         // -PreviewControllerChange: a synthetic controller connect notification while the screen is open
         // (the simulator has no controller of its own); the screen logs it and rebuilds its page.
         if ([NSProcessInfo.processInfo.arguments containsObject:@"-PreviewControllerChange"])

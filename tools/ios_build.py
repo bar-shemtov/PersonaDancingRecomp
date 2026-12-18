@@ -378,8 +378,10 @@ def main() -> int:
         freetype = build_freetype(args.sdk, args.jobs, output)
         stage = "deps"
         ninja = source / "build.ninja"
-        ninja.write_text(ios_ninja(full.tune_ninja(ninja.read_text(), args.opt, None), args.sdk, atrac9, freetype,
-                                   gpu))
+        text = ios_ninja(full.tune_ninja(ninja.read_text(), args.opt, None), args.sdk, atrac9, freetype, gpu)
+        if not gpu:  # the app's screens use ui_theme.h with either backend; libps4gpu's include brings it
+            text = re.sub(r"(?m)^(\s*cflags = .*)$", lambda m: f"{m[1]} -I{ROOT}/runtime/gpu/ps4gpu", text)
+        ninja.write_text(text)
         manifest = full.provenance(command, args.opt, None, args.gpu_backend, args.hooks)
         manifest.update({"sdk": args.sdk, "sdk_version": subprocess.check_output(
                              ["xcrun", "--sdk", args.sdk, "--show-sdk-version"], text=True).strip(),

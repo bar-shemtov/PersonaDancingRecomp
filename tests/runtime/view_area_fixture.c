@@ -150,6 +150,20 @@ int main(void) {
     check("a region over the whole view: unchanged (nothing to avoid it with)", rect_is(area, 0, 0, 951, 669), area,
           image);
 
+    // Where a card or dialog goes (ps4_view_panel_area): the whole safe area without a fold, else one side of it.
+    const Ps4ViewRect safe = {0, 0, 951, 635};
+    area = ps4_view_panel_area(safe, NULL, NULL, 0);
+    check("panel: no region, the safe area", rect_is(area, 0, 0, 951, 635), area, image);
+    area = ps4_view_panel_area(safe, corner, occ1, 1);
+    check("panel: a camera region does not move it", rect_is(area, 0, 0, 951, 635), area, image);
+    area = ps4_view_panel_area(safe, book, div1, 1);
+    check("panel: book posture, the trailing half", rect_is(area, 496, 0, 455, 635), area, image);
+    area = ps4_view_panel_area((Ps4ViewRect){0, 0, 669, 917}, table, div1, 1);
+    check("panel: tabletop, the lower half", rect_is(area, 0, 495.5f, 669, 421.5f), area, image);
+    const Ps4ViewRect edge[] = {{911, 0, 40, 669}};
+    area = ps4_view_panel_area(safe, edge, div1, 1);
+    check("panel: nothing beyond the fold, unchanged", rect_is(area, 0, 0, 951, 635), area, image);
+
     printf("SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
