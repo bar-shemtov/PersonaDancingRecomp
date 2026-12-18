@@ -24,9 +24,9 @@ applied is in [translator overlay](translator-overlay.md); terms are in the [glo
   paid or free developer account with `xcrun devicectl`).
 
 Run `python3 tools/bootstrap.py --check` to check the local toolchain. For iOS, add
-`--ios` and check `xcrun --sdk iphoneos --show-sdk-version` separately. Bootstrap
-checks the Metal 4 floor (26.0). Both IPA builders require SDK 27.1 or newer even
-when targeting iOS 26. Device signing and gameplay are separate checks.
+`--ios`, which requires the iOS 27.1 SDK or newer, the same floor as both IPA
+builders, even when targeting iOS 26. The macOS SDK floor stays 26.0 (Metal 4).
+Device signing and gameplay are separate checks.
 
 
 ## Build from source (macOS)

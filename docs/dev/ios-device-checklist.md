@@ -13,6 +13,11 @@ use `PS4_MOUSE_SCRIPT` or `PS4_PAD_SCRIPT`. Record real touch separately.
    close without restarting. Check camera clearance, the image, pause button,
    overlay, six touch targets and side-bar scratches after every transition.
    Compare tabletop and book layouts with [the geometry rules](ios-app-internals.md).
+   Mid-song, hold a note and fold, open and close under the thumb: the note stays held and nothing
+   scratches or slides. In the book posture the pause button sits right of the fold; tap and long-press it.
+   Note hitches or audio drift while the hinge moves.
+   With a controller, connect and disconnect it while the settings sheet is open (the list updates) and
+   during a song. Rest a palm on the screen edge while holding notes: they stay held.
 3. Leave mid-song, return and verify pause, audio sync and input. Include one
    sustained session with the Metal HUD off and note any freeze or thermal slowdown.
 

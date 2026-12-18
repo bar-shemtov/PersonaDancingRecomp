@@ -23,13 +23,25 @@ running. Sources: Apple's tech talk "Prepare your app for iPhone Duo"
   portrait: the upper half at full width). In the book posture a side would hold less than half the width,
   so the image spans the fold. The presenter, the pause button, the performance overlay and the touch
   mapping use the same area. The display link follows the scene to the other display.
+- In the book posture the fold runs through the top centre, so the pause button (drawing and hit
+  rectangle) moves beside it, to the right unless the left is clearly shorter
+  (`ps4gpu_pause_button_shift_for_fold`). The game's own targets and menus stay where the game draws them.
+- A finger that is down while the image moves or changes size keeps its layout position and moves relative
+  to it from then on (`core/ps4_game_mouse.c`), so a fold, rotation or resize is no scratch, slide, drag or
+  lost tap. A 180 degree rotation that leaves the image rectangle unchanged is not detected. A touch the
+  system cancels lifts only that finger.
 - Apple documents that the inner display ignores the app's landscape-only orientation setting, so the game
   can appear in portrait there, letterboxed. The settings screen is a system sheet.
 - Checked in the iPhone Duo simulator (Xcode 27.1, iOS 27.1) with the settings preview
   (`tools/dev/ios_settings_preview.py`) and the simulator build's setup screen; the game renderer needs Metal 4,
   which the simulator lacks. Seen there: closed in both landscape directions, open flat, and the book posture
   (fold region 40 pt wide, image spanning it). Not seen: the tabletop posture and portrait on the inner
-  display (covered by `tests/runtime/view_area_test.py` only). An Xcode 27.2 build was installed on a Duo. On-device rendering and folding remain unverified.
+  display (covered by `tests/runtime/view_area_test.py` only). Held fingers across layout changes and the
+  moved pause button are covered by `tests/runtime/game_mouse_test.py` only. An Xcode 27.2 build was installed on a Duo. On-device rendering and folding remain unverified.
+
+Known gaps: in the tabletop posture the lower half takes no touch input, so play uses the targets on the
+upright half. A controller that disconnects during a song does not pause the game; input falls back to
+touch and keyboard. The cost of relayout while the hinge moves has not been measured on hardware.
 
 ## Status of the setup screen
 
