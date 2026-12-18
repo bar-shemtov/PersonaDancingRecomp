@@ -1,0 +1,239 @@
+{
+  "executable_sha256": "b3946a655dee4f8584c7621e038f667d85545bede4b1a825923ab4e5e4a684b4",
+  "hooks": [
+    {
+      "address": "0x1d40fe",
+      "function": "ps4_hook_p3d_render_size",
+      "expect": "mov dword ptr [rsp+0x2c], ebx",
+      "reason": "render size: main init (0x1d4050) chose 1920x1080 or 3840x2160 and the 2D layout scale from sceKernelIsNeoMode; [display] renderHeight replaces them (pkg/runtime/modules/libSceVideoOut/ps4_render_size.h)"
+    },
+    {
+      "address": "0x2005f3",
+      "function": "ps4_hook_p3d_list_update",
+      "expect": "mov r14d, eax",
+      "reason": "mouse: shared list widget (appList container update 0x2005e0, after its list state update 0x2010e0; rbx = container, eax = moved code, [rbp+8] = the menu's return address). For menus with a measured layout, hovering a row sets the game's list cursor and returns the moved code; a click also queues a one-frame Cross (pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.h)"
+    },
+    {
+      "address": "0x1f17e6",
+      "function": "ps4_hook_p3d_pad_virtual",
+      "expect": "mov dword ptr [rbx+0x1c], 0x0",
+      "reason": "mouse: appPad update (0x1f1720), where a device entry's injected buttons (+0x1c) are OR'd into its buttons (r13d) and cleared; mouse clicks add a one-frame Cross/Circle for pad 0 here"
+    },
+    {
+      "address": "0x218cd4",
+      "function": "ps4_hook_p3d_title_press",
+      "expect": "test al, al",
+      "reason": "mouse: title screen 'PRESS ANY BUTTON' test (0x1f1ef0 mask 0xc3f0); a click on the game image starts"
+    },
+    {
+      "address": "0x3c53f",
+      "function": "ps4_hook_p3d_message_advance",
+      "expect": "test al, al",
+      "reason": "mouse: message window (appMessageWindow.c update 0x3c3a0, r15 = window) Cross-pressed test for next page/close; a click advances unless the window shows a selection"
+    },
+    {
+      "address": "0x71bc0",
+      "function": "ps4_hook_p3d_result_update",
+      "expect": "push rbp",
+      "reason": "mouse: result screen update (dance_ui/result.c 0x71bc0, first instruction); a click on the game image queues a one-frame Cross, which every step of the screen continues on"
+    },
+    {
+      "address": "0x50c80",
+      "function": "ps4_hook_p3d_yesno_up",
+      "expect": "test al, al",
+      "reason": "mouse: Yes/No choice (script_command.c 0x504e0; r13 = selection, ebx = current 0 Yes / 1 No) Up-pressed test; hovering Yes answers it, a click on a choice also queues Cross"
+    },
+    {
+      "address": "0x50d39",
+      "function": "ps4_hook_p3d_yesno_down",
+      "expect": "test al, al",
+      "reason": "mouse: Yes/No choice Down-pressed test; hovering No answers it"
+    },
+    {
+      "address": "0x1ac9e2",
+      "function": "ps4_hook_p3d_ms_rows_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) costume/partner rows Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad2a9",
+      "function": "ps4_hook_p3d_ms_rows_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) costume/partner rows Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad4e6",
+      "function": "ps4_hook_p3d_ms_entries_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) dancer entries Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ae8e5",
+      "function": "ps4_hook_p3d_ms_entries_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) dancer entries Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1acbcc",
+      "function": "ps4_hook_p3d_ms_slots_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) costume slots Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1b06cd",
+      "function": "ps4_hook_p3d_ms_slots_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) costume slots Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ac0a6",
+      "function": "ps4_hook_p3d_ms_chara_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) character list Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad5d5",
+      "function": "ps4_hook_p3d_ms_chara_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) character list Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad768",
+      "function": "ps4_hook_p3d_ms_setting_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) game settings menu Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad7cf",
+      "function": "ps4_hook_p3d_ms_setting_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) game settings menu Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad265",
+      "function": "ps4_hook_p3d_ms_start_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) Start / Return Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1aedc4",
+      "function": "ps4_hook_p3d_ms_start_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) Start / Return Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x137066",
+      "function": "ps4_hook_p3d_config_ok",
+      "expect": "test al, al",
+      "reason": "mouse: config menu while its OK button is focused (configMenu.c 0x136470, +0x98 == 1), Down-pressed test that returns to the list; a click on OK queues Cross, the pointer on the rows answers the test"
+    },
+    {
+      "address": "0x1841aa",
+      "function": "ps4_hook_p3d_custom_ok",
+      "expect": "test al, al",
+      "reason": "mouse: CUSTOM menu while its OK button is focused (mnsOption.c, +0x50 == 1), Down-repeat test that returns to the list; a click on OK queues Cross, the pointer on the rows answers the test"
+    },
+    {
+      "address": "0x1b125b",
+      "function": "ps4_hook_p3d_ms_rows_single",
+      "expect": "test al, al",
+      "reason": "mouse: music select costume/partner rows with a single row (tracks without dancers: NEXT only), where the game skips its Up/Down tests; Triangle-pressed test reached every frame; a click on the row queues Cross"
+    },
+    {
+      "address": "0x194424",
+      "function": "ps4_hook_p3d_gameplay_input",
+      "expect": "xor edi, edi",
+      "reason": "mouse: note input of a running song (musical_note_sequencer/mnsProcess.c 0x1942e0: the branch that tests the six note buttons and L1/R1, reached only while the sequencer runs, is not paused and is not a replay); marks gameplay frames so that the fallback 'a click no menu hook takes presses Cross' of the pad hook (0x1f17e6) stays off while notes are judged; also lets a frame-rate cap above 60 apply (song play only; docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h)"
+    },
+    {
+      "address": "0x160f91",
+      "function": "ps4_hook_p3d_notify_press",
+      "expect": "test al, al",
+      "reason": "mouse: notice window (notifywindow.c task 0x160e40, state 5 = shown and waiting) Cross-pressed test that closes it; a click on the game image closes the notice (for example 'Favorite 04 has been registered.' after the legend's Favorite button), not while a menu is open over it"
+    },
+    {
+      "address": "0x1af029",
+      "function": "ps4_hook_p3d_ms_sort_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, rbx = work object) SORT menu Up repeat test (0x1f2070), reached only while the menu is open; answered true while the game's cursor (int16 +0x2748) is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1b0743",
+      "function": "ps4_hook_p3d_ms_sort_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, rbx = work object) SORT menu Down repeat test (0x1f2070); answered true while the game's cursor is before the row under the pointer"
+    },
+    {
+      "address": "0x13fb80",
+      "function": "ps4_hook_p3d_keyhelp_entry",
+      "expect": "push rbp",
+      "reason": "mouse: button legend at the bottom right (mainmenu/keyHelp/keyHelp.c): first instruction of the routine that draws one legend entry (rsi = entry: button id, label id; rdx = address of the x cursor = the entry's right edge); records the entries the game draws"
+    },
+    {
+      "address": "0x13fb54",
+      "function": "ps4_hook_p3d_keyhelp_end",
+      "expect": "mov rax, qword ptr [r13]",
+      "reason": "mouse: button legend: tail of the legend draw routine 0x13f9a0 (r15 = key help object, float [rbp-0x34] = x cursor after the last entry), reached once per drawn frame; a click or touch on a drawn entry holds that entry's pad button through the injected-button path (0x1f17e6)"
+    },
+    {
+      "address": "0x1b2b88",
+      "function": "ps4_hook_p3d_song_row_y",
+      "expect": "vmovss xmm0, dword ptr [rbp-0x118]",
+      "reason": "touch: song list draw (music_select 0x1b2720, row loop): xmm1 = y of the row about to be placed (r * 78 + 124, then 0x1e6c30(&pos, x, y)); while a finger scrolls the list the sub-row part of its movement is added, so the rows follow the finger between two rows (pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.h)"
+    },
+    {
+      "address": "0x1b2906",
+      "function": "ps4_hook_p3d_song_band_y",
+      "expect": "vmovss xmm1, dword ptr [rbp-0xbc]",
+      "reason": "touch: song list draw (0x1b2720): float [rbp-0xbc] = y of the selected row's white band after the game's easing (0xfe1d0 towards row * 78 + 114; stored back to [work+0xb88] at 0x1b2afd); while a finger scrolls the list the band is placed on the cursor's row plus the same sub-row offset as the rows"
+    },
+    {
+      "address": "0x1944cd",
+      "function": "ps4_hook_p3d_scratch_option",
+      "expect": "test al, al",
+      "reason": "touch: note input of a running song (mnsProcess.c 0x1942e0): al = the game's 'scratch with L1 / R1' option (flag 0x1620 through 0x1fa1d0, off by default), which gates its pressed() tests of L1 and R1; answered true in a frame whose pad buttons (0x1f17e6) carry a scratch from a finger (a touch between the note bands, or a swipe by the game's own swipe rule), so a finger's scratch does not depend on that option"
+    },
+    {
+      "address": "0x5c020",
+      "function": "ps4_hook_p3d_dance_scene",
+      "expect": "push rbp",
+      "reason": "mouse: dance scene task update (dance/danceMain.c 0x5c020, first instruction; the task is created when a song is started, by the tutorial and by retry): marks frames from the loading screen on, so that the fallback 'a click no menu hook takes presses Cross' of the pad hook stays off while a song loads or runs (the note-input marker 0x194424 only fires once notes are judged)"
+    },
+    {
+      "address": "0x1945dc",
+      "function": "ps4_hook_p3d_replay_input",
+      "expect": "cmp qword ptr [r13+0x490], 0x0",
+      "reason": "mouse: note input of a replayed song (mnsProcess.c 0x1942e0, the branch taken when the replay flag [r13+5] & 2 is set): marks replay frames, during which the fallback stays on (any button ends a replay) although the dance scene runs"
+    },
+    {
+      "address": "0x154eb0",
+      "function": "ps4_hook_p3d_saveload_toggle",
+      "expect": "test al, al",
+      "reason": "mouse: SYSTEM -> CROSS-SAVE Save / Load rows (mainMenu_P3.c update 0x153be0, r12 = main menu object, cursor byte +0x150 flipped by Up or Down pressed): Up-pressed test; hovering the other row answers it, a click on a row also queues Cross"
+    },
+    {
+      "address": "0x217196",
+      "function": "ps4_hook_p3d_staffroll_skip",
+      "expect": "test al, al",
+      "reason": "mouse: COLLECTION -> CREDIT staff roll (staff/ed_sr.c, r15 = work): OPTIONS-pressed test that ends the roll (nothing is drawn for it and Cross / Circle do nothing); a click, tap or right click answers it"
+    },
+    {
+      "address": "0x1ac46c",
+      "function": "ps4_hook_p3d_ms_mode_up",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) GAME MODE menu of 'Change game settings' (cursor int16 +0x2420, count int16 +0x2404) Up repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x1ad6db",
+      "function": "ps4_hook_p3d_ms_mode_down",
+      "expect": "test al, al",
+      "reason": "mouse: music select (musicSelectMain.c 0x1aabb0, r12 = work object) GAME MODE menu of 'Change game settings' (cursor int16 +0x2420, count int16 +0x2404) Down repeat test (0x1f2070); answered true while the game's cursor is past the row under the pointer, so the game's own code steps to it"
+    },
+    {
+      "address": "0x295e92",
+      "function": "ps4_hook_p3d_frame_dt",
+      "expect": "vmovss dword ptr [r14+0x8], xmm0",
+      "reason": "frame time: the main loop (0x295a40) stores the frame's dt (sceKernelGetProcessTime delta / 1e6, xmm0) at 0x983d50+8; checks r14 = 0x983d50 (fail closed) and with PS4_FRAME_TIME_TRACE=1 logs frames and dt per second (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h)"
+    }
+  ]
+}

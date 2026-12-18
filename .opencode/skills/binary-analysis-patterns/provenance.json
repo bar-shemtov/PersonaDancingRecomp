@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/wshobson/agents",
+  "revision": "46891e7e60da0e52baf1050b7b6391b64e84c6d9",
+  "files": [
+    {
+      "local": "SKILL.md",
+      "upstream": "plugins/reverse-engineering/skills/binary-analysis-patterns/SKILL.md",
+      "git_blob_sha1": "d613b18b072acee5855a50eee5b1239482dd8dae"
+    },
+    {
+      "local": "references/details.md",
+      "upstream": "plugins/reverse-engineering/skills/binary-analysis-patterns/references/details.md",
+      "git_blob_sha1": "d0666e1b68fa59034ae6b9b2e37061cfd880a4c6"
+    },
+    {
+      "local": "LICENSE",
+      "upstream": "LICENSE",
+      "git_blob_sha1": "bb4f2d1c335cf1ac9f77bb720d3e8470779f32d8",
+      "upstream_git_blob_sha1": "326f0a55c96e672fedf9d807ca043c00df05ba0e",
+      "normalization": "Removed final trailing space and added final newline; license text unchanged."
+    }
+  ]
+}

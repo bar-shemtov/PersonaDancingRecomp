@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"personadancing/recompbuilder/internal/ninja"
+	"personadancing/recompbuilder/internal/ps4"
+)
+
+// Profile is Resources/profiles/<TITLE_ID>/profile.json: one supported executable.
+type Profile struct {
+	TitleID       string `json:"title_id"`
+	Name          string `json:"name"`
+	ELFSHA256     string `json:"prepared_elf_sha256"`
+	Hooks         string `json:"hooks"`
+	IOSAppName    string `json:"ios_app_name"`
+	IOSBundleID   string `json:"ios_bundle_id"`
+	Optimization  string `json:"optimization"`
+	SupportedNote string `json:"supported_note"`
+	dir           string
+}
+
+// GameInfo is a validated game folder.
+type GameInfo struct {
+	Dir      string
+	TitleID  string
+	Title    string
+	AppVer   string
+	Profile  *Profile
+	Image    *ps4.Image
+	EbootSHA string
+}
+
+func (g *GameInfo) fields() map[string]any {
+	return map[string]any{"dir": g.Dir, "title_id": g.TitleID, "title": g.Title, "app_ver": g.AppVer,
+		"container": g.Image.Container, "prepared_elf_sha256": g.Image.SHA256()}
+}
+
+func defaultSupport() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library/Application Support/PS4Recomp")
+}
+
+// defaultJobs: one compiler per performance core (the generated files are large; efficiency
+// cores slow the last jobs), at most one per 2 GB of memory.
+func defaultJobs() int {
+	jobs := runtime.NumCPU()
+	if out, err := exec.Command("/usr/sbin/sysctl", "-n", "hw.perflevel0.physicalcpu").Output(); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && n > 0 {
+			jobs = n
+		}
+	}
+	if out, err := exec.Command("/usr/sbin/sysctl", "-n", "hw.memsize").Output(); err == nil {
+		if bytes, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64); err == nil {
+			jobs = max(1, min(jobs, int(bytes/(2<<30))))
+		}
+	}
+	return max(1, jobs)
+}
+
+func loadProfiles(resources string) (map[string]*Profile, error) {
+	profiles := map[string]*Profile{}
+	entries, err := os.ReadDir(filepath.Join(resources, "profiles"))
+	if err != nil {
+		return nil, &userError{"broken-app", "The app's profiles are missing (" + err.Error() + "); reinstall the app."}
+	}
+	for _, entry := range entries {
+		dir := filepath.Join(resources, "profiles", entry.Name())
+		data, err := os.ReadFile(filepath.Join(dir, "profile.json"))
+		if err != nil {
+			continue
+		}
+		profile := &Profile{dir: dir}
+		if err := json.Unmarshal(data, profile); err != nil || profile.TitleID == "" {
+			return nil, &userError{"broken-app", "Unreadable profile " + dir}
+		}
+		profiles[profile.TitleID] = profile
+	}
+	return profiles, nil
+}
+
+var titleIDPattern = regexp.MustCompile(`^[A-Z]{4}[0-9]{5}$`)
+
+// checkGame validates a decrypted game folder against the bundled profiles.
+func checkGame(dir, resources string) (*GameInfo, error) {
+	if dir == "" {
+		return nil, &userError{"no-folder", "Choose the decrypted game folder."}
+	}
+	stat, err := os.Stat(dir)
+	if err != nil {
+		return nil, &userError{"no-folder", "The game folder cannot be read: " + err.Error()}
+	}
+	if !stat.IsDir() {
+		if strings.EqualFold(filepath.Ext(dir), ".pkg") {
+			return nil, &userError{"package", "This is a .pkg package. Extract it first and choose the folder that contains eboot.bin and sce_sys."}
+		}
+		return nil, &userError{"not-game", "Choose a folder, not a file."}
+	}
+	_, ebootErr := os.Stat(filepath.Join(dir, "eboot.bin"))
+	sfoData, sfoErr := os.ReadFile(filepath.Join(dir, "sce_sys/param.sfo"))
+	if ebootErr != nil || sfoErr != nil {
+		missing := []string{}
+		if ebootErr != nil {
+			missing = append(missing, "eboot.bin")
+		}
+		if sfoErr != nil {
+			missing = append(missing, "sce_sys/param.sfo")
+		}
+		hint := ""
+		if pkgs, _ := filepath.Glob(filepath.Join(dir, "*.pkg")); len(pkgs) > 0 {
+			hint = " The folder contains a .pkg package: extract it first."
+		} else if sub := findGameBelow(dir); sub != "" {
+			hint = " Did you mean " + sub + "?"
+		}
+		return nil, &userError{"not-game", "This folder is not an extracted PS4 game: " + strings.Join(missing, " and ") +
+			" missing." + hint}
+	}
+	sfo, err := ps4.ParseSFO(sfoData)
+	if err != nil {
+		return nil, &userError{"not-game", "sce_sys/param.sfo is not readable: " + err.Error()}
+	}
+	info := &GameInfo{Dir: dir, TitleID: sfo["TITLE_ID"].Text, Title: strings.TrimSpace(sfo["TITLE"].Text),
+		AppVer: sfo["APP_VER"].Text}
+	if !titleIDPattern.MatchString(info.TitleID) {
+		return nil, &userError{"not-game", fmt.Sprintf("param.sfo has no usable TITLE_ID (%q).", info.TitleID)}
+	}
+	profiles, err := loadProfiles(resources)
+	if err != nil {
+		return nil, err
+	}
+	profile := profiles[info.TitleID]
+	if profile == nil {
+		supported := []string{}
+		for id, p := range profiles {
+			supported = append(supported, p.Name+" ("+id+")")
+		}
+		sort.Strings(supported)
+		return nil, &userError{"unsupported-title", fmt.Sprintf("%s (%s) is not supported by this app. Supported: %s.",
+			info.Title, info.TitleID, strings.Join(supported, ", "))}
+	}
+	info.Profile = profile
+	data, err := os.ReadFile(filepath.Join(dir, "eboot.bin"))
+	if err != nil {
+		return nil, &userError{"not-game", "eboot.bin cannot be read: " + err.Error()}
+	}
+	sum := sha256.Sum256(data)
+	info.EbootSHA = hex.EncodeToString(sum[:])
+	image, err := ps4.PlaintextImage(data)
+	if err != nil {
+		var fe *ps4.FormatError
+		if errors.As(err, &fe) && (strings.Contains(fe.Msg, "encrypted") || strings.Contains(fe.Msg, "not backed by plaintext") ||
+			strings.Contains(fe.Msg, "Unsupported executable magic")) {
+			return nil, &userError{"encrypted", "eboot.bin is encrypted or not a PS4 executable (" + err.Error() +
+				"). This app needs decrypted game files: dump the game with a decrypting dump tool."}
+		}
+		return nil, &userError{"bad-executable", "eboot.bin is not a supported executable: " + err.Error()}
+	}
+	info.Image = image
+	if image.SHA256() != profile.ELFSHA256 {
+		return nil, &userError{"unsupported-version", fmt.Sprintf(
+			"This copy of %s (%s, version %s) has a different executable than the one this app supports. %s",
+			info.Title, info.TitleID, info.AppVer, profile.SupportedNote)}
+	}
+	return info, nil
+}
+
+// findGameBelow returns a subfolder (two levels deep at most) that looks like an extracted game.
+func findGameBelow(dir string) string {
+	for _, pattern := range []string{"*", "*/*"} {
+		matches, _ := filepath.Glob(filepath.Join(dir, pattern, "sce_sys/param.sfo"))
+		for _, sfo := range matches {
+			sub := filepath.Dir(filepath.Dir(sfo))
+			if _, err := os.Stat(filepath.Join(sub, "eboot.bin")); err == nil {
+				return sub
+			}
+		}
+	}
+	return ""
+}
+
+// inputHashes: SHA-256 of eboot.bin, param.sfo and every sce_module file (the translator inputs).
+func inputHashes(dir string) (map[string]string, error) {
+	hashes := map[string]string{}
+	paths := []string{"eboot.bin", "sce_sys/param.sfo"}
+	modules, _ := filepath.Glob(filepath.Join(dir, "sce_module", "*"))
+	for _, module := range modules {
+		paths = append(paths, filepath.Join("sce_module", filepath.Base(module)))
+	}
+	for _, rel := range paths {
+		digest, err := fileSHA256(filepath.Join(dir, rel))
+		if err != nil {
+			return nil, err
+		}
+		hashes[rel] = digest
+	}
+	return hashes, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// Toolchain is Resources/toolchain/manifest.json.
+type Toolchain struct {
+	ID           string         `json:"toolchain_id"`
+	MacOSTarget  string         `json:"macos_target"`
+	IOSTarget    string         `json:"ios_target"`
+	HasIOS       bool           `json:"ios"`
+	Revisions    map[string]any `json:"revisions"`
+	MacOSGPULink []string       `json:"macos_gpu_link"`
+	IOSGPULink   []string       `json:"ios_gpu_link"`
+	dir          string
+}
+
+func loadToolchain(resources string) (*Toolchain, error) {
+	dir := filepath.Join(resources, "toolchain")
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return nil, &userError{"broken-app", "The app's build toolchain is missing; reinstall the app."}
+	}
+	tc := &Toolchain{dir: dir}
+	if err := json.Unmarshal(data, tc); err != nil || tc.ID == "" {
+		return nil, &userError{"broken-app", "The app's build toolchain manifest is unreadable; reinstall the app."}
+	}
+	return tc, nil
+}
+
+// expand resolves "@toolchain/..." in manifest link entries against ref, the toolchain path the
+// build commands use.
+func (t *Toolchain) expand(items []string, ref string) []string {
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = strings.Replace(item, "@toolchain", ref, 1)
+	}
+	return out
+}
+
+// toolchainRef: build.ninja commands are shell strings and the translator writes absolute paths
+// unquoted, but the app ("Persona Dancing Recomp.app") and the support folder ("Application
+// Support") contain spaces. A symlink in the build folder gives the toolchain a space-free relative
+// path; the commands run in that folder. Returns the rewritten build.ninja text.
+func (t *Toolchain) toolchainRef(src, text string) (string, string, error) {
+	const ref = ".toolchain"
+	link := filepath.Join(src, ref)
+	_ = os.Remove(link)
+	if err := os.Symlink(t.dir, link); err != nil {
+		return "", "", err
+	}
+	text = strings.ReplaceAll(text, t.dir+"/", ref+"/")
+	if strings.Contains(text, t.dir) {
+		return "", "", fmt.Errorf("build.ninja refers to the toolchain in an unexpected form")
+	}
+	return text, ref, nil
+}
+
+// Stamp is app-build/current/stamp.json.
+type Stamp struct {
+	Key        map[string]any `json:"key"`
+	TitleID    string         `json:"title_id"`
+	Title      string         `json:"title"`
+	Executable string         `json:"executable"` // relative to the build folder
+	WorkingDir string         `json:"working_dir"`
+	Seconds    map[string]any `json:"stage_seconds"`
+	Jobs       int            `json:"jobs"`
+}
+
+func rebuildKey(game *GameInfo, tc *Toolchain, appVersion string) (map[string]any, error) {
+	hashes, err := inputHashes(game.Dir)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"app_version": appVersion, "builder_version": Version, "toolchain_id": tc.ID,
+		"profile": game.TitleID, "prepared_elf_sha256": game.Profile.ELFSHA256,
+		"optimization": game.Profile.Optimization, "inputs": hashes}, nil
+}
+
+func titleDir(support, titleID string) string { return filepath.Join(support, titleID) }
+
+func readStamp(path string) (*Stamp, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	stamp := &Stamp{}
+	return stamp, json.Unmarshal(data, stamp)
+}
+
+func sameKey(a, b map[string]any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+
+// status reports whether the current build matches the game folder and this app.
+func status(gameDir, resources, support, appVersion string) int {
+	game, err := checkGame(gameDir, resources)
+	if err != nil {
+		return failWith(err, "check", "")
+	}
+	tc, err := loadToolchain(resources)
+	if err != nil {
+		return failWith(err, "check", "")
+	}
+	key, err := rebuildKey(game, tc, appVersion)
+	if err != nil {
+		return failWith(err, "check", "")
+	}
+	current := filepath.Join(titleDir(support, game.TitleID), "app-build", "current")
+	fields := game.fields()
+	fields["build_dir"] = current
+	stamp, err := readStamp(filepath.Join(current, "stamp.json"))
+	switch {
+	case err != nil:
+		fields["state"], fields["reason"] = "missing", "The game has not been built yet."
+	case !sameKey(stamp.Key, key):
+		fields["state"], fields["reason"] = "stale", staleReason(stamp.Key, key)
+	default:
+		exe := filepath.Join(current, stamp.Executable)
+		if _, err := os.Stat(exe); err != nil {
+			fields["state"], fields["reason"] = "missing", "The built game is incomplete."
+		} else {
+			fields["state"] = "ready"
+			fields["executable"] = exe
+			fields["working_dir"] = filepath.Join(current, stamp.WorkingDir)
+		}
+	}
+	emit("status", fields)
+	return 0
+}
+
+func staleReason(old, now map[string]any) string {
+	for _, field := range []string{"app_version", "builder_version", "toolchain_id"} {
+		if fmt.Sprint(old[field]) != fmt.Sprint(now[field]) {
+			return "The app was updated; the game is built again."
+		}
+	}
+	return "The game files changed; the game is built again."
+}
+
+// setFolders writes [dlc] folder and [saves] folder into the title's config.toml, the keys the
+// in-game menu edits. An empty value leaves the key as it is.
+func setFolders(gameDir, resources, support, dlc, saves string) int {
+	game, err := checkGame(gameDir, resources)
+	if err != nil {
+		return failWith(err, "settings", "")
+	}
+	path := filepath.Join(titleDir(support, game.TitleID), "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return failWith(err, "settings", "")
+	}
+	text := ""
+	if data, err := os.ReadFile(path); err == nil {
+		text = string(data)
+	}
+	for _, item := range [][2]string{{"dlc", dlc}, {"saves", saves}} {
+		if item[1] != "" {
+			text = setTOMLFolder(text, item[0], item[1])
+		}
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		return failWith(err, "settings", "")
+	}
+	emit("settings", map[string]any{"config": path})
+	return 0
+}
+
+var folderKey = regexp.MustCompile(`^\s*folder\s*=`)
+
+func tomlString(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
+}
+
+// setTOMLFolder sets `folder = "..."` in [section], adding the key or the section when missing.
+func setTOMLFolder(text, section, value string) string {
+	lines := strings.Split(text, "\n")
+	line := "folder = " + tomlString(value)
+	in, sectionAt := false, -1
+	for i, l := range lines {
+		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "[") {
+			if in {
+				lines = append(lines[:i], append([]string{line}, lines[i:]...)...)
+				return strings.Join(lines, "\n")
+			}
+			in = trimmed == "["+section+"]"
+			if in {
+				sectionAt = i
+			}
+			continue
+		}
+		if in && folderKey.MatchString(l) {
+			lines[i] = line
+			return strings.Join(lines, "\n")
+		}
+	}
+	if sectionAt >= 0 {
+		return strings.TrimRight(text, "\n") + "\n" + line + "\n"
+	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	if text != "" {
+		text += "\n"
+	}
+	return text + "[" + section + "]\n" + line + "\n"
+}
+
+func freeBytes(path string) uint64 {
+	var stat syscall.Statfs_t
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if err := syscall.Statfs(dir, &stat); err == nil {
+			return stat.Bavail * uint64(stat.Bsize)
+		}
+		if dir == filepath.Dir(dir) {
+			return 0
+		}
+	}
+}
+
+func prepareELFCommand(in, out string) int {
+	data, err := os.ReadFile(in)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	image, err := ps4.PlaintextImage(data)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "FormatError:", err)
+		return 1
+	}
+	if err := os.WriteFile(out, image.ELF, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	emit("elf", map[string]any{"container": image.Container, "sha256": image.SHA256()})
+	return 0
+}
+
+// ninjaEditCommand applies a JSON list of edits: {"op":"tune","opt":"2","runtime_opt":""},
+// {"op":"wire","include":..,"link":[..]}, {"op":"ios",...IOSOptions}, {"op":"mac",...}.
+func ninjaEditCommand(in, out, opsPath string) int {
+	data, err := os.ReadFile(in)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	raw, err := os.ReadFile(opsPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	var ops []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &ops); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	text := string(data)
+	for _, op := range ops {
+		var name string
+		_ = json.Unmarshal(op["op"], &name)
+		str := func(key string) string {
+			var s string
+			_ = json.Unmarshal(op[key], &s)
+			return s
+		}
+		switch name {
+		case "tune":
+			text, err = ninja.TuneNinja(text, str("opt"), str("runtime_opt"))
+		case "wire":
+			var stage ninja.GPUStage
+			_ = json.Unmarshal(op["stage"], &stage)
+			text, err = ninja.WireNinja(text, stage)
+		case "ios":
+			var o ninja.IOSOptions
+			_ = json.Unmarshal(op["options"], &o)
+			text, err = ninja.IOSNinja(text, o)
+		case "mac":
+			var o ninja.MacAppOptions
+			_ = json.Unmarshal(op["options"], &o)
+			text, err = ninja.MacAppNinja(text, o)
+		default:
+			err = fmt.Errorf("unknown op %q", name)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	if err := os.WriteFile(out, []byte(text), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	return 0
+}

@@ -1,0 +1,105 @@
+# Persona Dancing Recomp for macOS
+
+`Persona Dancing Recomp.app` is a launcher. It contains no code, data, title or artwork of any game. On
+the first start it translates and compiles the game on your Mac from your own decrypted game files, then
+runs it. The design is in [decision 0010](../decisions/0010-distribution-without-game-code.md).
+
+## Download
+
+The app is published on the project's GitHub Releases page. The [nightly release](https://github.com/bar-shemtov/PersonaDancingRecomp/releases/tag/nightly)
+is rebuilt from every change to the project: download its `PersonaDancingRecomp-<version>-nightly-<date>-<commit>.zip`
+asset. Versioned releases, once there are any, are listed on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases) with
+`PersonaDancingRecomp-<version>.zip`. To check the download, put `SHA256SUMS.txt` next to it and run
+`shasum -a 256 -c SHA256SUMS.txt` (lines for files you did not download report missing).
+
+If no release is listed yet, the app can be built from source
+([packaging the app](../dev/building.md#package-the-macos-app)).
+
+## What you need
+
+- A Mac with Apple silicon and macOS 26 or newer (the graphics driver needs Metal 4).
+- Your own decrypted dump of the supported game: the extracted folder that contains `eboot.bin` and
+  `sce_sys/param.sfo` (title id CUSA12636, version 01.00). A `.pkg` file is refused, and so is an
+  encrypted `eboot.bin`. [Your game files](game-files.md) explains what is needed.
+- Apple's Command Line Tools (the C compiler). The app offers to install them; in Terminal it is
+  `xcode-select --install`. Full Xcode works too.
+- About 2 GB of free disk space and a few minutes for the first build.
+
+## First start
+
+1. Unzip the downloaded zip (from the [release](#download)) and move the app to Applications.
+2. Open it from Applications. The app is not notarized, so macOS refuses the first start: right-click
+   (Control-click) the app and choose Open, or open System Settings > Privacy & Security and click
+   "Open Anyway" for Persona Dancing Recomp (once). If the app shows a hint about App Translocation or
+   says that its build tool was blocked, see [quarantine and App Translocation](#quarantine-and-app-translocation).
+3. Choose the game folder. The app checks it at once (supported title and version, decrypted executable)
+   and names the problem if there is one.
+4. Optionally choose a DLC folder (one sub-folder per add-on) and an existing save folder. They are
+   written to the game's `config.toml` (`[dlc] folder`, `[saves] folder`), the same settings the in-game
+   menu changes.
+5. Click Continue. The app builds the game: checking, translating (a few seconds), compiling about 180
+   files (the progress bar and the log show each one), linking, packaging. Cancel stops it and keeps any
+   earlier build. On this project's test Mac (8 cores, 6 performance cores) the whole build took 56 s.
+6. Click Play. The launcher quits once the game is running and has opened its window (or after 20 s
+   without the game ending); the game's output goes on into `logs/game.log`. If the game ends right
+   away, the launcher stays open and shows the end of the game's log. It also stays open while a build
+   runs or fails, including the iPhone/iPad build.
+
+Later starts check the game files and start the game at once. The game is built again only when the app
+was updated or the game files changed (the app compares SHA-256 hashes of `eboot.bin`, `param.sfo` and
+the `sce_module` files).
+
+## Quarantine and App Translocation
+
+A downloaded zip marks every file it contains with the quarantine attribute. As long as an app with that
+mark has not been moved by you, macOS runs it from a random, read-only copy under
+`/private/var/folders/.../AppTranslocation/` (App Translocation). The launcher then shows a one-line hint.
+Either of these stops it:
+
+- Quit the app, move `Persona Dancing Recomp.app` to Applications with Finder (drag it; a move in Terminal
+  does not count) and open it from there.
+- Or remove the quarantine attribute after unzipping, then open the app:
+
+  ```sh
+  xattr -dr com.apple.quarantine "/Applications/Persona Dancing Recomp.app"
+  ```
+
+  The same command helps when the app says that its build tool was blocked.
+
+## Where things are
+
+Everything game-derived stays on your Mac, under `~/Library/Application Support/PS4Recomp/`:
+
+| Path | Content |
+| --- | --- |
+| `launcher.json` | the folders you chose in the launcher |
+| `CUSA12636/config.toml` | the game's settings, written with the defaults at the game's first start (in the game: F1 or L3+R3) |
+| `CUSA12636/addcont/` | default DLC folder |
+| `saves/` | default save folder |
+| `CUSA12636/app-build/current/` | the built game (`game/<title>.app`, `game/guest_image.bin`), the generated C sources (`src/`, used for the iPhone/iPad build) and `build.log` |
+| `CUSA12636/app-build/last-failed-build.log` | the log of a failed build |
+| `CUSA12636/logs/game.log` | the output of the last game run started from the app (`game.previous.log`: the run before) |
+| `CUSA12636/ios-build/` | the last iPhone/iPad build and its `build.log` |
+
+The developer tools in this repository (`tools/run_p3d.py`, `tools/boot_probe.py`) use the same settings
+and saves.
+
+## Building the iPhone/iPad app
+
+After the Mac build, "Build iPhone/iPad App…" makes your personal `.ipa` in a folder you choose. It needs
+full Xcode with the iOS platform installed (the Command Line Tools have no iOS SDK); when Xcode is
+installed but not selected, the app uses it without changing `xcode-select`. The `.ipa` contains your own
+translated game code and the game's guest memory image, so keep it to yourself. Installing it is
+described in [ios-app.md](ios-app.md). On the test Mac this build took 51 s.
+
+## When something goes wrong
+
+| Message | What to do |
+| --- | --- |
+| Command Line Tools are not installed | click "Install Command Line Tools", follow the macOS installer, then "Check Again" |
+| The Xcode license has not been accepted | run `sudo xcodebuild -license accept` in Terminal |
+| not an extracted PS4 game / a `.pkg` package | choose the folder that contains `eboot.bin` and `sce_sys` |
+| encrypted or not a PS4 executable | the copy is not decrypted; see [your game files](game-files.md) |
+| different executable than the one this app supports | only version 01.00 of CUSA12636 is supported |
+| Building needs about 2 GB of free disk space | free some space and try again |
+| Failed while compiling / linking | the message names the log; please attach it to a bug report |

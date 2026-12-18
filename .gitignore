@@ -1,0 +1,25 @@
+/game-files/
+/references/
+
+# Local game-derived inputs, outputs, and preparation state.
+/local/
+/generated/
+/artifacts/
+/ps4gpu-user/
+
+# Build products and machine-specific IDE state.
+/build/
+/build-*/
+/CMakeUserPresets.json
+**/DerivedData/
+**/xcuserdata/
+*.xcuserstate
+.DS_Store
+node_modules/
+__pycache__/
+*.py[cod]
+
+# Owner-local assistant configuration (kept on disk, not distributed).
+/config.json
+/.opencode/package.json
+/.opencode/package-lock.json
