@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build the iOS simulator preview of the native settings screen (development only).
+"""Build the iOS simulator preview of the native screens (development only).
 
-The app compiles the settings screen (local/ps4recomp-full .../libSceVideoOut/ps4_ios_settings.m) with
-the stubbed host in apps/ios/settings_preview/preview_main.m: no game code, no GPU backend, no
-game data. It opens the settings screen at launch so its layout, scrolling, controls and navigation can
-be checked in the iOS simulator (iPhone and iPad, light and dark). It does not show that a change reaches
+The app compiles the settings, setup screen and shared UI (local/ps4recomp-full .../libSceVideoOut/
+ps4_ios_settings.m, ps4_ios_setup.m, ps4_ui_kit.m) with the stubbed host in
+apps/ios/settings_preview/preview_main.m: no game code, no GPU backend, no game data. It opens the
+settings screen at launch so its layout, scrolling, controls and navigation can be checked in the iOS
+simulator (iPhone and iPad). It does not show that a change reaches
 the game or config.toml; that host path is shared with the Dear ImGui menu and is checked on a device.
 
   python3 tools/dev/ios_settings_preview.py --output generated/ios/settings-preview [--install]
@@ -15,8 +16,12 @@ Behind the settings the preview shows the game view's image area as the iOS host
 (ps4_ios_view_area.h: the 16:9 image kept out of reserved regions such as a camera or the fold of a
 partially folded iPhone Duo) and logs it to stderr on every change. Launched with the argument
 -PreviewArea it does not open the settings at launch.
-With -PreviewControllerChange it posts a synthetic controller connect notification two seconds after
-launch, so the open settings screen's refresh shows in the log.
+With -PreviewSetup, -PreviewProblem, -PreviewDialog or -PreviewTextDialog it shows that screen instead.
+-PreviewController connects the system's virtual controller (controller prompts and glyphs),
+-PreviewFocus puts the settings cursor on the third row, -PreviewControls and -PreviewCapture walk to the
+controls page or the press-to-bind card, and -PreviewControllerChange posts a synthetic
+controller connect notification two seconds after launch, so the open settings screen's refresh shows in
+the log.
 """
 import argparse
 from pathlib import Path
@@ -50,8 +55,10 @@ def main() -> int:
     command = ["xcrun", "--sdk", "iphonesimulator", "clang", "-target", f"arm64-apple-ios{MIN_OS}-simulator",
                "-isysroot", sdk, "-fobjc-arc", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
                "-DPS4_GPU_BACKEND_SHADPS4=1", f"-I{VIDEO_OUT}", f"-I{RUNTIME / 'core'}",
-               f"-I{ROOT / 'runtime/gpu/ps4gpu'}", str(VIDEO_OUT / "ps4_ios_settings.m"),
-               str(RUNTIME / "core/ps4_input_map.c"), str(PREVIEW / "preview_main.m"),
+               f"-I{ROOT / 'runtime/gpu/ps4gpu'}", f"-I{RUNTIME / 'kernel/vfs'}", str(VIDEO_OUT / "ps4_ios_settings.m"),
+               str(VIDEO_OUT / "ps4_ios_setup.m"), str(VIDEO_OUT / "ps4_ui_kit.m"),
+               str(RUNTIME / "core/ps4_input_map.c"), str(RUNTIME / "core/ps4_sfo.c"),
+               str(RUNTIME / "kernel/vfs/ps4_vfs.c"), str(PREVIEW / "preview_main.m"),
                "-framework", "UIKit", "-framework", "GameController", "-framework", "QuartzCore", "-framework", "CoreGraphics",
                "-o", str(app / "SettingsPreview")]
     result = subprocess.run(command, capture_output=True, text=True)

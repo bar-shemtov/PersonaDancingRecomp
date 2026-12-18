@@ -9370,10 +9370,10 @@ index 0000000..13b952a
 +#endif // PS4_PROCESS_START_H
 diff --git a/pkg/runtime/core/ps4_view_area.h b/pkg/runtime/core/ps4_view_area.h
 new file mode 100644
-index 0000000..f1765dd
+index 0000000..99f04fd
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_view_area.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,170 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The part of the game view the game image may use (its "image area"), and the 16:9 image in it.
 +//
@@ -9502,6 +9502,23 @@ index 0000000..f1765dd
 +    if (ps4_view_rect_empty(area)) return area;
 +    for (int i = 0; i < count; ++i) area = ps4_view_area_avoid(area, regions[i], kinds[i], aspect);
 +    return area;
++}
++
++// Where a card or dialog goes in `safe`: all of it, or with a division region (the fold) one side of it:
++// right of a vertical fold (the trailing half), below a horizontal one (the half that lies on the table).
++// Unchanged when that side would be empty.
++static inline Ps4ViewRect ps4_view_panel_area(Ps4ViewRect safe, const Ps4ViewRect *regions,
++                                              const Ps4ViewRegionKind *kinds, int count) {
++    for (int i = 0; i < count; ++i) {
++        if (kinds[i] != PS4_VIEW_REGION_DIVISION) continue;
++        const Ps4ViewRect r = ps4_view_intersect(safe, regions[i]);
++        if (ps4_view_rect_empty(r)) continue;
++        const Ps4ViewRect side = r.h >= r.w
++                                     ? (Ps4ViewRect){r.x + r.w, safe.y, safe.x + safe.w - (r.x + r.w), safe.h}
++                                     : (Ps4ViewRect){safe.x, r.y + r.h, safe.w, safe.y + safe.h - (r.y + r.h)};
++        if (!ps4_view_rect_empty(side)) safe = side;
++    }
++    return safe;
 +}
 +
 +// The part of the image's width that a fold running down the screen covers, within the top `strip`
@@ -28554,10 +28571,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..1e1af59
+index 0000000..5e33f19
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1287 @@
+@@ -0,0 +1,1277 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -28605,6 +28622,7 @@ index 0000000..1e1af59
 +#include "ps4_address_layout.h"
 +#include "ps4_host_pause.h"
 +#include "ps4_ios_view_area.h"
++#include "ps4_ui_kit.h"
 +
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "menu_gesture.h"
@@ -29415,13 +29433,10 @@ index 0000000..1e1af59
 +    }
 +    if (problem) {
 +        fprintf(stderr, "[ps4-ios] not starting the game: %s\n", problem.UTF8String);
-+        UILabel *label = [[UILabel alloc] initWithFrame:CGRectInset(g_view.bounds, 32, 32)];
-+        label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-+        label.numberOfLines = 0;
-+        label.textColor = UIColor.whiteColor;
-+        label.textAlignment = NSTextAlignmentCenter;
-+        label.text = [NSString stringWithFormat:@"%@\n\n%@", problem, g_launch_facts];
-+        [g_view addSubview:label];
++        UIView *view = ps4_ui_problem_view(@"The game cannot start", problem, g_launch_facts);
++        view.frame = g_view.bounds;
++        view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++        [g_view addSubview:view];
 +        return;
 +    }
 +    pthread_mutex_lock(&g_host_mutex);
@@ -29569,29 +29584,21 @@ index 0000000..1e1af59
 +    __block NSInteger chosen = 0;
 +    __block NSString *field_text = nil;
 +    dispatch_async(dispatch_get_main_queue(), ^{
-+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-+                                                                       message:message
-+                                                                preferredStyle:UIAlertControllerStyleAlert];
-+        if (text != PS4_IOS_ALERT_NO_TEXT) {
-+            [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-+                field.text = initial_text;
-+                field.placeholder = placeholder;
-+                field.secureTextEntry = (text == PS4_IOS_ALERT_SECURE_TEXT);
-+            }];
-+        }
-+        __weak UIAlertController *weak_alert = alert;
-+        [buttons enumerateObjectsUsingBlock:^(NSString *button, NSUInteger index, BOOL *stop) {
-+            (void)stop;
-+            [alert addAction:[UIAlertAction actionWithTitle:button
-+                                                      style:UIAlertActionStyleDefault
-+                                                    handler:^(UIAlertAction *action) {
-+                (void)action;
-+                chosen = (NSInteger)index;
-+                field_text = weak_alert.textFields.firstObject.text;
-+                dispatch_semaphore_signal(done);
-+            }]];
++        PS4UIDialog *dialog = [[PS4UIDialog alloc] initWithTitle:title ?: @""
++                                                         message:message
++                                                         buttons:buttons
++                                                      completion:^(NSInteger index, NSString *typed) {
++            chosen = index;
++            field_text = typed;
++            dispatch_semaphore_signal(done);
 +        }];
-+        [g_window.rootViewController presentViewController:alert animated:YES completion:nil];
++        if (text != PS4_IOS_ALERT_NO_TEXT)
++            [dialog addTextField:initial_text placeholder:placeholder secure:text == PS4_IOS_ALERT_SECURE_TEXT];
++        // Over whatever the app already shows (the settings sheet, a file picker).
++        UIViewController *top = g_window.rootViewController;
++        while (top.presentedViewController && !top.presentedViewController.beingDismissed)
++            top = top.presentedViewController;
++        [top presentViewController:dialog animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 +    });
 +    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
 +    if (entered) *entered = (chosen == 0) ? field_text : nil;
@@ -29879,10 +29886,10 @@ index 0000000..0144947
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..27009b1
+index 0000000..47d22f8
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,1489 @@
+@@ -0,0 +1,1541 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS native settings screen (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
@@ -29899,6 +29906,8 @@ index 0000000..27009b1
 +#include "ps4_host_pause.h"
 +#include "ps4_input_map.h"
 +#include "ps4_ios_setup.h"
++#include "ps4_ui_kit.h"
++#include "ps4_ios_view_area.h"
 +
 +// ---------------------------------------------------------------------------------------------
 +// Row model: each page rebuilds its sections from the host snapshot after every change.
@@ -29957,6 +29966,7 @@ index 0000000..27009b1
 +
 +@class PS4SettingsPage;
 +static UINavigationController *g_nav;  // the presented settings screen, nil when closed
++static PS4UIPromptBar *g_prompts;      // controller buttons along its bottom edge
 +static CADisplayLink *g_pad_link;      // controller navigation while it is shown
 +static NSArray<id> *g_pad_observers;   // controller connect / disconnect while it is shown
 +static BOOL g_paused;                  // PS4_HOST_PAUSE_MENU is set by this screen
@@ -30007,9 +30017,16 @@ index 0000000..27009b1
 +    [super viewDidLoad];
 +    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
 +    self.tableView.estimatedRowHeight = 52;
++    PS4UIBackdrop *backdrop = [PS4UIBackdrop new];
++    backdrop.mosaicColumns = 1;
++    self.tableView.backgroundView = backdrop;
++    self.tableView.separatorColor = ps4_ui_color_alpha(PS4_UI_WHITE, 0.3);
++    self.title = self.title.localizedUppercaseString;
 +    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 +    self.navigationItem.rightBarButtonItem =
 +        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
++    // The system draws Done filled with its tint: blue keeps the white mark readable.
++    self.navigationItem.rightBarButtonItem.tintColor = ps4_ui_color(PS4_UI_ROW);
 +    [self rebuild];
 +}
 +
@@ -30024,6 +30041,13 @@ index 0000000..27009b1
 +}
 +
 +- (BOOL)canBecomeFirstResponder { return YES; }
++
++#if PS4_IOS_HAVE_RESERVED_REGIONS
++// iPhone Duo (iOS 27.1) would move Done into a bar down the leading edge, over the rows.
++- (UIVerticalBarBehavior)preferredVerticalBarBehavior API_AVAILABLE(ios(27.1)) {
++    return UIVerticalBarBehaviorDisabled;
++}
++#endif
 +
 +- (NSArray<PS4Section *> *)buildSections { return @[]; }
 +
@@ -30073,22 +30097,51 @@ index 0000000..27009b1
 +    return self.sections[section].footer;
 +}
 +
-+// A footer that asks for a restart is shown as a warning (orange, with an icon).
++// A sparkle before each section heading.
++static UIImage *heading_mark(void) {
++    static UIImage *mark;
++    if (!mark) {
++        const CGRect r = CGRectMake(0, 0, 14, 14);
++        mark = [[[UIGraphicsImageRenderer alloc] initWithSize:r.size] imageWithActions:^(UIGraphicsImageRendererContext *c) {
++            (void)c;
++            [ps4_ui_color(PS4_UI_YELLOW) setFill];
++            [ps4_ui_sparkle_path(r) fill];
++        }];
++    }
++    return mark;
++}
++
++- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
++    if (![view isKindOfClass:UITableViewHeaderFooterView.class] || section >= (NSInteger)self.sections.count) return;
++    UITableViewHeaderFooterView *header = (UITableViewHeaderFooterView *)view;
++    UIListContentConfiguration *c = header.defaultContentConfiguration;
++    c.text = self.sections[section].header;
++    c.textProperties.font = ps4_ui_font(PS4UIFontHeading);
++    c.textProperties.color = ps4_ui_color(PS4_UI_WHITE);
++    c.textProperties.transform = UIListContentTextTransformUppercase;
++    c.image = c.text.length ? heading_mark() : nil;
++    header.contentConfiguration = c;
++    ps4_ui_drop_shadow(header);
++}
++
++// A footer that asks for a restart is shown as a warning (amber, with an icon).
 +- (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
 +    if (![view isKindOfClass:UITableViewHeaderFooterView.class] || section >= (NSInteger)self.sections.count) return;
 +    UITableViewHeaderFooterView *footer = (UITableViewHeaderFooterView *)view;
 +    UIListContentConfiguration *c = footer.defaultContentConfiguration;
 +    c.text = self.sections[section].footer;
++    c.textProperties.color = ps4_ui_color(PS4_UI_MUTED);
 +    if ([c.text hasPrefix:@"Restart needed"]) {
-+        c.textProperties.color = UIColor.systemOrangeColor;
++        c.textProperties.color = ps4_ui_color(PS4_UI_YELLOW);
 +        c.image = [UIImage systemImageNamed:@"arrow.clockwise.circle.fill"];
-+        c.imageProperties.tintColor = UIColor.systemOrangeColor;
++        c.imageProperties.tintColor = ps4_ui_color(PS4_UI_YELLOW);
 +    }
 +    footer.contentConfiguration = c;
 +}
 +
 +- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
 +    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
++    ps4_ui_style_cell(cell);
 +    [self configureCell:cell row:[self rowAt:indexPath]];
 +    return cell;
 +}
@@ -30100,21 +30153,18 @@ index 0000000..27009b1
 +                                                               : UIListContentConfiguration.valueCellConfiguration;
 +    c.text = row.title;
 +    c.secondaryText = row.subtitle ?: row.value;
-+    if (row.subtitle) {
-+        c.secondaryTextProperties.color = row.warning ? UIColor.systemOrangeColor : UIColor.secondaryLabelColor;
-+        c.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-+    }
++    c.textProperties.color = ps4_ui_color(PS4_UI_WHITE);
++    c.secondaryTextProperties.color = ps4_ui_color(row.warning ? PS4_UI_YELLOW : PS4_UI_MUTED);
++    if (row.subtitle) c.secondaryTextProperties.font = ps4_ui_font(PS4UIFontCaption);
 +    if (row.symbol) {
 +        c.image = [UIImage systemImageNamed:row.symbol];
-+        c.imageProperties.tintColor = row.warning ? UIColor.systemOrangeColor : nil;
++        c.imageProperties.tintColor = ps4_ui_color(row.warning ? PS4_UI_YELLOW : PS4_UI_WHITE);
 +    }
 +    if (row.kind == PS4RowAction) {
-+        c.textProperties.color = row.disabled ? UIColor.tertiaryLabelColor
-+                                 : row.destructive ? UIColor.systemRedColor
-+                                                   : self.view.tintColor;
-+    } else if (row.disabled) {
-+        c.textProperties.color = UIColor.secondaryLabelColor;
++        c.textProperties.font = ps4_ui_font(PS4UIFontHeading);
++        if (row.destructive) c.textProperties.color = ps4_ui_color(PS4_UI_DANGER_ON_BLUE);
 +    }
++    if (row.disabled) c.textProperties.color = ps4_ui_color(PS4_UI_MUTED);
 +    cell.contentConfiguration = c;
 +}
 +
@@ -30134,7 +30184,7 @@ index 0000000..27009b1
 +        return;
 +    }
 +    for (UIView *v in cell.contentView.subviews)
-+        if (v.tag == 7001) [v removeFromSuperview];
++        if (v.tag == PS4_UI_ROW_TEXT_TAG) [v removeFromSuperview];
 +    cell.accessoryView = nil;
 +    cell.accessoryType = UITableViewCellAccessoryNone;
 +    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -30145,6 +30195,7 @@ index 0000000..27009b1
 +        UISwitch *sw = [UISwitch new];
 +        sw.on = row.selected != 0;
 +        sw.enabled = !row.disabled;
++        sw.onTintColor = ps4_ui_color(PS4_UI_ORANGE);
 +        [sw addAction:[UIAction actionWithHandler:^(UIAction *a) {
 +                (void)weak;
 +                if (row.changed) row.changed(((UISwitch *)a.sender).on ? 1 : 0);
@@ -30158,6 +30209,14 @@ index 0000000..27009b1
 +        UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:row.options];
 +        seg.selectedSegmentIndex = row.selected;
 +        seg.enabled = !row.disabled;
++        // Its own dark track keeps it readable on the white selected band.
++        seg.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
++        seg.selectedSegmentTintColor = ps4_ui_color(PS4_UI_ORANGE);
++        [seg setTitleTextAttributes:@{NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_WHITE)}
++                           forState:UIControlStateNormal];
++        [seg setTitleTextAttributes:@{NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_INK),
++                                      NSFontAttributeName : [UIFont systemFontOfSize:13 weight:UIFontWeightHeavy]}
++                           forState:UIControlStateSelected];
 +        [seg addAction:[UIAction actionWithHandler:^(UIAction *a) {
 +                 if (row.changed) row.changed(((UISegmentedControl *)a.sender).selectedSegmentIndex);
 +             }]
@@ -30179,6 +30238,8 @@ index 0000000..27009b1
 +        slider.value = (float)row.selected;
 +        slider.enabled = !row.disabled;
 +        slider.continuous = YES;
++        slider.minimumTrackTintColor = ps4_ui_color(PS4_UI_ORANGE);
++        slider.maximumTrackTintColor = ps4_ui_color(PS4_UI_INK);
 +        __weak UITableViewCell *weak_cell = cell;
 +        [slider addAction:[UIAction actionWithHandler:^(UIAction *a) {
 +                    UISlider *s = (UISlider *)a.sender;
@@ -30210,7 +30271,7 @@ index 0000000..27009b1
 +        config.titleLineBreakMode = NSLineBreakByTruncatingTail;
 +        config.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 0, 4);
 +        UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
-+        button.tag = 7001;
++        button.tag = PS4_UI_ROW_TEXT_TAG;
 +        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
 +        button.enabled = !row.disabled;
 +        button.showsMenuAsPrimaryAction = YES;
@@ -30242,7 +30303,8 @@ index 0000000..27009b1
 +        if (row.value && row.subtitle) {
 +            UILabel *value = [UILabel new];
 +            value.text = row.value;
-+            value.textColor = UIColor.secondaryLabelColor;
++            value.textColor = ps4_ui_color(PS4_UI_WHITE);
++            value.tag = PS4_UI_ROW_TEXT_TAG;
 +            value.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
 +            [value sizeToFit];
 +            cell.accessoryView = value;
@@ -30257,7 +30319,8 @@ index 0000000..27009b1
 +        if (row.value && row.subtitle) {
 +            UILabel *value = [UILabel new];
 +            value.text = row.value;
-+            value.textColor = UIColor.secondaryLabelColor;
++            value.textColor = ps4_ui_color(PS4_UI_WHITE);
++            value.tag = PS4_UI_ROW_TEXT_TAG;
 +            [value sizeToFit];
 +            cell.accessoryView = value;
 +        }
@@ -30381,10 +30444,15 @@ index 0000000..27009b1
 +- (void)done { ps4_ios_settings_dismiss(); }
 +
 +- (void)showError:(NSString *)message {
-+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Not Saved" message:message
-+                                                            preferredStyle:UIAlertControllerStyleAlert];
-+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-+    [self presentViewController:alert animated:YES completion:nil];
++    __weak PS4SettingsPage *weak = self;
++    PS4UIDialog *dialog = [[PS4UIDialog alloc] initWithTitle:@"Not Saved" message:message
++                                                     buttons:@[ @PS4_UI_LABEL_OK ]
++                                                  completion:^(NSInteger index, NSString *text) {
++                                                      (void)index;
++                                                      (void)text;
++                                                      [weak becomeFirstResponder];
++                                                  }];
++    [self presentViewController:dialog animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 +}
 +
 +- (NSArray<UIKeyCommand *> *)keyCommands {
@@ -30859,7 +30927,7 @@ index 0000000..27009b1
 +    Ps4GpuMenuHost host;
 +    Ps4GpuControlsView *v = controls_snapshot(&host);
 +    if (!v || _row >= v->row_count) return @[];
-+    self.title = @(v->rows[_row].label);
++    self.title = @(v->rows[_row].label).localizedUppercaseString;
 +    __weak PS4BindingPage *weak = self;
 +    const int row = _row;
 +    NSMutableArray<PS4Section *> *out = [NSMutableArray array];
@@ -30915,6 +30983,8 @@ index 0000000..27009b1
 +    UILabel *_title, *_detail;
 +    UIStackView *_buttons;
 +    UIButton *_move, *_keep, *_cancel;
++    PS4UIPromptBar *_prompts;
++    PS4UICardView *_card;
 +}
 +
 +- (instancetype)initWithRow:(int)row device:(int)device add:(BOOL)add owner:(PS4SettingsPage *)owner {
@@ -30927,59 +30997,45 @@ index 0000000..27009b1
 +    return self;
 +}
 +
-+- (UIButton *)button:(NSString *)title filled:(BOOL)filled action:(SEL)action {
-+    UIButtonConfiguration *c = filled ? UIButtonConfiguration.filledButtonConfiguration
-+                                      : UIButtonConfiguration.tintedButtonConfiguration;
-+    c.title = title;
-+    c.buttonSize = UIButtonConfigurationSizeLarge;
-+    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
++- (UIButton *)button:(NSString *)title kind:(PS4UIButtonKind)kind action:(SEL)action {
++    PS4UIButton *b = [PS4UIButton buttonWithTitle:title kind:kind];
++    b.ps4OnPaper = YES;
 +    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
 +    return b;
 +}
 +
 +- (void)viewDidLoad {
 +    [super viewDidLoad];
-+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
-+    UIView *card = [UIView new];
-+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-+    card.layer.cornerRadius = 20;
-+    card.layer.cornerCurve = kCACornerCurveContinuous;
-+    card.translatesAutoresizingMaskIntoConstraints = NO;
++    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
++    _card = [[PS4UICardView alloc] initWithFrame:self.view.bounds];
++    _card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    [self.view addSubview:_card];
 +    _title = [UILabel new];
-+    _title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle3];
++    _title.font = ps4_ui_font(PS4UIFontHeading);
 +    _title.adjustsFontForContentSizeCategory = YES;
++    _title.textColor = ps4_ui_color(PS4_UI_INK);
 +    _title.numberOfLines = 0;
-+    _title.textAlignment = NSTextAlignmentCenter;
 +    _detail = [UILabel new];
-+    _detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
++    _detail.font = ps4_ui_font(PS4UIFontBody);
 +    _detail.adjustsFontForContentSizeCategory = YES;
-+    _detail.textColor = UIColor.secondaryLabelColor;
++    _detail.textColor = ps4_ui_color(PS4_UI_INK_SOFT);
 +    _detail.numberOfLines = 0;
-+    _detail.textAlignment = NSTextAlignmentCenter;
-+    _move = [self button:@"Move Here" filled:YES action:@selector(moveTapped)];
-+    _keep = [self button:@"Keep Both" filled:NO action:@selector(keepTapped)];
-+    _cancel = [self button:@"Cancel" filled:NO action:@selector(cancelTapped)];
++    _card.title = @"Controls";
++    _move = [self button:@"Move Here" kind:PS4UIButtonPrimary action:@selector(moveTapped)];
++    _keep = [self button:@"Keep Both" kind:PS4UIButtonSecondary action:@selector(keepTapped)];
++    _cancel = [self button:@PS4_UI_LABEL_CANCEL kind:PS4UIButtonSecondary action:@selector(cancelTapped)];
 +    _buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ _move, _keep, _cancel ]];
-+    _buttons.axis = UILayoutConstraintAxisHorizontal;
-+    _buttons.spacing = 12;
++    _buttons.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)
++                        ? UILayoutConstraintAxisVertical
++                        : UILayoutConstraintAxisHorizontal;
++    _buttons.spacing = PS4_UI_SPACE_M;
 +    _buttons.distribution = UIStackViewDistributionFillEqually;
-+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ _title, _detail, _buttons ]];
-+    stack.axis = UILayoutConstraintAxisVertical;
-+    stack.spacing = 14;
-+    stack.translatesAutoresizingMaskIntoConstraints = NO;
-+    [card addSubview:stack];
-+    [self.view addSubview:card];
-+    [NSLayoutConstraint activateConstraints:@[
-+        [card.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-+        [card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
-+        [card.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor constant:-32],
-+        [stack.topAnchor constraintEqualToAnchor:card.topAnchor constant:24],
-+        [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20],
-+        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
-+        [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
-+        [_cancel.heightAnchor constraintGreaterThanOrEqualToConstant:50],
-+    ]];
-+    [card.widthAnchor constraintEqualToConstant:420].priority = UILayoutPriorityDefaultHigh;
++    _prompts = [[PS4UIPromptBar alloc] initWithActions:0 labels:@{
++        @(PS4_UI_NAV_CONFIRM) : @"Move Here",
++        @(PS4_UI_NAV_ALT) : @"Keep Both",
++        @(PS4_UI_NAV_BACK) : @PS4_UI_LABEL_CANCEL,
++    }];
++    for (UIView *v in @[ _title, _detail, _buttons, _prompts ]) [_card.content addArrangedSubview:v];
 +    controls_command(PS4GPU_CONTROLS_CAPTURE, _row, _device, _add ? 1 : 0);
 +    [self refresh];
 +    _timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0 target:self selector:@selector(tick) userInfo:nil repeats:YES];
@@ -31007,6 +31063,8 @@ index 0000000..27009b1
 +        _detail.text = @(v->question_text);
 +        _move.hidden = NO;
 +        _keep.hidden = NO;
++        _prompts.actions = PS4_UI_NAV_CONFIRM | PS4_UI_NAV_ALT | PS4_UI_NAV_BACK;
++        [_card contentChanged];
 +        return;
 +    }
 +    if (v->capture_row < 0) return [self finish];
@@ -31018,6 +31076,8 @@ index 0000000..27009b1
 +                    (v->capture_ms_left + 999) / 1000];
 +    _move.hidden = YES;
 +    _keep.hidden = YES;
++    _prompts.actions = 0;
++    [_card contentChanged];
 +}
 +
 +- (void)finish {
@@ -31138,10 +31198,13 @@ index 0000000..27009b1
 +    view.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
 +    view.adjustsFontForContentSizeCategory = YES;
 +    view.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
-+    view.backgroundColor = UIColor.systemGroupedBackgroundColor;
++    view.textColor = ps4_ui_color(PS4_UI_WHITE);
++    view.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
 +    [self.view addSubview:view];
 +    self.navigationItem.rightBarButtonItem =
 +        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
++    // The system draws Done filled with its tint: blue keeps the white mark readable.
++    self.navigationItem.rightBarButtonItem.tintColor = ps4_ui_color(PS4_UI_ROW);
 +}
 +
 +- (void)done { ps4_ios_settings_dismiss(); }
@@ -31163,92 +31226,49 @@ index 0000000..27009b1
 +// shown (UIKit's focus system does not follow game controllers on iPhone and iPad).
 +// ---------------------------------------------------------------------------------------------
 +
-+enum {
-+    NAV_UP = 1 << 0, NAV_DOWN = 1 << 1, NAV_LEFT = 1 << 2, NAV_RIGHT = 1 << 3,
-+    NAV_A = 1 << 4, NAV_B = 1 << 5, NAV_X = 1 << 6, NAV_L1 = 1 << 7, NAV_R1 = 1 << 8, NAV_MENU = 1 << 9,
-+};
-+
 +@interface PS4PadNavigator : NSObject
++@property(nonatomic, readonly) PS4UINavigator *navigator;
 +- (void)tick:(CADisplayLink *)link;
 +@end
 +
-+@implementation PS4PadNavigator {
-+    unsigned _held;
-+    CFTimeInterval _repeatAt;
-+}
-+
-+static unsigned pad_nav_state(void) {
-+    GCController *c = GCController.current;
-+    if (!c.extendedGamepad) {
-+        for (GCController *any in GCController.controllers)
-+            if (any.extendedGamepad) {
-+                c = any;
-+                break;
-+            }
-+    }
-+    GCExtendedGamepad *gp = c.extendedGamepad;
-+    if (!gp) return 0;
-+    unsigned s = 0;
-+    const float ly = gp.leftThumbstick.yAxis.value, lx = gp.leftThumbstick.xAxis.value;
-+    if (gp.dpad.up.pressed || ly > 0.6f) s |= NAV_UP;
-+    if (gp.dpad.down.pressed || ly < -0.6f) s |= NAV_DOWN;
-+    if (gp.dpad.left.pressed || lx < -0.6f) s |= NAV_LEFT;
-+    if (gp.dpad.right.pressed || lx > 0.6f) s |= NAV_RIGHT;
-+    if (gp.buttonA.pressed) s |= NAV_A;
-+    if (gp.buttonB.pressed) s |= NAV_B;
-+    if (gp.buttonX.pressed) s |= NAV_X;
-+    if (gp.leftShoulder.pressed) s |= NAV_L1;
-+    if (gp.rightShoulder.pressed) s |= NAV_R1;
-+    if (gp.buttonMenu.pressed) s |= NAV_MENU;
-+    return s;
++@implementation PS4PadNavigator
++- (instancetype)init {
++    if ((self = [super init])) _navigator = [PS4UINavigator new];
++    return self;
 +}
 +
 +- (void)tick:(CADisplayLink *)link {
-+    const unsigned now = pad_nav_state();
-+    const unsigned pressed = now & ~_held;
-+    _held = now;
++    // Read every frame, so that a press made while a dialog is up is not seen again afterwards.
++    const unsigned pressed = [_navigator pressesAt:link.timestamp];
 +    if (!g_nav) return;
 +    UIViewController *top = g_nav.presentedViewController;
 +    if ([top isKindOfClass:PS4CapturePage.class]) {
 +        // Waiting for an input: the buttons are that input. In the conflict question: Cross / A moves the
 +        // input here, Square / X keeps both, Circle / B cancels.
 +        PS4CapturePage *capture = (PS4CapturePage *)top;
-+        if (pressed & NAV_A) [capture padConfirm:1];
-+        else if (pressed & NAV_X) [capture padConfirm:0];
-+        else if (pressed & NAV_B) [capture padConfirm:-1];
++        if (pressed & PS4_UI_NAV_CONFIRM) [capture padConfirm:1];
++        else if (pressed & PS4_UI_NAV_ALT) [capture padConfirm:0];
++        else if (pressed & PS4_UI_NAV_BACK) [capture padConfirm:-1];
 +        return;
 +    }
-+    if (top) {
-+        // An alert or the folder picker: Circle / B closes an alert; the picker is touch only.
-+        if ((pressed & NAV_B) && [top isKindOfClass:UIAlertController.class]) [top dismissViewControllerAnimated:YES completion:nil];
-+        return;
-+    }
++    if (top) return; // a dialog navigates itself (ps4_ui_kit.h); the folder picker is touch only
 +    PS4SettingsPage *page = [g_nav.topViewController isKindOfClass:PS4SettingsPage.class]
 +                                ? (PS4SettingsPage *)g_nav.topViewController
 +                                : nil;
-+    if (pressed & (NAV_B | NAV_MENU)) {
++    if (pressed & (PS4_UI_NAV_BACK | PS4_UI_NAV_MENU)) {
 +        if (page) [page back];
 +        else if (g_nav.viewControllers.count > 1) [g_nav popViewControllerAnimated:YES];
 +        else ps4_ios_settings_dismiss();
 +        return;
 +    }
 +    if (!page) return;
-+    // Directions repeat while held: first after 0.4 s, then every 0.1 s.
-+    const unsigned dirs = NAV_UP | NAV_DOWN | NAV_LEFT | NAV_RIGHT;
-+    unsigned fire = pressed & dirs;
-+    const CFTimeInterval t = link.timestamp;
-+    if (fire) _repeatAt = t + 0.4;
-+    else if ((now & dirs) && t >= _repeatAt) {
-+        fire = now & dirs;
-+        _repeatAt = t + 0.1;
-+    }
-+    if (fire & NAV_UP) [page moveCursor:-1];
-+    if (fire & NAV_DOWN) [page moveCursor:1];
-+    if (fire & NAV_LEFT) [page adjust:-1];
-+    if (fire & NAV_RIGHT) [page adjust:1];
-+    if (pressed & NAV_L1) [page jumpSection:-1];
-+    if (pressed & NAV_R1) [page jumpSection:1];
-+    if (pressed & NAV_A) {
++    if (pressed & PS4_UI_NAV_UP) [page moveCursor:-1];
++    if (pressed & PS4_UI_NAV_DOWN) [page moveCursor:1];
++    if (pressed & PS4_UI_NAV_LEFT) [page adjust:-1];
++    if (pressed & PS4_UI_NAV_RIGHT) [page adjust:1];
++    if (pressed & PS4_UI_NAV_PREV) [page jumpSection:-1];
++    if (pressed & PS4_UI_NAV_NEXT) [page jumpSection:1];
++    if (pressed & PS4_UI_NAV_CONFIRM) {
 +        if (!page.cursor) [page moveCursor:1];
 +        else [page activate];
 +    }
@@ -31284,9 +31304,43 @@ index 0000000..27009b1
 +    return nil;
 +}
 +
++// The strip with the controller's buttons along the sheet's bottom edge, only while a controller is
++// connected, so that touch keeps the full height (466 pt on iPhone Duo's outer display).
++static void update_prompt_strip(void) {
++    if (!g_nav || !g_prompts) return;
++    const BOOL connected = ps4_ui_controller_connected();
++    UIView *strip = g_prompts.superview;
++    strip.hidden = !connected;
++    const CGFloat height = connected ? [g_prompts systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height +
++                                           2 * PS4_UI_SPACE_S
++                                     : 0;
++    g_nav.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, height, 0);
++}
++
++static void add_prompt_strip(UINavigationController *nav) {
++    UIView *strip = [UIView new];
++    strip.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
++    strip.translatesAutoresizingMaskIntoConstraints = NO;
++    g_prompts = [[PS4UIPromptBar alloc]
++        initWithActions:PS4_UI_NAV_CONFIRM | PS4_UI_NAV_BACK | PS4_UI_NAV_LEFT | PS4_UI_NAV_PREV];
++    g_prompts.translatesAutoresizingMaskIntoConstraints = NO;
++    [strip addSubview:g_prompts];
++    [nav.view addSubview:strip];
++    [NSLayoutConstraint activateConstraints:@[
++        [strip.leadingAnchor constraintEqualToAnchor:nav.view.leadingAnchor],
++        [strip.trailingAnchor constraintEqualToAnchor:nav.view.trailingAnchor],
++        [strip.bottomAnchor constraintEqualToAnchor:nav.view.bottomAnchor],
++        [g_prompts.topAnchor constraintEqualToAnchor:strip.topAnchor constant:PS4_UI_SPACE_S],
++        [g_prompts.centerXAnchor constraintEqualToAnchor:strip.centerXAnchor],
++        // Above the home indicator; independent of the inset the strip itself adds.
++        [g_prompts.bottomAnchor constraintEqualToAnchor:nav.view.bottomAnchor constant:-PS4_UI_SPACE_L],
++    ]];
++}
++
 +static void settings_closed(void) {
 +    if (!g_nav) return;
 +    g_nav = nil;
++    g_prompts = nil;
 +    [g_pad_link invalidate];
 +    g_pad_link = nil;
 +    for (id observer in g_pad_observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
@@ -31324,8 +31378,11 @@ index 0000000..27009b1
 +    nav.preferredContentSize = CGSizeMake(620, 720);
 +    if (!g_sheet_delegate) g_sheet_delegate = [PS4SettingsSheetDelegate new];
 +    nav.presentationController.delegate = g_sheet_delegate;
++    ps4_ui_style_navigation(nav);
 +    g_nav = nav;
 +    ps4_settings_native_set_open(1); // neutral game input from now on
++    add_prompt_strip(nav);
++    update_prompt_strip();
 +    [host presentViewController:nav animated:YES completion:^{
 +        // Pause after the sheet is up (the pause waits for the GPU to finish its work).
 +        if (g_nav == nav && !g_paused) {
@@ -31334,6 +31391,7 @@ index 0000000..27009b1
 +        }
 +    }];
 +    if (!g_navigator) g_navigator = [PS4PadNavigator new];
++    [g_navigator.navigator prime]; // the press that opened the screen does not act in it
 +    g_pad_link = [CADisplayLink displayLinkWithTarget:g_navigator selector:@selector(tick:)];
 +    g_pad_link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
 +    [g_pad_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -31349,6 +31407,7 @@ index 0000000..27009b1
 +                                             (void)note;
 +                                             fprintf(stderr, "[ps4-ios-settings] controllers changed: %lu connected\n",
 +                                                     (unsigned long)GCController.controllers.count);
++                                             update_prompt_strip();
 +                                             if ([g_nav.topViewController isKindOfClass:PS4SettingsPage.class])
 +                                                 [(PS4SettingsPage *)g_nav.topViewController rebuild];
 +                                         }]];
@@ -31417,10 +31476,10 @@ index 0000000..abe0b97
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
 new file mode 100644
-index 0000000..21295d4
+index 0000000..8c82b64
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,505 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// iOS first-launch setup screen (ps4_ios_setup.h).
 +#include <TargetConditionals.h>
@@ -31431,6 +31490,7 @@ index 0000000..21295d4
 +#include <stdlib.h>
 +#include <string.h>
 +#include "ps4_sfo.h"
++#include "ps4_ui_kit.h"
 +
 +static NSString *const kGameBookmark = @"PS4RecompGameFolderBookmark";
 +static NSString *const kDLCBookmark = @"PS4RecompDLCFolderBookmark";
@@ -31593,6 +31653,11 @@ index 0000000..21295d4
 +    NSArray<UIButton *> *_pickButtons;
 +    volatile BOOL _cancel;
 +    BOOL _copying;
++    UIScrollView *_scroll;
++    PS4UIPromptBar *_prompts;
++    PS4UINavigator *_navigator;
++    CADisplayLink *_link;
++    UIButton *_cursor; // keyboard / controller cursor, nil while touch is used
 +}
 +
 +- (instancetype)initWithReason:(NSString *)reason start:(void (^)(void))start {
@@ -31603,19 +31668,17 @@ index 0000000..21295d4
 +    return self;
 +}
 +
-+static UILabel *make_label(UIFont *font, UIColor *color) {
++static UILabel *make_label(PS4UIFontRole role, unsigned color) {
 +    UILabel *label = [[UILabel alloc] init];
-+    label.font = font;
-+    label.textColor = color;
++    label.font = ps4_ui_font(role);
++    label.adjustsFontForContentSizeCategory = YES;
++    label.textColor = ps4_ui_color(color);
 +    label.numberOfLines = 0;
 +    return label;
 +}
 +
-+- (UIButton *)button:(NSString *)title action:(SEL)action prominent:(BOOL)prominent {
-+    UIButtonConfiguration *config = prominent ? UIButtonConfiguration.filledButtonConfiguration
-+                                              : UIButtonConfiguration.tintedButtonConfiguration;
-+    config.title = title;
-+    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
++- (UIButton *)button:(NSString *)title action:(SEL)action kind:(PS4UIButtonKind)kind {
++    PS4UIButton *button = [PS4UIButton buttonWithTitle:title kind:kind];
 +    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
 +    return button;
 +}
@@ -31624,66 +31687,166 @@ index 0000000..21295d4
 +    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ button, label ]];
 +    row.axis = UILayoutConstraintAxisVertical;
 +    row.alignment = UIStackViewAlignmentLeading;
-+    row.spacing = 4;
++    row.spacing = PS4_UI_SPACE_XS;
 +    return row;
 +}
 +
 +- (void)viewDidLoad {
 +    [super viewDidLoad];
-+    self.view.backgroundColor = UIColor.blackColor;
 +    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-+    UILabel *title = make_label([UIFont boldSystemFontOfSize:24], UIColor.whiteColor);
-+    title.text = @"Set up the game";
-+    UILabel *intro = make_label([UIFont systemFontOfSize:15], UIColor.lightGrayColor);
++    self.view.tintColor = ps4_ui_color(PS4_UI_WHITE);
++    PS4UIBackdrop *backdrop = [[PS4UIBackdrop alloc] initWithFrame:self.view.bounds];
++    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    [self.view addSubview:backdrop];
++    UILabel *intro = make_label(PS4UIFontBody, PS4_UI_WHITE);
 +    intro.text = [NSString stringWithFormat:@"%@\n\nChoose your decrypted game folder (it contains eboot.bin and "
 +                  @"sce_sys). Put it on this device first, for example with the Files app or Finder. You can use it "
 +                  @"where it is, or copy it into this app (needs as much free space as the folder).", _reason];
-+    _gameLabel = make_label([UIFont systemFontOfSize:13], UIColor.grayColor);
-+    _dlcLabel = make_label([UIFont systemFontOfSize:13], UIColor.grayColor);
-+    _savesLabel = make_label([UIFont systemFontOfSize:13], UIColor.grayColor);
++    _gameLabel = make_label(PS4UIFontCaption, PS4_UI_MUTED);
++    _dlcLabel = make_label(PS4UIFontCaption, PS4_UI_MUTED);
++    _savesLabel = make_label(PS4UIFontCaption, PS4_UI_MUTED);
 +    _dlcLabel.text = @"Optional: a folder with one sub-folder per add-on.";
 +    _savesLabel.text = @"Optional: a save-data folder from the Mac app (~/Library/Application Support/PS4Recomp/saves).";
-+    UIButton *game = [self button:@"Choose Game Folder…" action:@selector(pickGame) prominent:NO];
-+    UIButton *dlc = [self button:@"Choose DLC Folder…" action:@selector(pickDLC) prominent:NO];
-+    UIButton *saves = [self button:@"Import Saves…" action:@selector(pickSaves) prominent:NO];
++    UIButton *game = [self button:@"Choose Game Folder…" action:@selector(pickGame) kind:PS4UIButtonSecondary];
++    UIButton *dlc = [self button:@"Choose DLC Folder…" action:@selector(pickDLC) kind:PS4UIButtonSecondary];
++    UIButton *saves = [self button:@"Import Saves…" action:@selector(pickSaves) kind:PS4UIButtonSecondary];
 +    _pickButtons = @[ game, dlc, saves ];
-+    _status = make_label([UIFont systemFontOfSize:14], UIColor.whiteColor);
++    _status = make_label(PS4UIFontBody, PS4_UI_WHITE);
 +    _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
++    _progress.progressTintColor = ps4_ui_color(PS4_UI_ORANGE);
++    _progress.trackTintColor = ps4_ui_color(PS4_UI_INK);
 +    _progress.hidden = YES;
-+    _cancelButton = [self button:@"Cancel Copy" action:@selector(cancelCopy) prominent:NO];
++    _cancelButton = [self button:@"Cancel Copy" action:@selector(cancelCopy) kind:PS4UIButtonDestructive];
 +    _cancelButton.hidden = YES;
-+    _startButton = [self button:@"Start" action:@selector(startTapped) prominent:YES];
++    _startButton = [self button:@"Start" action:@selector(startTapped) kind:PS4UIButtonPrimary];
 +    _startButton.enabled = getenv("PS4_APP_DIR") != NULL;
 +    if (getenv("PS4_APP_DIR")) _gameLabel.text = [NSString stringWithFormat:@"Using %s", getenv("PS4_APP_DIR")];
++    _prompts = [[PS4UIPromptBar alloc] initWithActions:PS4_UI_NAV_CONFIRM
++                                                labels:@{@(PS4_UI_NAV_BACK) : @"Cancel Copy"}];
 +
 +    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-+        title, intro, [self row:game label:_gameLabel], [self row:dlc label:_dlcLabel], [self row:saves label:_savesLabel],
-+        _progress, _status, _cancelButton, _startButton
++        ps4_ui_heading(@"Set up the game", PS4UIFontDisplay), intro, [self row:game label:_gameLabel],
++        [self row:dlc label:_dlcLabel], [self row:saves label:_savesLabel], _progress, _status, _cancelButton,
++        _startButton, _prompts
 +    ]];
 +    stack.axis = UILayoutConstraintAxisVertical;
-+    stack.spacing = 16;
++    stack.spacing = PS4_UI_SPACE_L;
 +    stack.alignment = UIStackViewAlignmentFill;
 +    stack.translatesAutoresizingMaskIntoConstraints = NO;
-+    UIScrollView *scroll = [[UIScrollView alloc] init];
-+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-+    [scroll addSubview:stack];
-+    [self.view addSubview:scroll];
-+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
++    _scroll = [[UIScrollView alloc] init];
++    [_scroll addSubview:stack];
++    [self.view addSubview:_scroll];
 +    [NSLayoutConstraint activateConstraints:@[
-+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor], [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:24],
-+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-24],
-+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:24],
-+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
-+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
-+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
-+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
++        [stack.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:PS4_UI_SPACE_XL],
++        [stack.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-PS4_UI_SPACE_XL],
++        [stack.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor],
++        [stack.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor],
++        [stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor],
 +    ]];
++    ps4_ui_relayout_on_hinge(self.view);
 +}
++
++// The content keeps a readable width, clear of the camera and, on a partly folded iPhone Duo, of the fold.
++- (void)viewDidLayoutSubviews {
++    [super viewDidLayoutSubviews];
++    const CGRect area = CGRectInset(ps4_ui_panel_area(self.view), PS4_UI_SPACE_XL, 0);
++    const CGFloat width = MAX(0, MIN((CGFloat)PS4_UI_PANEL_WIDTH, area.size.width));
++    _scroll.frame = CGRectIntegral(
++        CGRectMake(CGRectGetMidX(area) - width / 2, area.origin.y, width, area.size.height));
++}
++
++// ---- keyboard and controller: a cursor on the buttons (the system's folder picker is touch only) ----
++
++- (NSArray<UIButton *> *)allButtons {
++    NSMutableArray<UIButton *> *list = [NSMutableArray arrayWithArray:_pickButtons];
++    [list addObject:_cancelButton];
++    [list addObject:_startButton];
++    return list;
++}
++
++- (NSArray<UIButton *> *)focusable {
++    NSMutableArray<UIButton *> *list = [NSMutableArray array];
++    for (UIButton *b in [self allButtons])
++        if (b.enabled && !b.hidden) [list addObject:b];
++    return list;
++}
++
++- (void)setCursor:(UIButton *)button {
++    _cursor = button;
++    for (UIButton *b in [self allButtons]) ((PS4UIButton *)b).ps4Focused = b == button;
++    if (!button) return;
++    [_scroll scrollRectToVisible:[button convertRect:button.bounds toView:_scroll]
++                        animated:!UIAccessibilityIsReduceMotionEnabled()];
++    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, button);
++}
++
++- (void)stepCursor:(NSInteger)step {
++    NSArray<UIButton *> *list = [self focusable];
++    if (!list.count) return;
++    const NSUInteger i = _cursor ? [list indexOfObject:_cursor] : NSNotFound;
++    const NSInteger next = i == NSNotFound ? 0 : MAX(0, MIN((NSInteger)list.count - 1, (NSInteger)i + step));
++    [self setCursor:list[next]];
++}
++
++- (void)activate {
++    if (![[self focusable] containsObject:_cursor]) {
++        [self stepCursor:0];
++        return;
++    }
++    [_cursor sendActionsForControlEvents:UIControlEventTouchUpInside];
++}
++
++- (void)tick:(CADisplayLink *)link {
++    if (!self.view.window) {
++        [self stopNavigation];
++        return;
++    }
++    const unsigned pressed = [_navigator pressesAt:link.timestamp];
++    if (self.presentedViewController) return; // a dialog navigates itself; the picker is touch only
++    if (pressed & (PS4_UI_NAV_UP | PS4_UI_NAV_LEFT)) [self stepCursor:-1];
++    if (pressed & (PS4_UI_NAV_DOWN | PS4_UI_NAV_RIGHT)) [self stepCursor:1];
++    if (pressed & PS4_UI_NAV_CONFIRM) [self activate];
++    else if ((pressed & PS4_UI_NAV_BACK) && _copying) [self cancelCopy];
++}
++
++- (void)viewDidAppear:(BOOL)animated {
++    [super viewDidAppear:animated];
++    [self becomeFirstResponder];
++    if (_link) return;
++    _navigator = [PS4UINavigator new];
++    [_navigator prime];
++    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
++    _link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
++    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
++}
++
++- (void)stopNavigation {
++    [_link invalidate]; // the link retains its target
++    _link = nil;
++}
++
++- (BOOL)canBecomeFirstResponder { return YES; }
++
++- (NSArray<UIKeyCommand *> *)keyCommands {
++    NSMutableArray<UIKeyCommand *> *list = [NSMutableArray array];
++    struct { NSString *input; SEL action; } keys[] = {
++        {UIKeyInputUpArrow, @selector(keyPrevious)}, {UIKeyInputDownArrow, @selector(keyNext)},
++        {@"\r", @selector(activate)},                {@" ", @selector(activate)},
++        {UIKeyInputEscape, @selector(cancelCopy)},
++    };
++    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
++        UIKeyCommand *k = [UIKeyCommand keyCommandWithInput:keys[i].input modifierFlags:0 action:keys[i].action];
++        k.wantsPriorityOverSystemBehavior = YES;
++        [list addObject:k];
++    }
++    return list;
++}
++- (void)keyPrevious { [self stepCursor:-1]; }
++- (void)keyNext { [self stepCursor:1]; }
 +
 +- (void)showStatus:(NSString *)text error:(BOOL)error {
 +    _status.text = text;
-+    _status.textColor = error ? UIColor.systemOrangeColor : UIColor.whiteColor;
++    _status.textColor = ps4_ui_color(error ? PS4_UI_YELLOW : PS4_UI_WHITE);
 +    fprintf(stderr, "[ps4-ios-setup] %s\n", text.UTF8String);
 +}
 +
@@ -31730,24 +31893,25 @@ index 0000000..21295d4
 +        [self useInPlace:url what:what];
 +        return;
 +    }
-+    UIAlertController *choice = [UIAlertController
-+        alertControllerWithTitle:url.lastPathComponent
-+                         message:@"Use the folder where it is (no extra space; it must stay on this device), or copy it "
-+                                 @"into this app?"
-+                  preferredStyle:UIAlertControllerStyleAlert];
-+    [choice addAction:[UIAlertAction actionWithTitle:@"Use in Place" style:UIAlertActionStyleDefault
-+                                             handler:^(UIAlertAction *action) { (void)action; [self useInPlace:url what:what]; }]];
-+    [choice addAction:[UIAlertAction actionWithTitle:@"Copy into the App" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-+        (void)action;
-+        NSString *target = [what isEqualToString:@"dlc"] ? [documents_path() stringByAppendingPathComponent:@"addcont"]
-+                                                         : [documents_path() stringByAppendingPathComponent:url.lastPathComponent];
-+        [self copyFolder:url to:target merge:[what isEqualToString:@"dlc"] done:^(BOOL ok) {
-+            if (!ok) return;
-+            [self useInPlace:[NSURL fileURLWithPath:target] what:what];
-+        }];
-+    }]];
-+    [choice addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-+    [self presentViewController:choice animated:YES completion:nil];
++    PS4UIDialog *choice = [[PS4UIDialog alloc]
++        initWithTitle:url.lastPathComponent
++              message:@"Use the folder where it is (no extra space; it must stay on this device), or copy it "
++                      @"into this app?"
++              buttons:@[ @"Use in Place", @"Copy into the App", @PS4_UI_LABEL_CANCEL ]
++           completion:^(NSInteger index, NSString *text) {
++               (void)text;
++               [self becomeFirstResponder];
++               if (index == 0) [self useInPlace:url what:what];
++               if (index != 1) return;
++               NSString *target = [what isEqualToString:@"dlc"]
++                                      ? [documents_path() stringByAppendingPathComponent:@"addcont"]
++                                      : [documents_path() stringByAppendingPathComponent:url.lastPathComponent];
++               [self copyFolder:url to:target merge:[what isEqualToString:@"dlc"] done:^(BOOL ok) {
++                   if (!ok) return;
++                   [self useInPlace:[NSURL fileURLWithPath:target] what:what];
++               }];
++           }];
++    [self presentViewController:choice animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 +}
 +
 +- (void)useInPlace:(NSURL *)url what:(NSString *)what {
@@ -31781,6 +31945,9 @@ index 0000000..21295d4
 +    _cancelButton.hidden = !busy;
 +    _startButton.enabled = !busy && getenv("PS4_APP_DIR") != NULL;
 +    for (UIButton *button in _pickButtons) button.enabled = !busy;
++    _prompts.actions = PS4_UI_NAV_CONFIRM | (busy ? PS4_UI_NAV_BACK : 0);
++    // The cursor does not stay on a button that went away; a controller user can cancel at once.
++    if (_cursor) [self setCursor:busy ? _cancelButton : _startButton.enabled ? _startButton : _pickButtons.firstObject];
 +}
 +
 +// Copies a folder tree with byte progress on a background queue. merge: copy into an existing folder
@@ -31812,6 +31979,7 @@ index 0000000..21295d4
 +        [self showStatus:problem error:YES];
 +        return;
 +    }
++    [self stopNavigation];
 +    if (_start) _start();
 +}
 +
@@ -33757,6 +33925,1058 @@ index 0000000..b9ef27c
 +    (void)utf8;
 +}
 +
++#endif
+diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.h b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.h
+new file mode 100644
+index 0000000..63b61e1
+--- /dev/null
++++ b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.h
+@@ -0,0 +1,118 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// iOS: the project's own look for its native screens (settings, setup, dialogs, launch errors), built on
++// ui_theme.h (colours, spacing, shape, motion; docs/dev/ui-design.md). Original shapes drawn in code; no
++// images, no game assets. Objective-C, main thread only.
++#pragma once
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#import <UIKit/UIKit.h>
++#include "ui_theme.h"
++
++UIColor *ps4_ui_color(unsigned rgb);
++UIColor *ps4_ui_color_alpha(unsigned rgb, CGFloat alpha);
++
++// The type scale: heavy and upright, as in the game. Every role follows Dynamic Type.
++typedef NS_ENUM(NSInteger, PS4UIFontRole) {
++    PS4UIFontDisplay, // screen titles
++    PS4UIFontHeading, // section headings, buttons
++    PS4UIFontBody,
++    PS4UIFontCaption,
++};
++UIFont *ps4_ui_font(PS4UIFontRole role);
++
++// The hard drop shadow of white capitals on blue.
++void ps4_ui_drop_shadow(UIView *view);
++
++// Lays `view` out again when iPhone Duo's fold or hinge changes (iOS 27.1), which can move the reserved
++// regions without a size change. No effect elsewhere.
++void ps4_ui_relayout_on_hinge(UIView *view);
++
++// A parallelogram in `rect` leaning right by PS4_UI_SLANT of its height.
++UIBezierPath *ps4_ui_slant_path(CGRect rect);
++// A four-point sparkle in `rect`, the mark beside the selected item.
++UIBezierPath *ps4_ui_sparkle_path(CGRect rect);
++
++// Runs `changes` over `duration` seconds, or at once with Reduce Motion.
++void ps4_ui_animate(double duration, void (^changes)(void));
++
++// The backdrop of a full screen or page: blue with a large ringed disc, a triangle mosaic down the leading
++// edge and a few sparkles, all static. The ornaments are left out with Increase Contrast.
++@interface PS4UIBackdrop : UIView
++@property(nonatomic) int mosaicColumns; // 3; 1 behind a list, so the mosaic stays in its margin
++@end
++
++typedef NS_ENUM(NSInteger, PS4UIButtonKind) { PS4UIButtonPrimary, PS4UIButtonSecondary, PS4UIButtonDestructive };
++
++// A button at least PS4_UI_TOUCH_MIN high. `ps4Focused` marks the keyboard / controller cursor: the
++// colours invert, with an amber outline and a sparkle.
++@interface PS4UIButton : UIButton
++@property(nonatomic) BOOL ps4Focused;
++@property(nonatomic) BOOL ps4OnPaper; // inside a light dialogue box rather than on the blue backdrop
+++ (instancetype)buttonWithTitle:(NSString *)title kind:(PS4UIButtonKind)kind;
++@end
++
++// White capitals with a drop shadow on the backdrop (VoiceOver reads the text as written).
++UIView *ps4_ui_heading(NSString *text, PS4UIFontRole role);
++
++// A settings row: blue, and a white band with blue text and an amber sparkle while selected.
++void ps4_ui_style_cell(UITableViewCell *cell);
++// Views of a row that take the row's text colour (white, or blue on the selected band).
++#define PS4_UI_ROW_TEXT_TAG 7001
++void ps4_ui_style_navigation(UINavigationController *nav);
++
++// Controller navigation for screens UIKit's focus system does not reach on iPhone and iPad.
++enum {
++    PS4_UI_NAV_UP = 1 << 0, PS4_UI_NAV_DOWN = 1 << 1, PS4_UI_NAV_LEFT = 1 << 2, PS4_UI_NAV_RIGHT = 1 << 3,
++    PS4_UI_NAV_CONFIRM = 1 << 4, PS4_UI_NAV_BACK = 1 << 5, PS4_UI_NAV_ALT = 1 << 6, PS4_UI_NAV_PREV = 1 << 7,
++    PS4_UI_NAV_NEXT = 1 << 8, PS4_UI_NAV_MENU = 1 << 9,
++};
++
++// Turns controller states into presses: each button once, directions repeating while held (after 0.4 s,
++// then every 0.1 s). `prime` takes what is held now as already seen, so the press that opened a screen
++// does not act in it.
++@interface PS4UINavigator : NSObject
++- (void)prime;
++- (unsigned)pressesAt:(CFTimeInterval)time;
++// The PS4_UI_NAV_* bits of the buttons (not directions) still held down.
++- (unsigned)heldButtons;
++@end
++
++// Which actions a screen offers, for the prompt bar (the PS4_UI_NAV_* bits).
++BOOL ps4_ui_controller_connected(void);
++
++// Controller button glyphs with their actions, from the connected controller's own symbols. Hidden
++// without a controller; follows connect and disconnect.
++@interface PS4UIPromptBar : UIView
++- (instancetype)initWithActions:(unsigned)actions;
++// `labels` replaces the default label of an action (keys: the PS4_UI_NAV_* bit as a number).
++- (instancetype)initWithActions:(unsigned)actions labels:(NSDictionary<NSNumber *, NSString *> *)labels;
++@property(nonatomic) unsigned actions;
++@end
++
++// The area of `view` a card or dialog is centred in: the safe area, and on a partly folded iPhone Duo one
++// side of the fold (the trailing half, or the lower half when the fold is horizontal).
++CGRect ps4_ui_panel_area(UIView *view);
++
++// A light dialogue box with a slanted blue name tag, centred in ps4_ui_panel_area over a dimmed screen. The
++// caller sets `title` and fills `content` (dark text).
++@interface PS4UICardView : UIView
++@property(nonatomic, readonly) UIStackView *content;
++@property(nonatomic, copy) NSString *title; // on the name tag over the box's top edge
++// After a change of `content` that changes its height.
++- (void)contentChanged;
++@end
++
++// A full-screen view for a problem that stops the app: title, what is wrong, and the technical details.
++UIView *ps4_ui_problem_view(NSString *title, NSString *problem, NSString *details);
++
++// The themed replacement of UIAlertController for the game's dialogs: touch, keyboard and controller.
++// `completion` gets the chosen button's index and the field's text (nil without a field) after the dialog
++// was dismissed; an answer from a controller is delivered once its buttons are released, so that the game
++// does not read the same press. A button titled PS4_UI_LABEL_CANCEL, or the only button, answers Back / Escape.
++@interface PS4UIDialog : UIViewController
++- (instancetype)initWithTitle:(NSString *)title message:(NSString *)message buttons:(NSArray<NSString *> *)buttons
++                   completion:(void (^)(NSInteger index, NSString *text))completion;
++// Adds a text field (before presentation).
++- (void)addTextField:(NSString *)text placeholder:(NSString *)placeholder secure:(BOOL)secure;
++@end
++#endif
+diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.m b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.m
+new file mode 100644
+index 0000000..1508b6a
+--- /dev/null
++++ b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.m
+@@ -0,0 +1,922 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// iOS: the project's own look for its native screens (ps4_ui_kit.h).
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#import <GameController/GameController.h>
++#include "ps4_ui_kit.h"
++#include "ps4_ios_view_area.h"
++
++void ps4_ui_relayout_on_hinge(UIView *view) {
++#if PS4_IOS_HAVE_RESERVED_REGIONS
++    if (@available(iOS 27.1, *)) {
++        [view addInteraction:[[UIHingeInteraction alloc]
++                                 initWithUpdateHandler:^(UIHingeInteraction *hinge, UIHingeInteractionUpdate *update) {
++                                     (void)update;
++                                     [hinge.view setNeedsLayout];
++                                 }]];
++    }
++#else
++    (void)view;
++#endif
++}
++
++UIColor *ps4_ui_color_alpha(unsigned rgb, CGFloat alpha) {
++    return [UIColor colorWithRed:((rgb >> 16) & 0xff) / 255.0 green:((rgb >> 8) & 0xff) / 255.0
++                            blue:(rgb & 0xff) / 255.0 alpha:alpha];
++}
++
++UIColor *ps4_ui_color(unsigned rgb) { return ps4_ui_color_alpha(rgb, 1.0); }
++
++UIFont *ps4_ui_font(PS4UIFontRole role) {
++    switch (role) {
++    case PS4UIFontDisplay:
++        return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2]
++            scaledFontForFont:[UIFont systemFontOfSize:28 weight:UIFontWeightBlack]];
++    case PS4UIFontHeading:
++        return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleHeadline]
++            scaledFontForFont:[UIFont systemFontOfSize:18 weight:UIFontWeightHeavy]];
++    case PS4UIFontBody:
++        return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody]
++            scaledFontForFont:[UIFont systemFontOfSize:17 weight:UIFontWeightMedium]];
++    case PS4UIFontCaption:
++        return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
++            scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]];
++    }
++}
++
++void ps4_ui_drop_shadow(UIView *view) {
++    view.layer.shadowColor = ps4_ui_color(PS4_UI_INK).CGColor;
++    view.layer.shadowOffset = CGSizeMake(2, 2);
++    view.layer.shadowRadius = 0;
++    view.layer.shadowOpacity = 1;
++}
++
++UIBezierPath *ps4_ui_sparkle_path(CGRect r) {
++    const CGPoint c = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
++    UIBezierPath *path = [UIBezierPath bezierPath];
++    [path moveToPoint:CGPointMake(c.x, CGRectGetMinY(r))];
++    [path addQuadCurveToPoint:CGPointMake(CGRectGetMaxX(r), c.y) controlPoint:c];
++    [path addQuadCurveToPoint:CGPointMake(c.x, CGRectGetMaxY(r)) controlPoint:c];
++    [path addQuadCurveToPoint:CGPointMake(CGRectGetMinX(r), c.y) controlPoint:c];
++    [path addQuadCurveToPoint:CGPointMake(c.x, CGRectGetMinY(r)) controlPoint:c];
++    [path closePath];
++    return path;
++}
++
++UIBezierPath *ps4_ui_slant_path(CGRect r) {
++    const CGFloat lean = MIN(r.size.height * PS4_UI_SLANT, r.size.width * 0.5);
++    UIBezierPath *path = [UIBezierPath bezierPath];
++    [path moveToPoint:CGPointMake(CGRectGetMinX(r) + lean, CGRectGetMinY(r))];
++    [path addLineToPoint:CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r))];
++    [path addLineToPoint:CGPointMake(CGRectGetMaxX(r) - lean, CGRectGetMaxY(r))];
++    [path addLineToPoint:CGPointMake(CGRectGetMinX(r), CGRectGetMaxY(r))];
++    [path closePath];
++    return path;
++}
++
++void ps4_ui_animate(double duration, void (^changes)(void)) {
++    if (UIAccessibilityIsReduceMotionEnabled()) {
++        [UIView performWithoutAnimation:changes];
++        return;
++    }
++    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseOut animations:changes
++                     completion:nil];
++}
++
++// ---------------------------------------------------------------------------------------------
++// Backdrop, button, heading, table rows, navigation bar
++// ---------------------------------------------------------------------------------------------
++
++// A repeatable pseudo-random step, so that the mosaic is the same on every draw.
++static unsigned mosaic_next(unsigned *seed) {
++    *seed = *seed * 1103515245u + 12345u;
++    return *seed >> 16;
++}
++
++@implementation PS4UIBackdrop
++- (instancetype)initWithFrame:(CGRect)frame {
++    if ((self = [super initWithFrame:frame])) {
++        self.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
++        self.contentMode = UIViewContentModeRedraw;
++        self.userInteractionEnabled = NO;
++        self.isAccessibilityElement = NO;
++        _mosaicColumns = 3;
++    }
++    return self;
++}
++
++- (void)drawRect:(CGRect)rect {
++    (void)rect;
++    const CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
++    CGContextRef ctx = UIGraphicsGetCurrentContext();
++    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
++    NSArray *colors = @[ (id)ps4_ui_color(PS4_UI_DEEP).CGColor, (id)ps4_ui_color(PS4_UI_SKY).CGColor ];
++    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
++    CGContextDrawLinearGradient(ctx, gradient, CGPointZero, CGPointMake(0, h), 0);
++    CGGradientRelease(gradient);
++    CGColorSpaceRelease(space);
++    if (self.traitCollection.accessibilityContrast == UIAccessibilityContrastHigh) return;
++
++    // A large disc off the trailing edge, with a solid ring and a ring of dots inside it.
++    const CGFloat radius = MAX(h * 0.72, 160);
++    const CGPoint center = CGPointMake(w + radius * 0.18, h * 0.55);
++    const CGRect disc = CGRectMake(center.x - radius, center.y - radius, 2 * radius, 2 * radius);
++    [ps4_ui_color(PS4_UI_DISC) setFill];
++    [[UIBezierPath bezierPathWithOvalInRect:disc] fill];
++    UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:disc];
++    ring.lineWidth = 3;
++    [ps4_ui_color_alpha(PS4_UI_WHITE, 0.3) setStroke];
++    [ring stroke];
++    UIBezierPath *dots = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(disc, 14, 14)];
++    const CGFloat pattern[] = {0, 13};
++    [dots setLineDash:pattern count:2 phase:0];
++    dots.lineCapStyle = kCGLineCapRound;
++    dots.lineWidth = 5;
++    [ps4_ui_color_alpha(PS4_UI_CYAN, 0.35) setStroke];
++    [dots stroke];
++
++    // The mosaic: a column of triangles down the leading edge, thinning out away from it.
++    static const unsigned tints[] = {PS4_UI_CYAN, PS4_UI_PURPLE, PS4_UI_CYAN, PS4_UI_PINK,
++                                     PS4_UI_SKY,  PS4_UI_LIME,   PS4_UI_DISC, PS4_UI_WHITE};
++    const CGFloat side = 18;
++    unsigned seed = 7;
++    for (int column = 0; column < _mosaicColumns; column++) {
++        for (CGFloat y = -side; y < h; y += side / 2) {
++            const unsigned pick = mosaic_next(&seed);
++            if (column && pick % (unsigned)(column * 3) == 0) continue;
++            const int row = (int)lround(y / (side / 2));
++            const BOOL points_right = ((row + column) & 1) == 0;
++            const CGFloat x0 = column * side * 0.86, x1 = x0 + side * 0.86;
++            UIBezierPath *tri = [UIBezierPath bezierPath];
++            [tri moveToPoint:CGPointMake(points_right ? x0 : x1, y)];
++            [tri addLineToPoint:CGPointMake(points_right ? x1 : x0, y + side / 2)];
++            [tri addLineToPoint:CGPointMake(points_right ? x0 : x1, y + side)];
++            [tri closePath];
++            [ps4_ui_color_alpha(tints[(pick / 7) % 8], column == 0 ? 0.95 : column == 1 ? 0.55 : 0.25) setFill];
++            [tri fill];
++        }
++    }
++
++    // Sparkles, at fixed places.
++    static const struct { CGFloat x, y, size; } sparkles[] = {
++        {0.16, 0.08, 14}, {0.62, 0.05, 9}, {0.90, 0.14, 18}, {0.13, 0.86, 10}, {0.55, 0.93, 13}, {0.80, 0.80, 8}};
++    [ps4_ui_color_alpha(PS4_UI_WHITE, 0.55) setFill];
++    for (size_t i = 0; i < sizeof(sparkles) / sizeof(sparkles[0]); i++)
++        [ps4_ui_sparkle_path(CGRectMake(w * sparkles[i].x, h * sparkles[i].y, sparkles[i].size, sparkles[i].size)) fill];
++}
++@end
++
++// The box behind a button's title, and the sparkle of the focused one.
++@interface PS4UIShapeView : UIView
++@property(nonatomic, readonly) CAShapeLayer *shape, *mark;
++@end
++@implementation PS4UIShapeView
++- (instancetype)initWithFrame:(CGRect)frame {
++    if ((self = [super initWithFrame:frame])) {
++        self.userInteractionEnabled = NO;
++        _shape = [CAShapeLayer layer];
++        _mark = [CAShapeLayer layer];
++        [self.layer addSublayer:_shape];
++        [self.layer addSublayer:_mark];
++    }
++    return self;
++}
++- (void)layoutSubviews {
++    [super layoutSubviews];
++    const CGRect r = CGRectInset(self.bounds, 1.5, 1.5);
++    [CATransaction begin];
++    [CATransaction setDisableActions:YES];
++    _shape.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:PS4_UI_CORNER].CGPath;
++    _mark.path = ps4_ui_sparkle_path(CGRectMake(PS4_UI_SPACE_XS, CGRectGetMidY(r) - 9, 18, 18)).CGPath;
++    [CATransaction commit];
++}
++@end
++
++@implementation PS4UIButton {
++    PS4UIShapeView *_background;
++    PS4UIButtonKind _kind;
++}
++
+++ (instancetype)buttonWithTitle:(NSString *)title kind:(PS4UIButtonKind)kind {
++    PS4UIButton *button = [PS4UIButton buttonWithType:UIButtonTypeSystem];
++    [button setUpWithTitle:title kind:kind];
++    return button;
++}
++
++- (void)setUpWithTitle:(NSString *)title kind:(PS4UIButtonKind)kind {
++    _kind = kind;
++    _background = [[PS4UIShapeView alloc] initWithFrame:CGRectZero];
++    UIButtonConfiguration *c = UIButtonConfiguration.plainButtonConfiguration;
++    c.title = title;
++    c.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
++    c.titleLineBreakMode = NSLineBreakByWordWrapping;
++    c.contentInsets = NSDirectionalEdgeInsetsMake(PS4_UI_SPACE_M, PS4_UI_SPACE_XL, PS4_UI_SPACE_M, PS4_UI_SPACE_XL);
++    c.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *in_) {
++        NSMutableDictionary *out = [in_ mutableCopy];
++        out[NSFontAttributeName] = ps4_ui_font(PS4UIFontHeading);
++        return out;
++    };
++    UIBackgroundConfiguration *background = [UIBackgroundConfiguration clearConfiguration];
++    background.customView = _background;
++    c.background = background;
++    self.configuration = c;
++    [self.heightAnchor constraintGreaterThanOrEqualToConstant:PS4_UI_TOUCH_MIN].active = YES;
++    __weak PS4UIButton *weak = self;
++    self.configurationUpdateHandler = ^(UIButton *button) {
++        (void)button;
++        [weak applyColors];
++    };
++    [self applyColors];
++}
++
++- (void)applyColors {
++    if (!_background) return;
++    unsigned fill, text, line;
++    if (self.ps4OnPaper) {
++        fill = _kind == PS4UIButtonPrimary ? PS4_UI_ORANGE : PS4_UI_WHITE;
++        text = _kind == PS4UIButtonPrimary ? PS4_UI_INK : _kind == PS4UIButtonDestructive ? PS4_UI_DANGER : PS4_UI_ROW;
++        line = _kind == PS4UIButtonPrimary ? PS4_UI_ORANGE : PS4_UI_ROW;
++    } else {
++        fill = _kind == PS4UIButtonPrimary ? PS4_UI_ORANGE : PS4_UI_ROW;
++        text = _kind == PS4UIButtonPrimary ? PS4_UI_INK
++               : _kind == PS4UIButtonDestructive ? PS4_UI_DANGER_ON_BLUE : PS4_UI_WHITE;
++        line = _kind == PS4UIButtonPrimary ? PS4_UI_ORANGE : PS4_UI_WHITE;
++    }
++    // Focused or pressed: the selected band (blue on a dialogue box, white on the backdrop).
++    if (self.ps4Focused || self.highlighted) {
++        fill = self.ps4OnPaper ? PS4_UI_ROW : PS4_UI_WHITE;
++        text = self.ps4OnPaper ? PS4_UI_WHITE : PS4_UI_ROW;
++        line = PS4_UI_ORANGE;
++    }
++    UIButtonConfiguration *c = self.configuration;
++    if (![c.baseForegroundColor isEqual:ps4_ui_color(text)]) {
++        c.baseForegroundColor = ps4_ui_color(text);
++        self.configuration = c;
++    }
++    [CATransaction begin];
++    [CATransaction setDisableActions:YES];
++    _background.shape.fillColor = ps4_ui_color(fill).CGColor;
++    _background.shape.strokeColor = ps4_ui_color(line).CGColor;
++    _background.shape.lineWidth = self.ps4Focused ? PS4_UI_FOCUS_LINE : 1.5;
++    _background.mark.fillColor = ps4_ui_color(PS4_UI_ORANGE).CGColor;
++    _background.mark.hidden = !self.ps4Focused;
++    [CATransaction commit];
++    self.alpha = self.enabled ? 1.0 : 0.5;
++}
++
++- (void)setPs4Focused:(BOOL)focused {
++    if (_ps4Focused == focused) return;
++    _ps4Focused = focused;
++    [self applyColors];
++}
++
++- (void)setPs4OnPaper:(BOOL)onPaper {
++    _ps4OnPaper = onPaper;
++    [self applyColors];
++}
++
++- (void)setEnabled:(BOOL)enabled {
++    [super setEnabled:enabled];
++    [self applyColors];
++}
++@end
++
++UIView *ps4_ui_heading(NSString *text, PS4UIFontRole role) {
++    UILabel *label = [UILabel new];
++    label.text = text.localizedUppercaseString;
++    label.accessibilityLabel = text;
++    label.accessibilityTraits = UIAccessibilityTraitHeader;
++    label.font = ps4_ui_font(role);
++    label.adjustsFontForContentSizeCategory = YES;
++    label.textColor = ps4_ui_color(PS4_UI_WHITE);
++    label.numberOfLines = 0;
++    ps4_ui_drop_shadow(label);
++    return label;
++}
++
++// The colour a row's text takes on the white selected band.
++static UIColor *on_band(UIColor *color) {
++    static const unsigned map[][2] = {{PS4_UI_WHITE, PS4_UI_ROW},       {PS4_UI_MUTED, PS4_UI_INK_SOFT},
++                                      {PS4_UI_YELLOW, PS4_UI_AMBER_TEXT}, {PS4_UI_DANGER_ON_BLUE, PS4_UI_DANGER},
++                                      {PS4_UI_ORANGE, PS4_UI_AMBER_TEXT}};
++    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
++        if (CGColorEqualToColor(color.CGColor, ps4_ui_color(map[i][0]).CGColor)) return ps4_ui_color(map[i][1]);
++    return color;
++}
++
++#define PS4_UI_CELL_MARK_TAG 7002
++
++void ps4_ui_style_cell(UITableViewCell *cell) {
++    cell.configurationUpdateHandler = ^(UITableViewCell *c, UICellConfigurationState *state) {
++        const BOOL focused = state.selected || state.highlighted || state.focused;
++        UIBackgroundConfiguration *bg = [UIBackgroundConfiguration listCellConfiguration];
++        bg.backgroundColor = focused ? ps4_ui_color(PS4_UI_WHITE) : ps4_ui_color_alpha(PS4_UI_ROW, 0.94);
++        c.backgroundConfiguration = bg;
++        UIColor *ink = ps4_ui_color(focused ? PS4_UI_ROW : PS4_UI_WHITE);
++        c.tintColor = ink;
++        if ([c.contentConfiguration isKindOfClass:UIListContentConfiguration.class]) {
++            UIListContentConfiguration *content = (UIListContentConfiguration *)c.contentConfiguration;
++            UIConfigurationColorTransformer transform = focused ? ^UIColor *(UIColor *color) { return on_band(color); } : nil;
++            content.textProperties.colorTransformer = transform;
++            content.secondaryTextProperties.colorTransformer = transform;
++            content.imageProperties.tintColorTransformer = transform;
++            c.contentConfiguration = content;
++        }
++        UIView *text = c.accessoryView.tag == PS4_UI_ROW_TEXT_TAG ? c.accessoryView
++                                                                  : [c.contentView viewWithTag:PS4_UI_ROW_TEXT_TAG];
++        if ([text isKindOfClass:UILabel.class]) ((UILabel *)text).textColor = ink;
++        else text.tintColor = ink;
++        UIView *mark = [c viewWithTag:PS4_UI_CELL_MARK_TAG];
++        if (!mark) {
++            mark = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 12)];
++            mark.tag = PS4_UI_CELL_MARK_TAG;
++            mark.userInteractionEnabled = NO;
++            CAShapeLayer *shape = [CAShapeLayer layer];
++            shape.path = ps4_ui_sparkle_path(mark.bounds).CGPath;
++            shape.fillColor = ps4_ui_color(PS4_UI_ORANGE).CGColor;
++            [mark.layer addSublayer:shape];
++            [c addSubview:mark];
++        }
++        mark.center = CGPointMake(PS4_UI_SPACE_S, c.bounds.size.height / 2);
++        mark.hidden = !focused;
++        [c bringSubviewToFront:mark];
++    };
++}
++
++void ps4_ui_style_navigation(UINavigationController *nav) {
++    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
++    nav.view.tintColor = ps4_ui_color(PS4_UI_WHITE);
++    NSShadow *shadow = [NSShadow new];
++    shadow.shadowColor = ps4_ui_color(PS4_UI_INK);
++    shadow.shadowOffset = CGSizeMake(2, 2);
++    UINavigationBarAppearance *bar = [UINavigationBarAppearance new];
++    [bar configureWithOpaqueBackground];
++    bar.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
++    bar.shadowColor = ps4_ui_color(PS4_UI_CYAN);
++    bar.titleTextAttributes = @{
++        NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_WHITE),
++        NSFontAttributeName : ps4_ui_font(PS4UIFontDisplay),
++        NSShadowAttributeName : shadow,
++    };
++    nav.navigationBar.standardAppearance = bar;
++    nav.navigationBar.scrollEdgeAppearance = bar;
++    nav.navigationBar.compactAppearance = bar;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Controller navigation and button prompts
++// ---------------------------------------------------------------------------------------------
++
++static GCController *ui_controller(void) {
++    GCController *c = GCController.current;
++    if (c.extendedGamepad) return c;
++    for (GCController *any in GCController.controllers)
++        if (any.extendedGamepad) return any;
++    return nil;
++}
++
++BOOL ps4_ui_controller_connected(void) { return ui_controller() != nil; }
++
++static unsigned pad_state(void) {
++    GCExtendedGamepad *gp = ui_controller().extendedGamepad;
++    if (!gp) return 0;
++    unsigned s = 0;
++    const float ly = gp.leftThumbstick.yAxis.value, lx = gp.leftThumbstick.xAxis.value;
++    if (gp.dpad.up.pressed || ly > 0.6f) s |= PS4_UI_NAV_UP;
++    if (gp.dpad.down.pressed || ly < -0.6f) s |= PS4_UI_NAV_DOWN;
++    if (gp.dpad.left.pressed || lx < -0.6f) s |= PS4_UI_NAV_LEFT;
++    if (gp.dpad.right.pressed || lx > 0.6f) s |= PS4_UI_NAV_RIGHT;
++    if (gp.buttonA.pressed) s |= PS4_UI_NAV_CONFIRM;
++    if (gp.buttonB.pressed) s |= PS4_UI_NAV_BACK;
++    if (gp.buttonX.pressed) s |= PS4_UI_NAV_ALT;
++    if (gp.leftShoulder.pressed) s |= PS4_UI_NAV_PREV;
++    if (gp.rightShoulder.pressed) s |= PS4_UI_NAV_NEXT;
++    if (gp.buttonMenu.pressed) s |= PS4_UI_NAV_MENU;
++    return s;
++}
++
++@implementation PS4UINavigator {
++    unsigned _held;
++    CFTimeInterval _repeatAt;
++}
++- (void)prime {
++    _held = pad_state();
++    _repeatAt = INFINITY; // a direction held while the screen opened does not start repeating
++}
++- (unsigned)pressesAt:(CFTimeInterval)time {
++    const unsigned now = pad_state(), dirs = PS4_UI_NAV_UP | PS4_UI_NAV_DOWN | PS4_UI_NAV_LEFT | PS4_UI_NAV_RIGHT;
++    unsigned fire = now & ~_held;
++    _held = now;
++    if (fire & dirs) {
++        _repeatAt = time + 0.4;
++    } else if ((now & dirs) && time >= _repeatAt) {
++        fire |= now & dirs;
++        _repeatAt = time + 0.1;
++    }
++    return fire;
++}
++- (unsigned)heldButtons {
++    const unsigned dirs = PS4_UI_NAV_UP | PS4_UI_NAV_DOWN | PS4_UI_NAV_LEFT | PS4_UI_NAV_RIGHT;
++    return pad_state() & ~dirs;
++}
++@end
++
++@implementation PS4UIPromptBar {
++    NSDictionary<NSNumber *, NSString *> *_labels;
++    UIStackView *_stack;
++    NSArray<id> *_observers;
++}
++
++- (instancetype)initWithActions:(unsigned)actions { return [self initWithActions:actions labels:@{}]; }
++
++- (instancetype)initWithActions:(unsigned)actions labels:(NSDictionary<NSNumber *, NSString *> *)labels {
++    if ((self = [super initWithFrame:CGRectZero])) {
++        _actions = actions;
++        _labels = [labels copy];
++        _stack = [UIStackView new];
++        _stack.axis = UILayoutConstraintAxisHorizontal;
++        _stack.spacing = PS4_UI_SPACE_S;
++        _stack.alignment = UIStackViewAlignmentCenter;
++        _stack.translatesAutoresizingMaskIntoConstraints = NO;
++        [self addSubview:_stack];
++        [NSLayoutConstraint activateConstraints:@[
++            [_stack.topAnchor constraintEqualToAnchor:self.topAnchor],
++            [_stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
++            [_stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
++            [_stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor],
++        ]];
++        // The bar is the size of its prompts; stretched by a container, the pills keep theirs.
++        NSLayoutConstraint *narrow = [_stack.widthAnchor constraintEqualToConstant:0];
++        NSLayoutConstraint *low = [_stack.heightAnchor constraintEqualToConstant:0];
++        NSLayoutConstraint *hug = [self.trailingAnchor constraintEqualToAnchor:_stack.trailingAnchor];
++        narrow.priority = low.priority = UILayoutPriorityFittingSizeLevel;
++        hug.priority = UILayoutPriorityFittingSizeLevel - 1;
++        narrow.active = low.active = hug.active = YES;
++        __weak PS4UIPromptBar *weak = self;
++        NSMutableArray<id> *observers = [NSMutableArray array];
++        for (NSNotificationName name in @[ GCControllerDidConnectNotification, GCControllerDidDisconnectNotification,
++                                           GCControllerDidBecomeCurrentNotification ])
++            [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name
++                                                                                 object:nil
++                                                                                  queue:NSOperationQueue.mainQueue
++                                                                             usingBlock:^(NSNotification *note) {
++                                                                                 (void)note;
++                                                                                 [weak reload];
++                                                                             }]];
++        _observers = observers;
++        [self reload];
++    }
++    return self;
++}
++
++- (void)dealloc {
++    for (id observer in _observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
++}
++
++- (void)add:(NSArray<GCControllerElement *> *)elements label:(NSString *)label {
++    NSMutableArray<UIView *> *parts = [NSMutableArray array];
++    for (GCControllerElement *element in elements) {
++        UIImage *glyph = element.sfSymbolsName ? [UIImage systemImageNamed:element.sfSymbolsName] : nil;
++        if (glyph) {
++            UIImageView *image = [[UIImageView alloc] initWithImage:glyph];
++            image.tintColor = ps4_ui_color(PS4_UI_INK);
++            image.contentMode = UIViewContentModeScaleAspectFit;
++            [image setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
++            [parts addObject:image];
++        } else {
++            UILabel *name = [UILabel new];
++            name.text = element.localizedName ?: @"?";
++            name.font = ps4_ui_font(PS4UIFontCaption);
++            name.textColor = ps4_ui_color(PS4_UI_INK);
++            [parts addObject:name];
++        }
++    }
++    UILabel *text = [UILabel new];
++    text.text = label;
++    text.font = ps4_ui_font(PS4UIFontCaption);
++    text.adjustsFontForContentSizeCategory = YES;
++    text.textColor = ps4_ui_color(PS4_UI_INK);
++    [parts addObject:text];
++    UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:parts];
++    pair.axis = UILayoutConstraintAxisHorizontal;
++    pair.spacing = PS4_UI_SPACE_XS;
++    pair.alignment = UIStackViewAlignmentCenter;
++    // A white hint pill, as at the foot of the game's screens.
++    pair.layoutMarginsRelativeArrangement = YES;
++    pair.insetsLayoutMarginsFromSafeArea = NO; // the bar sits in the home indicator's area
++    pair.directionalLayoutMargins =
++        NSDirectionalEdgeInsetsMake(PS4_UI_SPACE_XS, PS4_UI_SPACE_S, PS4_UI_SPACE_XS, PS4_UI_SPACE_M);
++    pair.backgroundColor = ps4_ui_color(PS4_UI_WHITE);
++    pair.layer.borderColor = ps4_ui_color(PS4_UI_PAPER_LINE).CGColor;
++    pair.layer.borderWidth = 1;
++    pair.layer.cornerRadius = 12;
++    pair.isAccessibilityElement = YES;
++    NSMutableArray<NSString *> *names = [NSMutableArray array];
++    for (GCControllerElement *element in elements) [names addObject:element.localizedName ?: @"button"];
++    pair.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", [names componentsJoinedByString:@" or "], label];
++    [_stack addArrangedSubview:pair];
++}
++
++- (void)reload {
++    for (UIView *view in _stack.arrangedSubviews) [view removeFromSuperview];
++    GCExtendedGamepad *gp = ui_controller().extendedGamepad;
++    self.hidden = gp == nil || !_actions; // an empty row takes no space
++    if (!gp) return;
++    if (_actions & PS4_UI_NAV_CONFIRM) [self add:@[ gp.buttonA ] action:PS4_UI_NAV_CONFIRM or:@PS4_UI_LABEL_SELECT];
++    if (_actions & PS4_UI_NAV_ALT) [self add:@[ gp.buttonX ] action:PS4_UI_NAV_ALT or:@PS4_UI_LABEL_SELECT];
++    if (_actions & PS4_UI_NAV_BACK) [self add:@[ gp.buttonB ] action:PS4_UI_NAV_BACK or:@PS4_UI_LABEL_BACK];
++    if (_actions & PS4_UI_NAV_LEFT) [self add:@[ gp.dpad ] action:PS4_UI_NAV_LEFT or:@PS4_UI_LABEL_ADJUST];
++    if (_actions & PS4_UI_NAV_PREV)
++        [self add:@[ gp.leftShoulder, gp.rightShoulder ] action:PS4_UI_NAV_PREV or:@PS4_UI_LABEL_SECTION];
++}
++
++- (void)add:(NSArray<GCControllerElement *> *)elements action:(unsigned)action or:(NSString *)label {
++    [self add:elements label:_labels[@(action)] ?: label];
++}
++
++- (void)setActions:(unsigned)actions {
++    if (_actions == actions) return;
++    _actions = actions;
++    [self reload];
++}
++@end
++
++// ---------------------------------------------------------------------------------------------
++// Cards and dialogs
++// ---------------------------------------------------------------------------------------------
++
++CGRect ps4_ui_panel_area(UIView *view) {
++    const Ps4IosViewArea a = ps4_ios_view_area(view);
++    const CGRect safe = view.safeAreaLayoutGuide.layoutFrame;
++    const Ps4ViewRect area = ps4_view_panel_area(
++        (Ps4ViewRect){(float)safe.origin.x, (float)safe.origin.y, (float)safe.size.width, (float)safe.size.height},
++        a.regions, a.kinds, a.count);
++    return CGRectMake(area.x, area.y, area.w, area.h);
++}
++
++@implementation PS4UICardView {
++    UIView *_card, *_tag;
++    UILabel *_tagLabel;
++    CAShapeLayer *_tagShape;
++    UIScrollView *_scroll;
++    UIView *_keyboardTop; // follows the software keyboard, so that a change lays the card out again
++}
++
++- (instancetype)initWithFrame:(CGRect)frame {
++    if ((self = [super initWithFrame:frame])) {
++        self.backgroundColor = ps4_ui_color_alpha(PS4_UI_INK, 0.55);
++        ps4_ui_relayout_on_hinge(self);
++        _card = [UIView new];
++        _card.backgroundColor = ps4_ui_color(PS4_UI_PAPER);
++        _card.layer.cornerRadius = 14;
++        _card.layer.borderColor = ps4_ui_color(PS4_UI_WHITE).CGColor;
++        _card.layer.borderWidth = 2;
++        _card.accessibilityViewIsModal = YES;
++        _scroll = [UIScrollView new];
++        _scroll.translatesAutoresizingMaskIntoConstraints = NO;
++        _content = [UIStackView new];
++        _content.axis = UILayoutConstraintAxisVertical;
++        _content.spacing = PS4_UI_SPACE_L;
++        _content.translatesAutoresizingMaskIntoConstraints = NO;
++        [_scroll addSubview:_content];
++        [_card addSubview:_scroll];
++        [self addSubview:_card];
++        // The name tag sits over the box's top edge.
++        _tag = [UIView new];
++        _tagShape = [CAShapeLayer layer];
++        _tagShape.fillColor = ps4_ui_color(PS4_UI_ROW).CGColor;
++        _tagShape.strokeColor = ps4_ui_color(PS4_UI_WHITE).CGColor;
++        _tagShape.lineWidth = 2;
++        [_tag.layer addSublayer:_tagShape];
++        _tagLabel = [UILabel new];
++        _tagLabel.font = ps4_ui_font(PS4UIFontHeading);
++        _tagLabel.textColor = ps4_ui_color(PS4_UI_WHITE);
++        _tagLabel.textAlignment = NSTextAlignmentCenter;
++        _tagLabel.accessibilityTraits = UIAccessibilityTraitHeader;
++        _tagLabel.adjustsFontSizeToFitWidth = YES;
++        _tagLabel.minimumScaleFactor = 0.6;
++        [_tag addSubview:_tagLabel];
++        [self addSubview:_tag];
++        _keyboardTop = [UIView new];
++        _keyboardTop.userInteractionEnabled = NO;
++        _keyboardTop.translatesAutoresizingMaskIntoConstraints = NO;
++        [self addSubview:_keyboardTop];
++        [NSLayoutConstraint activateConstraints:@[
++            [_keyboardTop.bottomAnchor constraintEqualToAnchor:self.keyboardLayoutGuide.topAnchor],
++            [_keyboardTop.heightAnchor constraintEqualToConstant:1],
++            [_keyboardTop.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
++            [_keyboardTop.widthAnchor constraintEqualToConstant:1],
++            [_scroll.topAnchor constraintEqualToAnchor:_card.topAnchor constant:PS4_UI_SPACE_M],
++            [_scroll.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor],
++            [_scroll.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor],
++            [_scroll.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor],
++            [_content.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:PS4_UI_SPACE_M],
++            [_content.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor
++                                                  constant:-PS4_UI_SPACE_L],
++            [_content.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor
++                                                   constant:PS4_UI_SPACE_XL],
++            [_content.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor
++                                                    constant:-PS4_UI_SPACE_XL],
++            [_content.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor
++                                                 constant:-2 * PS4_UI_SPACE_XL],
++        ]];
++    }
++    return self;
++}
++
++- (void)setTitle:(NSString *)title {
++    _title = [title copy];
++    _tagLabel.text = title;
++    [self setNeedsLayout];
++}
++
++- (void)safeAreaInsetsDidChange {
++    [super safeAreaInsetsDidChange];
++    [self setNeedsLayout];
++}
++
++- (void)contentChanged { [self setNeedsLayout]; }
++
++// The card is placed by hand: centred in the panel area, above the software keyboard, scrolling when the
++// area is too low for it.
++- (void)layoutSubviews {
++    [super layoutSubviews];
++    CGRect area = CGRectInset(ps4_ui_panel_area(self), PS4_UI_SPACE_L, PS4_UI_SPACE_S);
++    const CGFloat keyboard = CGRectGetMaxY(_keyboardTop.frame);
++    if (keyboard > 0 && keyboard < CGRectGetMaxY(area)) {
++        // When the keyboard covers (most of) the card's side of a fold, the card goes above it instead.
++        if (keyboard - area.origin.y < 4 * PS4_UI_TOUCH_MIN) area.origin.y = self.safeAreaInsets.top + PS4_UI_SPACE_S;
++        area.size.height = MAX(0, keyboard - PS4_UI_SPACE_S - area.origin.y);
++    }
++    const CGFloat tag = _title.length ? ceil(_tagLabel.font.lineHeight) + PS4_UI_SPACE_M : 0;
++    const CGFloat width = MAX(0, MIN((CGFloat)PS4_UI_PANEL_WIDTH, area.size.width));
++    const CGSize fit = [_content systemLayoutSizeFittingSize:CGSizeMake(MAX(0, width - 2 * PS4_UI_SPACE_XL), 0)
++                               withHorizontalFittingPriority:UILayoutPriorityRequired
++                                     verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
++    const CGFloat height = MAX(0, MIN(fit.height + PS4_UI_SPACE_M + PS4_UI_SPACE_M + PS4_UI_SPACE_L,
++                                      area.size.height - tag / 2));
++    _card.frame = CGRectIntegral(CGRectMake(CGRectGetMidX(area) - width / 2,
++                                            CGRectGetMidY(area) - (height - tag / 2) / 2, width, height));
++    _tag.hidden = !_title.length;
++    const CGFloat text_width = ceil([_tagLabel sizeThatFits:CGSizeMake(width, tag)].width);
++    const CGFloat tag_width = MIN(width - PS4_UI_SPACE_XL, MAX(160, text_width + 4 * PS4_UI_SPACE_L));
++    _tag.frame = CGRectMake(_card.frame.origin.x + PS4_UI_SPACE_L, _card.frame.origin.y - tag / 2, tag_width, tag);
++    _tagShape.path = ps4_ui_slant_path(_tag.bounds).CGPath;
++    _tagLabel.frame = CGRectInset(_tag.bounds, PS4_UI_SPACE_L, 0);
++}
++@end
++
++UIView *ps4_ui_problem_view(NSString *title, NSString *problem, NSString *details) {
++    PS4UIBackdrop *view = [[PS4UIBackdrop alloc] initWithFrame:CGRectZero];
++    view.userInteractionEnabled = YES;
++    PS4UICardView *card = [[PS4UICardView alloc] initWithFrame:view.bounds];
++    card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    card.backgroundColor = UIColor.clearColor;
++    [view addSubview:card];
++    card.title = title;
++    NSArray<NSString *> *texts = @[ problem ?: @"", details ?: @"" ];
++    for (NSUInteger i = 0; i < texts.count; i++) {
++        if (!texts[i].length) continue;
++        UILabel *label = [UILabel new];
++        label.text = texts[i];
++        label.font = ps4_ui_font(i == 0 ? PS4UIFontBody : PS4UIFontCaption);
++        label.adjustsFontForContentSizeCategory = YES;
++        label.textColor = ps4_ui_color(i == 0 ? PS4_UI_INK : PS4_UI_INK_SOFT);
++        label.numberOfLines = 0;
++        [card.content addArrangedSubview:label];
++    }
++    return view;
++}
++
++@interface PS4UIDialog () <UITextFieldDelegate>
++@end
++
++@implementation PS4UIDialog {
++    NSString *_titleText, *_message;
++    NSArray<NSString *> *_titles;
++    void (^_completion)(NSInteger, NSString *);
++    UITextField *_field;
++    PS4UICardView *_card;
++    NSMutableArray<PS4UIButton *> *_buttons;
++    NSInteger _cursor; // -1: touch, no cursor
++    PS4UINavigator *_navigator;
++    CADisplayLink *_link;
++    id _connected;
++    CFTimeInterval _armedAt;
++    NSInteger _answer; // chosen button, -1 while the dialog is open
++    BOOL _done, _covered;
++}
++
++- (instancetype)initWithTitle:(NSString *)title message:(NSString *)message buttons:(NSArray<NSString *> *)buttons
++                   completion:(void (^)(NSInteger, NSString *))completion {
++    if ((self = [super initWithNibName:nil bundle:nil])) {
++        _titleText = [title copy];
++        _message = [message copy];
++        _titles = [buttons copy];
++        _completion = [completion copy];
++        _cursor = -1;
++        _answer = -1;
++        self.modalPresentationStyle = UIModalPresentationOverFullScreen;
++        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
++    }
++    return self;
++}
++
++- (void)addTextField:(NSString *)text placeholder:(NSString *)placeholder secure:(BOOL)secure {
++    _field = [UITextField new];
++    _field.text = text;
++    _field.font = ps4_ui_font(PS4UIFontBody);
++    _field.adjustsFontForContentSizeCategory = YES;
++    _field.textColor = ps4_ui_color(PS4_UI_INK);
++    _field.backgroundColor = ps4_ui_color(PS4_UI_WHITE);
++    _field.layer.borderColor = ps4_ui_color(PS4_UI_ROW).CGColor;
++    _field.layer.borderWidth = 1;
++    _field.layer.cornerRadius = PS4_UI_CORNER;
++    _field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, PS4_UI_SPACE_M, 1)];
++    _field.leftViewMode = UITextFieldViewModeAlways;
++    _field.secureTextEntry = secure;
++    _field.returnKeyType = UIReturnKeyDone;
++    _field.delegate = self;
++    if (placeholder.length)
++        _field.attributedPlaceholder = [[NSAttributedString alloc]
++            initWithString:placeholder
++                attributes:@{NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_INK_SOFT)}];
++    _field.accessibilityLabel = placeholder.length ? placeholder : _titleText;
++    [_field.heightAnchor constraintGreaterThanOrEqualToConstant:PS4_UI_TOUCH_MIN].active = YES;
++}
++
++- (void)viewDidLoad {
++    [super viewDidLoad];
++    self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
++    self.view.tintColor = ps4_ui_color(PS4_UI_ROW);
++    _card = [[PS4UICardView alloc] initWithFrame:self.view.bounds];
++    _card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    [self.view addSubview:_card];
++    _card.title = _titleText;
++    if (_message.length) {
++        UILabel *message = [UILabel new];
++        message.text = _message;
++        message.font = ps4_ui_font(PS4UIFontBody);
++        message.adjustsFontForContentSizeCategory = YES;
++        message.textColor = ps4_ui_color(PS4_UI_INK);
++        message.numberOfLines = 0;
++        [_card.content addArrangedSubview:message];
++    }
++    if (_field) [_card.content addArrangedSubview:_field];
++    _buttons = [NSMutableArray array];
++    for (NSUInteger i = 0; i < _titles.count; i++) {
++        PS4UIButton *button = [PS4UIButton buttonWithTitle:_titles[i] kind:i == 0 ? PS4UIButtonPrimary : PS4UIButtonSecondary];
++        button.tag = (NSInteger)i;
++        button.ps4OnPaper = YES;
++        [button addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
++        [_buttons addObject:button];
++    }
++    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:_buttons];
++    const BOOL stacked = _buttons.count > 2 ||
++                         UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
++    row.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
++    row.distribution = stacked ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
++    row.spacing = PS4_UI_SPACE_M;
++    [_card.content addArrangedSubview:row];
++    [_card.content addArrangedSubview:[[PS4UIPromptBar alloc]
++                                          initWithActions:PS4_UI_NAV_CONFIRM |
++                                                          ([self backIndex] >= 0 ? PS4_UI_NAV_BACK : 0)]];
++}
++
++- (NSInteger)backIndex {
++    const NSUInteger cancel = [_titles indexOfObject:@PS4_UI_LABEL_CANCEL];
++    if (cancel != NSNotFound) return (NSInteger)cancel;
++    return _titles.count == 1 ? 0 : -1;
++}
++
++- (void)viewDidAppear:(BOOL)animated {
++    [super viewDidAppear:animated];
++    if (_field) [_field becomeFirstResponder];
++    else [self becomeFirstResponder];
++    // With a controller or keyboard the first button is focused at once; touch shows no cursor. Input
++    // counts after a moment, so a button still being played does not answer the dialog.
++    _navigator = [PS4UINavigator new];
++    [_navigator prime];
++    _armedAt = CACurrentMediaTime() + 0.35;
++    if (ps4_ui_controller_connected() || GCKeyboard.coalescedKeyboard) [self focus:0];
++    __weak PS4UIDialog *weak = self;
++    _connected = [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification
++                                                                 object:nil
++                                                                  queue:NSOperationQueue.mainQueue
++                                                             usingBlock:^(NSNotification *note) {
++                                                                 (void)note;
++                                                                 [weak focusIfNone];
++                                                             }];
++    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
++    _link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
++    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
++}
++
++- (void)viewWillDisappear:(BOOL)animated {
++    [super viewWillDisappear:animated];
++    [_link invalidate]; // the link retains its target
++    _link = nil;
++    if (_connected) [NSNotificationCenter.defaultCenter removeObserver:_connected];
++    _connected = nil;
++}
++
++- (void)focusIfNone {
++    if (_cursor < 0) [self focus:0];
++}
++
++- (void)focus:(NSInteger)index {
++    if (!_buttons.count) return;
++    _cursor = MAX(0, MIN((NSInteger)_buttons.count - 1, index));
++    ps4_ui_animate(PS4_UI_MOTION_FOCUS, ^{
++        for (PS4UIButton *b in self->_buttons) b.ps4Focused = b.tag == self->_cursor;
++    });
++    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, _buttons[_cursor]);
++}
++
++- (void)stepCursor:(NSInteger)step { [self focus:_cursor < 0 ? 0 : _cursor + step]; }
++
++- (void)activate {
++    if (CACurrentMediaTime() < _armedAt) return;
++    if (_cursor < 0) [self focus:0];
++    else [self answer:_cursor];
++}
++
++- (void)back {
++    if (CACurrentMediaTime() >= _armedAt && [self backIndex] >= 0) [self answer:[self backIndex]];
++}
++
++- (void)tick:(CADisplayLink *)link {
++    // Under another screen (the settings can open over a dialog) the controller belongs to that screen.
++    if (self.presentedViewController) {
++        _covered = YES;
++        return;
++    }
++    if (_covered) {
++        _covered = NO;
++        [_navigator prime]; // what is held now was meant for the screen that closed
++        _armedAt = CACurrentMediaTime() + 0.35;
++    }
++    if (!self.isFirstResponder && !_field.isFirstResponder) [self becomeFirstResponder]; // keys, after a cover
++    if (_answer >= 0) {
++        [self finishWhenReleased];
++        return;
++    }
++    const unsigned pressed = [_navigator pressesAt:link.timestamp];
++    if (pressed & (PS4_UI_NAV_UP | PS4_UI_NAV_LEFT)) [self stepCursor:-1];
++    if (pressed & (PS4_UI_NAV_DOWN | PS4_UI_NAV_RIGHT)) [self stepCursor:1];
++    if (pressed & PS4_UI_NAV_CONFIRM) [self activate];
++    else if (pressed & PS4_UI_NAV_BACK) [self back];
++}
++
++- (void)tapped:(UIButton *)button { [self answer:button.tag]; }
++
++- (void)answer:(NSInteger)index {
++    if (_answer >= 0) return;
++    _answer = index;
++    [self finishWhenReleased];
++}
++
++- (void)finishWhenReleased {
++    if (_done || [_navigator heldButtons]) return;
++    _done = YES;
++    const NSInteger index = _answer;
++    NSString *text = _field.text;
++    [_field resignFirstResponder];
++    void (^completion)(NSInteger, NSString *) = _completion;
++    [self.presentingViewController dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled()
++                                                      completion:^{ completion(index, text); }];
++}
++
++- (BOOL)textFieldShouldReturn:(UITextField *)textField {
++    (void)textField;
++    [self answer:0];
++    return YES;
++}
++
++- (BOOL)canBecomeFirstResponder { return YES; }
++
++- (NSArray<UIKeyCommand *> *)keyCommands {
++    NSMutableArray<UIKeyCommand *> *list = [NSMutableArray array];
++    struct { NSString *input; SEL action; } keys[] = {
++        {UIKeyInputEscape, @selector(back)},        {UIKeyInputUpArrow, @selector(keyPrevious)},
++        {UIKeyInputDownArrow, @selector(keyNext)},  {UIKeyInputLeftArrow, @selector(keyPrevious)},
++        {UIKeyInputRightArrow, @selector(keyNext)}, {@"\r", @selector(activate)},
++        {@" ", @selector(activate)},
++    };
++    // While the text field is typed in, its own keys (arrows, space, return) stay the field's.
++    const size_t count = _field.isFirstResponder ? 1 : sizeof(keys) / sizeof(keys[0]);
++    for (size_t i = 0; i < count; i++) {
++        UIKeyCommand *k = [UIKeyCommand keyCommandWithInput:keys[i].input modifierFlags:0 action:keys[i].action];
++        k.wantsPriorityOverSystemBehavior = YES;
++        [list addObject:k];
++    }
++    return list;
++}
++- (void)keyPrevious { [self stepCursor:-1]; }
++- (void)keyNext { [self stepCursor:1]; }
++
++- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
++- (BOOL)prefersStatusBarHidden { return YES; }
++- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
++@end
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_vblank_clock.h b/pkg/runtime/modules/libSceVideoOut/ps4_vblank_clock.h
 new file mode 100644

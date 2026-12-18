@@ -43,6 +43,17 @@ Known gaps: in the tabletop posture the lower half takes no touch input, so play
 upright half. A controller that disconnects during a song does not pause the game; input falls back to
 touch and keyboard. The cost of relayout while the hinge moves has not been measured on hardware.
 
+## Native screens
+
+Settings, setup, dialogs and launch errors follow [UI design](ui-design.md); the shared parts are in
+`ps4_ui_kit.m` (backdrop, buttons, rows, dialogue box, prompt bar, controller presses). Game and save
+dialogs use `PS4UIDialog` instead of `UIAlertController`, so a controller can answer them. The in-game menu,
+pause button and performance overlay do not follow the design yet.
+
+`tools/dev/ios_settings_preview.py` builds these screens without game files; launch arguments open each
+one (see `apps/ios/settings_preview/preview_main.m`). `-PreviewDialogCovered` presses a virtual
+controller's A on a covered and then uncovered dialog and logs PASS or FAIL.
+
 ## Status of the setup screen
 
 [Review 0020](../reviews/0020-launcher-and-ios-boot-fixes.md) records an iPhone boot
