@@ -6233,10 +6233,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..4b83b2b
+index 0000000..317001b
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,974 @@
+@@ -0,0 +1,1011 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -6280,6 +6280,30 @@ index 0000000..4b83b2b
 +    {"display", "antiAliasing", PS4_SETTING_ANTI_ALIASING, offsetof(Ps4Settings, anti_aliasing), 0},
 +};
 +#define SETTING_COUNT (sizeof(kSettings) / sizeof(kSettings[0]))
++
++// The [display] settings written as one of a few words (no environment override); the value is the index.
++typedef struct {
++    const char *key;
++    size_t offset;
++    const char *names[3];
++    int count;
++    const char *expected;
++} ChoiceDesc;
++
++static const ChoiceDesc kChoices[] = {
++    {"pauseButton", offsetof(Ps4Settings, pause_button), {"auto", "on", "off"}, 3,
++     "pauseButton must be \"auto\", \"on\" or \"off\""},
++    {"touchControls", offsetof(Ps4Settings, touch_controls), {"auto", "on", "off"}, 3,
++     "touchControls must be \"auto\", \"on\" or \"off\""},
++    {"buttonIcons", offsetof(Ps4Settings, button_icons), {"auto", "ds4"}, 2,
++     "buttonIcons must be \"auto\" or \"ds4\""},
++};
++#define CHOICE_COUNT (sizeof(kChoices) / sizeof(kChoices[0]))
++
++static const char *choice_name(const Ps4Settings *s, size_t choice) {
++    const int value = *(const int *)((const char *)s + kChoices[choice].offset);
++    return kChoices[choice].names[value > 0 && value < kChoices[choice].count ? value : 0];
++}
 +
 +static int *setting_field(Ps4Settings *s, const SettingDesc *d) {
 +    return (int *)((char *)s + d->offset);
@@ -6338,6 +6362,8 @@ index 0000000..4b83b2b
 +    s->anisotropy = 0;
 +    s->anti_aliasing = 0;
 +    s->pause_button = PS4_PAUSE_BUTTON_AUTO;
++    s->touch_controls = PS4_TOUCH_CONTROLS_AUTO;
++    s->button_icons = PS4_BUTTON_ICONS_AUTO;
 +}
 +
 +int ps4_config_pause_button_on(int pause_button) {
@@ -6552,7 +6578,7 @@ index 0000000..4b83b2b
 +int ps4_config_parse(const char *text, Ps4Settings *s, char *err, size_t err_size) {
 +    Ps4Settings out = *s;
 +    int section = SEC_NONE;
-+    unsigned seen = 0, seen_input = 0, seen_dlc = 0, seen_saves = 0, seen_sections = 0, seen_pause = 0;
++    unsigned seen = 0, seen_input = 0, seen_dlc = 0, seen_saves = 0, seen_sections = 0, seen_choice = 0;
 +    uint32_t seen_binding[PS4_INPUT_DEVICE_COUNT] = {0, 0};
 +    int line_no = 0;
 +    const char *p = text ? text : "";
@@ -6657,26 +6683,32 @@ index 0000000..4b83b2b
 +            p = next;
 +            continue;
 +        }
-+        if (section == SEC_DISPLAY && !strcmp(token, "pauseButton")) {
++        size_t choice = CHOICE_COUNT;
++        for (size_t i = 0; section == SEC_DISPLAY && i < CHOICE_COUNT; i++)
++            if (!strcmp(kChoices[i].key, token)) choice = i;
++        if (choice < CHOICE_COUNT) {
++            const ChoiceDesc *d = &kChoices[choice];
 +            const char *why = NULL;
-+            char text[16];
++            char text[16], message[96];
 +            const char *q = v;
-+            if (seen_pause) {
++            if (seen_choice & (1u << choice)) {
 +                set_error(err, err_size, line_no, "duplicate key", token);
 +                return -1;
 +            }
-+            seen_pause = 1;
++            seen_choice |= 1u << choice;
 +            if (parse_string(&q, end, text, sizeof(text), &why) != 0 || skip_space(q, end) != end) {
-+                set_error(err, err_size, line_no, "pauseButton must be \"auto\", \"on\" or \"off\"", NULL);
++                set_error(err, err_size, line_no, d->expected, NULL);
 +                return -1;
 +            }
-+            if (!strcmp(text, "auto")) out.pause_button = PS4_PAUSE_BUTTON_AUTO;
-+            else if (!strcmp(text, "on")) out.pause_button = PS4_PAUSE_BUTTON_ON;
-+            else if (!strcmp(text, "off")) out.pause_button = PS4_PAUSE_BUTTON_OFF;
-+            else {
-+                set_error(err, err_size, line_no, "pauseButton must be \"auto\", \"on\" or \"off\", got", text);
++            int value = -1;
++            for (int i = 0; i < d->count; i++)
++                if (!strcmp(text, d->names[i])) value = i;
++            if (value < 0) {
++                snprintf(message, sizeof(message), "%s, got", d->expected);
++                set_error(err, err_size, line_no, message, text);
 +                return -1;
 +            }
++            *(int *)((char *)&out + d->offset) = value;
 +            p = next;
 +            continue;
 +        }
@@ -6794,9 +6826,14 @@ index 0000000..4b83b2b
 +           "antiAliasing = %d\n"
 +           "# Pause button at the top centre during songs (tap: the game's pause menu; hold: this menu):\n"
 +           "# \"auto\" (on for touch screens), \"on\" or \"off\".\n"
-+           "pauseButton = \"%s\"\n",
-+           s->scaling_filter, s->sharpness, s->anisotropy, s->anti_aliasing,
-+           s->pause_button == PS4_PAUSE_BUTTON_ON ? "on" : s->pause_button == PS4_PAUSE_BUTTON_OFF ? "off" : "auto");
++           "pauseButton = \"%s\"\n"
++           "# iPhone and iPad: on-screen controls under the picture when the device is held upright or in\n"
++           "# tabletop posture. \"auto\" (when no controller is connected), \"on\" or \"off\".\n"
++           "touchControls = \"%s\"\n"
++           "# Button pictures of the app's own screens: \"auto\" (the controller's) or \"ds4\" (DualShock 4).\n"
++           "buttonIcons = \"%s\"\n",
++           s->scaling_filter, s->sharpness, s->anisotropy, s->anti_aliasing, choice_name(s, 0), choice_name(s, 1),
++           choice_name(s, 2));
 +    append(buf, buf_size, &used,
 +           "\n"
 +           "[dlc]\n"
@@ -7180,9 +7217,9 @@ index 0000000..4b83b2b
 +            g_config.path, g_config.file_found ? "loaded" : (g_config.file_error ? "malformed" : "not present"),
 +            e->is_ps4_pro, e->show_fps_counter, e->metal_hud, e->frame_rate_cap, e->render_height, e->fullscreen,
 +            e->window_height);
-+    fprintf(stderr, " scalingFilter=%d sharpness=%d anisotropicFiltering=%d antiAliasing=%d pauseButton=%s", e->scaling_filter,
-+            e->sharpness, e->anisotropy, e->anti_aliasing,
-+            e->pause_button == PS4_PAUSE_BUTTON_ON ? "on" : e->pause_button == PS4_PAUSE_BUTTON_OFF ? "off" : "auto");
++    fprintf(stderr, " scalingFilter=%d sharpness=%d anisotropicFiltering=%d antiAliasing=%d", e->scaling_filter,
++            e->sharpness, e->anisotropy, e->anti_aliasing);
++    for (size_t i = 0; i < CHOICE_COUNT; i++) fprintf(stderr, " %s=%s", kChoices[i].key, choice_name(e, i));
 +    for (int i = 0; i < PS4_SETTING_COUNT; i++) {
 +        if (g_config.env_mask & (1u << i)) fprintf(stderr, " [%s]", g_config.env_names[i]);
 +    }
@@ -7213,10 +7250,10 @@ index 0000000..4b83b2b
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..2ee2959
+index 0000000..010f872
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,200 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -7253,6 +7290,11 @@ index 0000000..2ee2959
 +//   [display] pauseButton    = "auto"  live; "auto" | "on" | "off": the pause button drawn at the top
 +//             centre while a song is played (tap = the game's pause menu, long press = this settings
 +//             menu). "auto" = on for touch screens (iOS), off on macOS.
++//   [display] touchControls  = "auto"  live, iOS; "auto" | "on" | "off": on-screen DualShock 4 style
++//             controls under the picture when the device is held upright or in tabletop posture.
++//             "auto" = when no game controller is connected.
++//   [display] buttonIcons    = "auto"  live, iOS; "auto" (the connected controller's button pictures in
++//             the app's own screens) | "ds4" (DualShock 4).
 +//   [dlc]     folder = "..."   PS4_ADDCONT_DIR=<folder>          next launch
 +//             The DLC folder: one sub-folder per add-on (sce_sys/param.sfo, CATEGORY ac). "" = the
 +//             default, addcont next to this file (created at launch). Relative paths resolve against
@@ -7301,7 +7343,14 @@ index 0000000..2ee2959
 +    int anisotropy;       // 0 = the game's own (default), 2, 4, 8 or 16
 +    int anti_aliasing;    // 0 = off (default), 1 = FXAA
 +    int pause_button;     // PS4_PAUSE_BUTTON_AUTO (default), _ON or _OFF ([display] pauseButton, live)
++    int touch_controls;   // PS4_TOUCH_CONTROLS_* ([display] touchControls, iOS, live)
++    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, iOS, live)
 +} Ps4Settings;
++
++// ps4_ios_touch_pad.h: automatic shows the on-screen controls when no game controller is connected.
++enum { PS4_TOUCH_CONTROLS_AUTO = 0, PS4_TOUCH_CONTROLS_ON = 1, PS4_TOUCH_CONTROLS_OFF = 2 };
++// ps4_ui_kit.h: the button pictures of the app's own screens.
++enum { PS4_BUTTON_ICONS_AUTO = 0, PS4_BUTTON_ICONS_DS4 = 1 };
 +
 +enum {
 +    PS4_PAUSE_BUTTON_AUTO = 0, // on for touch screens: the iOS host, off on macOS
@@ -9370,10 +9419,10 @@ index 0000000..13b952a
 +#endif // PS4_PROCESS_START_H
 diff --git a/pkg/runtime/core/ps4_view_area.h b/pkg/runtime/core/ps4_view_area.h
 new file mode 100644
-index 0000000..99f04fd
+index 0000000..b9b5795
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_view_area.h
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,217 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The part of the game view the game image may use (its "image area"), and the 16:9 image in it.
 +//
@@ -9502,6 +9551,53 @@ index 0000000..99f04fd
 +    if (ps4_view_rect_empty(area)) return area;
 +    for (int i = 0; i < count; ++i) area = ps4_view_area_avoid(area, regions[i], kinds[i], aspect);
 +    return area;
++}
++
++// The smallest space under the picture that holds on-screen controls, points.
++#define PS4_VIEW_CONTROLS_MIN_H 260.0f
++#define PS4_VIEW_CONTROLS_MIN_W 320.0f
++
++// On-screen controls under the picture: in the tabletop posture (a horizontal fold) the picture takes the
++// half above the fold and the controls the half below it; in a view held upright the picture moves to the
++// top and the controls get the rest. Cameras and safe-area bands are cut away first; `bottom` is the home
++// indicator's inset. Returns 1 and writes the picture's area and the controls' rectangle, else 0 with both
++// untouched (landscape, book posture, or too little room).
++static inline int ps4_view_controls_split(float view_w, float view_h, const Ps4ViewRect *regions,
++                                          const Ps4ViewRegionKind *kinds, int count, float bottom, float aspect,
++                                          Ps4ViewRect *area, Ps4ViewRect *controls) {
++    Ps4ViewRect usable = {0.f, 0.f, view_w, view_h};
++    const Ps4ViewRect whole = usable;
++    Ps4ViewRect fold = {0.f, 0.f, 0.f, 0.f};
++    if (ps4_view_rect_empty(usable) || !(aspect > 0.f)) return 0;
++    for (int i = 0; i < count; ++i) {
++        if (kinds[i] != PS4_VIEW_REGION_DIVISION) {
++            // A camera or band at the top lowers the picture; one at the bottom is covered by `bottom`.
++            const Ps4ViewRect r = ps4_view_intersect(whole, regions[i]);
++            if (!ps4_view_rect_empty(r) && r.y + r.h <= view_h * 0.25f && r.y + r.h > usable.y) {
++                usable.h -= r.y + r.h - usable.y;
++                usable.y = r.y + r.h;
++            }
++            continue;
++        }
++        const Ps4ViewRect r = ps4_view_intersect(whole, regions[i]);
++        if (ps4_view_rect_empty(r)) continue;
++        if (r.h >= r.w) return 0; // a fold running down the screen: book posture
++        fold = r;
++    }
++    const float end = view_h - (bottom > 0.f ? bottom : 0.f);
++    Ps4ViewRect top, under;
++    if (!ps4_view_rect_empty(fold)) {
++        top = (Ps4ViewRect){0.f, usable.y, view_w, fold.y - usable.y};
++        under = (Ps4ViewRect){0.f, fold.y + fold.h, view_w, end - (fold.y + fold.h)};
++    } else {
++        if (!(view_h > view_w)) return 0;
++        top = (Ps4ViewRect){0.f, usable.y, view_w, view_w / aspect};
++        under = (Ps4ViewRect){0.f, top.y + top.h, view_w, end - (top.y + top.h)};
++    }
++    if (ps4_view_rect_empty(top) || under.h < PS4_VIEW_CONTROLS_MIN_H || under.w < PS4_VIEW_CONTROLS_MIN_W) return 0;
++    *area = top;
++    *controls = under;
++    return 1;
 +}
 +
 +// Where a card or dialog goes in `safe`: all of it, or with a division region (the fold) one side of it:
@@ -26420,8 +26516,22 @@ index 0000000..33ff5b5
 +#endif
 +
 +#endif // PS4_P3D_MENU_MOUSE_H
+diff --git a/pkg/runtime/modules/libScePad/ps4_pad.h b/pkg/runtime/modules/libScePad/ps4_pad.h
+index d619e49..cfa0cd6 100644
+--- a/pkg/runtime/modules/libScePad/ps4_pad.h
++++ b/pkg/runtime/modules/libScePad/ps4_pad.h
+@@ -112,6 +112,9 @@ int32_t scePadEnableSpecificDeviceClass(int32_t deviceClass);
+ 
+ // Host input helper (called by window event pump)
+ void ps4_pad_handle_key(unsigned short keyCode, int isDown);
++// Any thread: what the on-screen controls hold now (iOS). Added to the controller and keyboard at every read;
++// a press or stick flick shorter than the time between two reads is still seen by one.
++void ps4_pad_set_touch(uint32_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry);
+ 
+ // Guest ABI shims
+ void shim_scePadInit(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_pad.m b/pkg/runtime/modules/libScePad/ps4_pad.m
-index 77d7fa9..8547230 100644
+index 77d7fa9..858c06a 100644
 --- a/pkg/runtime/modules/libScePad/ps4_pad.m
 +++ b/pkg/runtime/modules/libScePad/ps4_pad.m
 @@ -1,5 +1,12 @@
@@ -26455,7 +26565,7 @@ index 77d7fa9..8547230 100644
  
  #define MAX_PAD_HANDLES 4
  
-@@ -22,13 +39,14 @@ static pthread_mutex_t g_pad_mutex = PTHREAD_MUTEX_INITIALIZER;
+@@ -22,13 +39,18 @@ static pthread_mutex_t g_pad_mutex = PTHREAD_MUTEX_INITIALIZER;
  static int32_t g_next_pad_handle = 1;
  static int g_pad_inited = 0;
  
@@ -26472,12 +26582,16 @@ index 77d7fa9..8547230 100644
 +// Keys pressed since the last pad read: a tap whose key-down and key-up both arrive between two reads
 +// (a very short tap, or synthetic key events) is still seen as pressed by one read.
 +static uint8_t g_keys_tapped[PS4_INPUT_KEY_CODES];
++// The on-screen controls (ps4_pad_set_touch): buttons and sticks held now, buttons pressed since the last
++// read and each stick's furthest position since then. Stick positions are x, y with 128 = centre.
++static uint32_t g_touch_held, g_touch_tapped;
++static uint8_t g_touch_stick[2][2] = {{128, 128}, {128, 128}}, g_touch_peak[2][2] = {{128, 128}, {128, 128}};
 +static Ps4InputSettings g_input;                 // live bindings and controller choice
 +static int g_input_loaded = 0;
  
  static uint64_t get_time_micros(void) {
    static mach_timebase_info_data_t timebase;
-@@ -39,6 +57,133 @@ static uint64_t get_time_micros(void) {
+@@ -39,6 +61,133 @@ static uint64_t get_time_micros(void) {
    return (t * timebase.numer) / (timebase.denom * 1000ULL);
  }
  
@@ -26611,7 +26725,7 @@ index 77d7fa9..8547230 100644
  int32_t scePadInit(void) {
    pthread_mutex_lock(&g_pad_mutex);
    if (!g_pad_inited) {
-@@ -101,199 +246,316 @@ int32_t scePadClose(int32_t handle) {
+@@ -101,199 +250,343 @@ int32_t scePadClose(int32_t handle) {
    return -EINVAL;
  }
  
@@ -26845,8 +26959,11 @@ index 77d7fa9..8547230 100644
 +  int playstation_labels; // the selected controller is a DualSense / DualShock 4
 +} g_cap = {.action = -1};
 +
-+static const char *pad_device_name(int device) {
-+  return device == PS4_INPUT_KEYBOARD ? "keyboard" : "controller";
++// PlayStation button names: the controller in use (else the saved one) is a DualShock or DualSense, or
++// [display] buttonIcons asks for DualShock 4.
++static int pad_playstation_labels(GCController *c) {
++  return ps4_config_get()->effective.button_icons == PS4_BUTTON_ICONS_DS4 ||
++         pad_category_playstation(c ? c.productCategory : @(g_input.controller_category));
 +}
  
 -  // Update analog left stick axes based on directional keys
@@ -26857,10 +26974,8 @@ index 77d7fa9..8547230 100644
 -  } else {
 -    g_key_lx = 128;
 -  }
-+static const char *pad_source_label(int device, int source) {
-+  const char *label = device == PS4_INPUT_KEYBOARD ? ps4_input_key_name(source)
-+                                                   : ps4_input_pad_label(source, g_cap.playstation_labels);
-+  return label ? label : "?";
++static const char *pad_device_name(int device) {
++  return device == PS4_INPUT_KEYBOARD ? "keyboard" : "controller";
 +}
  
 -  if (g_key_up && !g_key_down) {
@@ -26870,14 +26985,10 @@ index 77d7fa9..8547230 100644
 -  } else {
 -    g_key_ly = 128;
 -  }
-+static void pad_message_locked(int error, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-+static void pad_message_locked(int error, const char *fmt, ...) {
-+  va_list ap;
-+  va_start(ap, fmt);
-+  vsnprintf(g_cap.message, sizeof(g_cap.message), fmt, ap);
-+  va_end(ap);
-+  g_cap.message_error = error;
-+  fprintf(stderr, "[pad] controls: %s\n", g_cap.message);
++static const char *pad_source_label(int device, int source) {
++  const char *label = device == PS4_INPUT_KEYBOARD ? ps4_input_key_name(source)
++                                                   : ps4_input_pad_label(source, g_cap.playstation_labels);
++  return label ? label : "?";
 +}
  
 -  // Update analog right stick axes
@@ -26887,6 +26998,16 @@ index 77d7fa9..8547230 100644
 -    g_key_rx = 255;
 -  } else {
 -    g_key_rx = 128;
++static void pad_message_locked(int error, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
++static void pad_message_locked(int error, const char *fmt, ...) {
++  va_list ap;
++  va_start(ap, fmt);
++  vsnprintf(g_cap.message, sizeof(g_cap.message), fmt, ap);
++  va_end(ap);
++  g_cap.message_error = error;
++  fprintf(stderr, "[pad] controls: %s\n", g_cap.message);
++}
++
 +static void pad_capture_apply_locked(int device, int action, int source, int add, int move) {
 +  Ps4InputBindings next = g_input.bindings;
 +  if (move) ps4_input_unbind_others(&next, device, source, action);
@@ -26927,12 +27048,7 @@ index 77d7fa9..8547230 100644
    }
 +  pad_capture_apply_locked(device, action, source, add, 0);
 +}
- 
--  // Update digital D-pad button states
--  if (g_key_up) {
--    g_key_buttons |= ORBIS_PAD_BUTTON_UP;
--  } else {
--    g_key_buttons &= ~ORBIS_PAD_BUTTON_UP;
++
 +static void pad_capture_cancel_locked(const char *why) {
 +  if (!g_cap.active && !g_cap.question) return;
 +  g_cap.active = 0;
@@ -26945,34 +27061,31 @@ index 77d7fa9..8547230 100644
 +    if (pad[e] >= PAD_CAPTURE_RELEASE) return 0;
 +  return 1;
 +}
-+
+ 
+-  // Update digital D-pad button states
+-  if (g_key_up) {
+-    g_key_buttons |= ORBIS_PAD_BUTTON_UP;
+-  } else {
+-    g_key_buttons &= ~ORBIS_PAD_BUTTON_UP;
 +// Every pad read: controller capture (physical controller and pad.* script steps) and keyboard
 +// capture from key.* script steps; timeouts.
 +static void pad_capture_poll_locked(const Ps4InputRaw *script_raw, const float *pad) {
 +  if (!g_cap.active) {
 +    if (g_cap.menu_block && pad_all_released(pad)) g_cap.menu_block = 0;
 +    return;
++  }
++  if (!ps4_settings_menu_is_open()) {
++    pad_capture_cancel_locked("The menu closed");
++    return;
++  }
++  if (pad_uptime_ms() - g_cap.start_ms > PAD_CAPTURE_TIMEOUT_MS) {
++    pad_capture_cancel_locked("No input within 5 seconds");
++    return;
    }
 -  if (g_key_down) {
 -    g_key_buttons |= ORBIS_PAD_BUTTON_DOWN;
 -  } else {
 -    g_key_buttons &= ~ORBIS_PAD_BUTTON_DOWN;
-+  if (!ps4_settings_menu_is_open()) {
-+    pad_capture_cancel_locked("The menu closed");
-+    return;
-   }
--  if (g_key_left) {
--    g_key_buttons |= ORBIS_PAD_BUTTON_LEFT;
--  } else {
--    g_key_buttons &= ~ORBIS_PAD_BUTTON_LEFT;
-+  if (pad_uptime_ms() - g_cap.start_ms > PAD_CAPTURE_TIMEOUT_MS) {
-+    pad_capture_cancel_locked("No input within 5 seconds");
-+    return;
-   }
--  if (g_key_right) {
--    g_key_buttons |= ORBIS_PAD_BUTTON_RIGHT;
--  } else {
--    g_key_buttons &= ~ORBIS_PAD_BUTTON_RIGHT;
 +  if (g_cap.device == PS4_INPUT_PAD) {
 +    if (!g_cap.armed) {
 +      g_cap.armed = pad_all_released(pad);
@@ -26987,18 +27100,26 @@ index 77d7fa9..8547230 100644
 +    }
 +    return;
    }
+-  if (g_key_left) {
+-    g_key_buttons |= ORBIS_PAD_BUTTON_LEFT;
+-  } else {
+-    g_key_buttons &= ~ORBIS_PAD_BUTTON_LEFT;
 +  int any = 0;
 +  for (int k = 0; k < PS4_INPUT_KEY_CODES; k++) any |= script_raw->keys[k];
 +  if (!g_cap.armed) {
 +    g_cap.armed = !any;
 +    return;
-+  }
+   }
+-  if (g_key_right) {
+-    g_key_buttons |= ORBIS_PAD_BUTTON_RIGHT;
+-  } else {
+-    g_key_buttons &= ~ORBIS_PAD_BUTTON_RIGHT;
 +  for (int k = 0; k < PS4_INPUT_KEY_CODES; k++) {
 +    if (script_raw->keys[k] && ps4_input_key_name(k) && !ps4_input_key_reserved(k)) {
 +      pad_capture_finish_locked(k);
 +      return;
 +    }
-+  }
+   }
 +}
  
 -  if (btn != 0) {
@@ -27019,12 +27140,12 @@ index 77d7fa9..8547230 100644
      } else {
 -      g_key_buttons &= ~btn;
 +      pad_capture_finish_locked(key_code);
-+    }
-+  }
+     }
+   }
 +  pthread_mutex_unlock(&g_pad_mutex);
 +  return consumed;
 +}
-+
+ 
 +// Main thread (iOS native settings screen): the game is paused, so no pad read drives a controller capture;
 +// this reads the selected controller once for it, as a pad read would (keyboard captures come as keys).
 +void ps4_pad_capture_poll(void) {
@@ -27036,14 +27157,14 @@ index 77d7fa9..8547230 100644
 +      int saved_missing = 0;
 +      GCController *controller = pad_select_controller(pad_controllers(), &saved_missing);
 +      if (controller) pad_read_controller(controller, pad);
-     }
++    }
 +    Ps4InputRaw none;
 +    memset(&none, 0, sizeof(none));
 +    pad_capture_poll_locked(&none, pad);
-   }
-+  pthread_mutex_unlock(&g_pad_mutex);
-+}
-+
++  }
+   pthread_mutex_unlock(&g_pad_mutex);
+ }
+ 
 +// Main thread: the Controls page waits for a key to bind (the settings menu's key repeat stays out of it).
 +int ps4_pad_capture_active(void) {
 +  pthread_mutex_lock(&g_pad_mutex);
@@ -27058,17 +27179,37 @@ index 77d7fa9..8547230 100644
 +  pthread_mutex_lock(&g_pad_mutex);
 +  memset(g_keys_down, 0, sizeof(g_keys_down));
 +  memset(g_keys_tapped, 0, sizeof(g_keys_tapped));
++  g_touch_held = g_touch_tapped = 0;
++  memset(g_touch_stick, 128, sizeof(g_touch_stick));
++  memset(g_touch_peak, 128, sizeof(g_touch_peak));
 +  pthread_mutex_unlock(&g_pad_mutex);
 +}
- 
++
++static int stick_distance(const uint8_t *s) {
++  const int x = s[0] - 128, y = s[1] - 128;
++  return x * x + y * y;
++}
++
++void ps4_pad_set_touch(uint32_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
++  const uint8_t stick[2][2] = {{lx, ly}, {rx, ry}};
++  pthread_mutex_lock(&g_pad_mutex);
++  g_touch_tapped |= buttons & ~g_touch_held;
++  g_touch_held = buttons;
++  for (int s = 0; s < 2; s++) {
++    memcpy(g_touch_stick[s], stick[s], 2);
++    if (stick_distance(stick[s]) > stick_distance(g_touch_peak[s])) memcpy(g_touch_peak[s], stick[s], 2);
++  }
++  pthread_mutex_unlock(&g_pad_mutex);
++}
++
 +void ps4_pad_handle_key(unsigned short keyCode, int isDown) {
 +  if (keyCode >= PS4_INPUT_KEY_CODES) return;
 +  pthread_mutex_lock(&g_pad_mutex);
 +  g_keys_down[keyCode] = isDown ? 1 : 0;
 +  if (isDown) g_keys_tapped[keyCode] = 1;
-   pthread_mutex_unlock(&g_pad_mutex);
- }
- 
++  pthread_mutex_unlock(&g_pad_mutex);
++}
++
 +// Main thread, NSEventTypeFlagsChanged: modifier keys have no key-down/up events. flags are the
 +// event's modifierFlags, whose device-dependent bits (IOKit NX_DEVICE*KEYMASK) tell left from right.
 +void ps4_pad_handle_modifier(unsigned short keyCode, unsigned long flags) {
@@ -27093,7 +27234,7 @@ index 77d7fa9..8547230 100644
  int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    if (!data)
      return -EINVAL;
-@@ -314,87 +576,78 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
+@@ -314,86 +607,91 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    }
  
    memset(data, 0, sizeof(OrbisPadData));
@@ -27204,13 +27345,12 @@ index 77d7fa9..8547230 100644
 -      float rstickY = gp.rightThumbstick.yAxis.value;
 -      rx = (uint8_t)((rstickX + 1.0f) * 127.5f);
 -      ry = (uint8_t)((-rstickY + 1.0f) * 127.5f);
-+    g_cap.playstation_labels = controller ? pad_category_playstation(controller.productCategory)
-+                                          : pad_category_playstation(@(g_input.controller_category));
++    g_cap.playstation_labels = pad_playstation_labels(controller);
 +    if (strcmp(choice, last_choice) != 0) {
 +      fprintf(stderr, "[pad] game input: %s\n", choice);
 +      snprintf(last_choice, sizeof(last_choice), "%s", choice);
-     }
-   }
++    }
++  }
 +  memcpy(raw.keys, g_keys_down, sizeof(raw.keys));
 +  for (int k = 0; k < PS4_INPUT_KEY_CODES; k++) raw.keys[k] |= g_keys_tapped[k] | script_raw.keys[k];
 +  memset(g_keys_tapped, 0, sizeof(g_keys_tapped));
@@ -27225,6 +27365,21 @@ index 77d7fa9..8547230 100644
 +  uint8_t l2 = mapped.l2, r2 = mapped.r2;
 +  if (script & ORBIS_PAD_BUTTON_L2) l2 = 255;
 +  if (script & ORBIS_PAD_BUTTON_R2) r2 = 255;
++
++  const uint32_t touch = g_touch_held | g_touch_tapped;
++  g_touch_tapped = 0;
++  buttons |= touch;
++  if (touch & ORBIS_PAD_BUTTON_L2) l2 = 255;
++  if (touch & ORBIS_PAD_BUTTON_R2) r2 = 255;
++  uint8_t *const sticks[2][2] = {{&lx, &ly}, {&rx, &ry}};
++  for (int s = 0; s < 2; s++) {
++    // The furthest position since the last read (a flick), then where the finger is now.
++    if (stick_distance(g_touch_peak[s])) {
++      *sticks[s][0] = g_touch_peak[s][0];
++      *sticks[s][1] = g_touch_peak[s][1];
+     }
++    memcpy(g_touch_peak[s], g_touch_stick[s], 2);
++  }
 +
 +  // Raw script steps go through the binding table: log what they produced.
 +  static int raw_logged = 0;
@@ -27244,11 +27399,10 @@ index 77d7fa9..8547230 100644
 +    buttons = 0;
 +    lx = ly = rx = ry = 128;
 +    l2 = r2 = 0;
-+  }
+   }
  
    data->buttons = buttons;
-   data->leftStick.x = lx;
-@@ -420,6 +673,151 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
+@@ -420,6 +718,150 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
    return 1;
  }
  
@@ -27304,8 +27458,7 @@ index 77d7fa9..8547230 100644
 +                   : (saved_missing ? "The keyboard (the saved controller is not connected)"
 +                                    : "The keyboard (no controller connected)"));
 +    }
-+    g_cap.playstation_labels = selected ? pad_category_playstation(selected.productCategory)
-+                                        : pad_category_playstation(@(g_input.controller_category));
++    g_cap.playstation_labels = pad_playstation_labels(selected);
 +  }
 +  snprintf(v->pad_column, sizeof(v->pad_column), "Controller (%s labels)",
 +           g_cap.playstation_labels ? "PlayStation" : "Xbox / MFi");
@@ -27400,6 +27553,184 @@ index 77d7fa9..8547230 100644
  // Guest ABI Shims
  void shim_scePadInit(GuestContext *ctx) {
    int32_t ret = scePadInit();
+diff --git a/pkg/runtime/modules/libScePad/ps4_touch_pad.h b/pkg/runtime/modules/libScePad/ps4_touch_pad.h
+new file mode 100644
+index 0000000..753c096
+--- /dev/null
++++ b/pkg/runtime/modules/libScePad/ps4_touch_pad.h
+@@ -0,0 +1,172 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// The on-screen DualShock 4 style controls (iPhone held upright or in tabletop posture): where each control
++// is in the controls rectangle, and what the fingers on them mean as a PS4 pad state. Pure arithmetic in any
++// one unit (points on iOS), no state outside the caller's struct, not thread safe.
++#ifndef PS4_TOUCH_PAD_H
++#define PS4_TOUCH_PAD_H
++
++#include <math.h>
++#include <stdint.h>
++#include <string.h>
++#include "ps4_pad.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef enum {
++    PS4_TP_CROSS, PS4_TP_CIRCLE, PS4_TP_SQUARE, PS4_TP_TRIANGLE, PS4_TP_L1, PS4_TP_R1, PS4_TP_L2, PS4_TP_R2,
++    PS4_TP_OPTIONS, PS4_TP_TOUCH_PAD, PS4_TP_DPAD, PS4_TP_LEFT_STICK, PS4_TP_RIGHT_STICK, PS4_TP_COUNT,
++} Ps4TouchPadElement;
++
++typedef struct Ps4TouchPadItem {
++    float x, y;   // centre, from the controls rectangle's top-left corner
++    float hw, hh; // half width and height; a round control has hw == hh
++    int round;
++} Ps4TouchPadItem;
++
++#define PS4_TOUCH_PAD_FINGERS 10
++
++typedef struct Ps4TouchPadFinger {
++    uintptr_t id; // 0 = free
++    int stick;    // PS4_TP_LEFT_STICK / _RIGHT_STICK while the finger holds a stick, else -1
++    float x, y;
++} Ps4TouchPadFinger;
++
++typedef struct Ps4TouchPad {
++    float scale; // points per design unit
++    Ps4TouchPadItem item[PS4_TP_COUNT];
++    Ps4TouchPadFinger finger[PS4_TOUCH_PAD_FINGERS];
++} Ps4TouchPad;
++
++typedef struct Ps4TouchPadState {
++    uint32_t buttons;       // ORBIS_PAD_BUTTON_*
++    uint8_t lx, ly, rx, ry; // 0..255, 128 = centre
++} Ps4TouchPadState;
++
++enum { PS4_TOUCH_PAD_DOWN, PS4_TOUCH_PAD_MOVE, PS4_TOUCH_PAD_UP };
++
++// Design size in units: the controls are placed for this and scaled to the rectangle, the shoulder buttons
++// and the left and right clusters staying at its edges.
++#define PS4_TOUCH_PAD_DESIGN_W 360.0f
++#define PS4_TOUCH_PAD_DESIGN_H 290.0f
++#define PS4_TOUCH_PAD_MAX_SCALE 1.35f
++
++// Lays the controls out in a rectangle of w x h. Fingers are lifted (their positions would be wrong).
++static inline void ps4_touch_pad_layout(Ps4TouchPad *pad, float w, float h) {
++    memset(pad, 0, sizeof(*pad));
++    float u = fminf(w / PS4_TOUCH_PAD_DESIGN_W, h / PS4_TOUCH_PAD_DESIGN_H);
++    if (!(u > 0.f)) return;
++    u = fminf(u, PS4_TOUCH_PAD_MAX_SCALE);
++    pad->scale = u;
++    const float top = (h - PS4_TOUCH_PAD_DESIGN_H * u) * 0.5f, mid = w * 0.5f;
++#define AT(e, px, py, half_w, half_h, is_round) \
++    pad->item[e] = (Ps4TouchPadItem){(px), top + (py) * u, (half_w) * u, (half_h) * u, is_round}
++    AT(PS4_TP_L2, 34 * u, 30, 26, 22, 0);
++    AT(PS4_TP_L1, 100 * u, 30, 34, 22, 0);
++    AT(PS4_TP_R1, w - 100 * u, 30, 34, 22, 0);
++    AT(PS4_TP_R2, w - 34 * u, 30, 26, 22, 0);
++    AT(PS4_TP_TOUCH_PAD, mid, 30, 34, 22, 0);
++    AT(PS4_TP_DPAD, 74 * u, 122, 62, 62, 1);
++    AT(PS4_TP_TRIANGLE, w - 74 * u, 82, 25, 25, 1);
++    AT(PS4_TP_CIRCLE, w - 34 * u, 122, 25, 25, 1);
++    AT(PS4_TP_CROSS, w - 74 * u, 162, 25, 25, 1);
++    AT(PS4_TP_SQUARE, w - 114 * u, 122, 25, 25, 1);
++    AT(PS4_TP_LEFT_STICK, mid - 62 * u, 236, 46, 46, 1);
++    AT(PS4_TP_RIGHT_STICK, mid + 62 * u, 236, 46, 46, 1);
++    AT(PS4_TP_OPTIONS, mid, 86, 22, 22, 1);
++#undef AT
++}
++
++static inline int ps4_touch_pad_inside(const Ps4TouchPadItem *i, float x, float y, float slack) {
++    const float dx = x - i->x, dy = y - i->y;
++    if (i->round) return dx * dx + dy * dy <= (i->hw + slack) * (i->hw + slack);
++    return fabsf(dx) <= i->hw + slack && fabsf(dy) <= i->hh + slack;
++}
++
++// The buttons under a finger that does not hold a stick (so it can slide from one to the next).
++static inline uint32_t ps4_touch_pad_buttons_at(const Ps4TouchPad *pad, float x, float y) {
++    static const uint32_t bits[PS4_TP_DPAD] = {
++        ORBIS_PAD_BUTTON_CROSS, ORBIS_PAD_BUTTON_CIRCLE, ORBIS_PAD_BUTTON_SQUARE, ORBIS_PAD_BUTTON_TRIANGLE,
++        ORBIS_PAD_BUTTON_L1,    ORBIS_PAD_BUTTON_R1,     ORBIS_PAD_BUTTON_L2,     ORBIS_PAD_BUTTON_R2,
++        ORBIS_PAD_BUTTON_OPTIONS, ORBIS_PAD_BUTTON_TOUCH_PAD};
++    const float slack = 4.f * pad->scale;
++    for (int e = 0; e < PS4_TP_DPAD; e++)
++        if (ps4_touch_pad_inside(&pad->item[e], x, y, slack)) return bits[e];
++    const Ps4TouchPadItem *d = &pad->item[PS4_TP_DPAD];
++    if (!ps4_touch_pad_inside(d, x, y, 8.f * pad->scale)) return 0;
++    const float dx = x - d->x, dy = y - d->y;
++    if (dx * dx + dy * dy < 0.04f * d->hw * d->hw) return 0; // the middle
++    uint32_t out = 0;
++    const float diagonal = 0.4142f; // tan 22.5: eight equal sectors
++    if (dy < -fabsf(dx) * diagonal) out |= ORBIS_PAD_BUTTON_UP;
++    if (dy > fabsf(dx) * diagonal) out |= ORBIS_PAD_BUTTON_DOWN;
++    if (dx < -fabsf(dy) * diagonal) out |= ORBIS_PAD_BUTTON_LEFT;
++    if (dx > fabsf(dy) * diagonal) out |= ORBIS_PAD_BUTTON_RIGHT;
++    return out;
++}
++
++// One finger event. Returns 1 when the finger is (or was) on a control.
++static inline int ps4_touch_pad_event(Ps4TouchPad *pad, uintptr_t id, int phase, float x, float y) {
++    Ps4TouchPadFinger *f = NULL, *free_slot = NULL;
++    for (int i = 0; i < PS4_TOUCH_PAD_FINGERS; i++) {
++        if (pad->finger[i].id == id) f = &pad->finger[i];
++        else if (!pad->finger[i].id && !free_slot) free_slot = &pad->finger[i];
++    }
++    if (!id || !(pad->scale > 0.f)) return 0;
++    if (phase == PS4_TOUCH_PAD_DOWN) {
++        if (!f) f = free_slot;
++        if (!f) return 0;
++        *f = (Ps4TouchPadFinger){id, -1, x, y};
++        for (int s = PS4_TP_LEFT_STICK; s <= PS4_TP_RIGHT_STICK; s++)
++            if (ps4_touch_pad_inside(&pad->item[s], x, y, 8.f * pad->scale)) f->stick = s;
++        return f->stick >= 0 || ps4_touch_pad_buttons_at(pad, x, y) != 0;
++    }
++    if (!f) return 0;
++    if (phase == PS4_TOUCH_PAD_UP) {
++        f->id = 0;
++        return 1;
++    }
++    f->x = x;
++    f->y = y;
++    return 1;
++}
++
++static inline void ps4_touch_pad_release(Ps4TouchPad *pad) { memset(pad->finger, 0, sizeof(pad->finger)); }
++
++static inline uint8_t ps4_touch_pad_axis(float v) {
++    const float a = 128.f + v * 127.f;
++    return (uint8_t)(a < 0.f ? 0.f : a > 255.f ? 255.f : a);
++}
++
++static inline Ps4TouchPadState ps4_touch_pad_state(const Ps4TouchPad *pad) {
++    Ps4TouchPadState s = {0, 128, 128, 128, 128};
++    for (int i = 0; i < PS4_TOUCH_PAD_FINGERS; i++) {
++        const Ps4TouchPadFinger *f = &pad->finger[i];
++        if (!f->id) continue;
++        if (f->stick < 0) {
++            s.buttons |= ps4_touch_pad_buttons_at(pad, f->x, f->y);
++            continue;
++        }
++        const Ps4TouchPadItem *item = &pad->item[f->stick];
++        float dx = (f->x - item->x) / item->hw, dy = (f->y - item->y) / item->hw;
++        const float length = sqrtf(dx * dx + dy * dy);
++        if (length > 1.f) {
++            dx /= length;
++            dy /= length;
++        }
++        if (f->stick == PS4_TP_LEFT_STICK) {
++            s.lx = ps4_touch_pad_axis(dx);
++            s.ly = ps4_touch_pad_axis(dy);
++        } else {
++            s.rx = ps4_touch_pad_axis(dx);
++            s.ry = ps4_touch_pad_axis(dy);
++        }
++    }
++    return s;
++}
++
++#ifdef __cplusplus
++}
++#endif
++#endif
 diff --git a/pkg/runtime/modules/libSceSaveData/ps4_savedata.c b/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
 index d8eb910..e481042 100644
 --- a/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
@@ -28571,10 +28902,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..5e33f19
+index 0000000..73f50dc
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1277 @@
+@@ -0,0 +1,1303 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -28612,6 +28943,7 @@ index 0000000..5e33f19
 +#include <sys/stat.h>
 +#include <sys/sysctl.h>
 +#include <unistd.h>
++#import <GameController/GameController.h>
 +#include "ps4_macos_host.h"
 +#include "ps4_metal_screen.h"
 +#include "ps4_settings_menu.h"
@@ -28623,6 +28955,7 @@ index 0000000..5e33f19
 +#include "ps4_host_pause.h"
 +#include "ps4_ios_view_area.h"
 +#include "ps4_ui_kit.h"
++#include "ps4_ios_touch_pad.h"
 +
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "menu_gesture.h"
@@ -28941,8 +29274,21 @@ index 0000000..5e33f19
 +// the touch mapping get the same fractions of the view, so the image, the pause button drawn on it, the
 +// performance overlay inside it and the touch mapping move together. Logged when it changes.
 +static void view_image_area_update_main(void) {
-+    const Ps4IosViewArea a = ps4_ios_view_area(g_view);
++    Ps4IosViewArea a = ps4_ios_view_area(g_view);
 +    if (ps4_view_rect_empty(a.view)) return;
++#if PS4_GPU_BACKEND_SHADPS4
++    // Upright or in tabletop posture the picture moves up and the on-screen controls go under it. The
++    // settings come from the running game only, so that config.toml is never read before the game folder
++    // is chosen.
++    Ps4GpuMenuHost host;
++    Ps4ViewRect controls = {0.f, 0.f, 0.f, 0.f};
++    if (ps4_settings_host_snapshot(&host) == 0) {
++        ps4_ui_set_button_icons(host.settings.button_icons);
++        controls = ps4_ios_view_area_controls(&a, ps4_ios_touch_controls_wanted(host.settings.touch_controls),
++                                              g_view.safeAreaInsets.bottom);
++    }
++    ps4_ios_touch_pad_place(g_view, controls);
++#endif
 +    const float x = a.area.x / a.view.w, y = a.area.y / a.view.h, w = a.area.w / a.view.w, h = a.area.h / a.view.h;
 +    (void)ps4_game_mouse_set_image_area(x, y, w, h);
 +#if PS4_GPU_BACKEND_SHADPS4
@@ -29117,6 +29463,17 @@ index 0000000..5e33f19
 +}
 +
 +- (void)observeLayoutInputs {
++    // A controller connecting or leaving shows or hides the on-screen controls. The view lives as long as
++    // the app, so the observers are never removed.
++    __weak UIView *layout = self;
++    for (NSNotificationName name in @[ GCControllerDidConnectNotification, GCControllerDidDisconnectNotification ])
++        (void)[NSNotificationCenter.defaultCenter addObserverForName:name
++                                                             object:nil
++                                                              queue:NSOperationQueue.mainQueue
++                                                         usingBlock:^(NSNotification *note) {
++                                                             (void)note;
++                                                             [layout setNeedsLayout];
++                                                         }];
 +    [self registerForTraitChanges:@[ UITraitDisplayScale.class ]
 +                      withHandler:^(__kindof id<UITraitEnvironment> view, UITraitCollection *previous) {
 +                          (void)previous;
@@ -29886,10 +30243,10 @@ index 0000000..0144947
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..47d22f8
+index 0000000..c342e2f
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,1541 @@
+@@ -0,0 +1,1558 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS native settings screen (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
@@ -29907,6 +30264,7 @@ index 0000000..47d22f8
 +#include "ps4_input_map.h"
 +#include "ps4_ios_setup.h"
 +#include "ps4_ui_kit.h"
++#include "ps4_ios_touch_pad.h"
 +#include "ps4_ios_view_area.h"
 +
 +// ---------------------------------------------------------------------------------------------
@@ -30585,6 +30943,21 @@ index 0000000..47d22f8
 +    pause.selected = cur.pause_button >= 0 && cur.pause_button <= 2 ? cur.pause_button : 0;
 +    pause.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->pause_button = (int)v; }); };
 +    [display.rows addObject:pause];
++    PS4Row *screen_pad = row_new(PS4RowChoice, @"Touch Controls");
++    screen_pad.options = @[ @"Automatic", @"Always", @"Off" ];
++    screen_pad.selected = cur.touch_controls >= 0 && cur.touch_controls <= 2 ? cur.touch_controls : 0;
++    screen_pad.subtitle = @"Under the picture, held upright or in tabletop";
++    screen_pad.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->touch_controls = (int)v; }); };
++    [display.rows addObject:screen_pad];
++    PS4Row *icons = row_new(PS4RowChoice, @"Button Icons");
++    icons.options = @[ @"Automatic", @"DualShock 4" ];
++    icons.selected = cur.button_icons == 1 ? 1 : 0;
++    icons.changed = ^(NSInteger v) {
++        ps4_ui_set_button_icons((int)v);
++        apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->button_icons = (int)v; });
++    };
++    [display.rows addObject:icons];
++    ps4_ui_set_button_icons(cur.button_icons);
 +    [out addObject:display];
 +
 +    // Graphics
@@ -31363,6 +31736,7 @@ index 0000000..47d22f8
 +        fprintf(stderr, "[ps4-ios-settings] no window to show the settings in\n");
 +        return;
 +    }
++    ps4_ios_touch_pad_release(game.view); // the sheet covers the on-screen controls
 +    UIViewController *host = game;
 +    while (host.presentedViewController) host = host.presentedViewController;
 +    fprintf(stderr, "[ps4-ios-settings] settings screen opened by %s\n", why ? why : "?");
@@ -31984,6 +32358,250 @@ index 0000000..8c82b64
 +}
 +
 +@end
++#endif
+diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h
+new file mode 100644
+index 0000000..aa89654
+--- /dev/null
++++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// iOS: the on-screen DualShock 4 style controls under the picture (iPhone held upright or in tabletop
++// posture). Geometry and finger rules: modules/libScePad/ps4_touch_pad.h; where the controls go:
++// core/ps4_view_area.h ps4_view_controls_split. Objective-C, main thread only.
++#pragma once
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#import <UIKit/UIKit.h>
++#include "ps4_ios_view_area.h"
++
++// Whether the setting (0 automatic, 1 always, 2 off) asks for the controls now: automatic means no game
++// controller is connected.
++BOOL ps4_ios_touch_controls_wanted(int setting);
++
++// With `wanted` and room for them (ps4_view_controls_split on the view's regions and home indicator inset),
++// moves the picture's area in `area` and returns the controls' rectangle; else an empty rectangle.
++Ps4ViewRect ps4_ios_view_area_controls(Ps4IosViewArea *area, BOOL wanted, CGFloat bottom_inset);
++
++// Shows the controls in `rect` of `parent` (points), creating them the first time, or hides them with an
++// empty rectangle. What the fingers hold goes to ps4_pad_set_touch.
++void ps4_ios_touch_pad_place(UIView *parent, Ps4ViewRect rect);
++// Lifts every finger (a settings screen covers the controls).
++void ps4_ios_touch_pad_release(UIView *parent);
++#endif
+diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
+new file mode 100644
+index 0000000..0d462d8
+--- /dev/null
++++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
+@@ -0,0 +1,208 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// iOS: the on-screen controls (ps4_ios_touch_pad.h). The pictures of the controls are drawn once per layout;
++// a press only scales or moves a layer, so nothing is redrawn while playing.
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#import <GameController/GameController.h>
++#include "ps4_ios_touch_pad.h"
++#include "ps4_touch_pad.h"
++#include "ps4_ui_kit.h"
++
++BOOL ps4_ios_touch_controls_wanted(int setting) {
++    if (setting == 1) return YES;
++    if (setting == 2) return NO;
++    for (GCController *c in GCController.controllers)
++        if (c.extendedGamepad) return NO;
++    return YES;
++}
++
++Ps4ViewRect ps4_ios_view_area_controls(Ps4IosViewArea *a, BOOL wanted, CGFloat bottom_inset) {
++    Ps4ViewRect area, controls;
++    if (!wanted || !ps4_view_controls_split(a->view.w, a->view.h, a->regions, a->kinds, a->count, (float)bottom_inset,
++                                            PS4_VIEW_IMAGE_ASPECT, &area, &controls))
++        return (Ps4ViewRect){0.f, 0.f, 0.f, 0.f};
++    a->area = area;
++    a->image = ps4_view_fit(area, PS4_VIEW_IMAGE_ASPECT);
++    return controls;
++}
++
++@interface PS4IosTouchPad : PS4UIBackdrop
++@property(nonatomic) CGFloat controlsHeight; // the controls' part, from the top; the backdrop goes on below
++- (void)releaseFingers;
++@end
++
++@implementation PS4IosTouchPad {
++    Ps4TouchPad _pad;
++    CGSize _laidOut;
++    UIImageView *_items[PS4_TP_COUNT];
++    UIImageView *_knobs[2];
++    CAShapeLayer *_arms[4]; // the d-pad's pressed arms: up, right, down, left
++    Ps4TouchPadState _state;
++}
++
++- (instancetype)initWithFrame:(CGRect)frame {
++    if ((self = [super initWithFrame:frame])) {
++        self.userInteractionEnabled = YES;
++        self.multipleTouchEnabled = YES;
++        self.mosaicColumns = 0;
++        self.isAccessibilityElement = YES;
++        self.accessibilityLabel = @"On-screen controller";
++        self.accessibilityTraits = UIAccessibilityTraitAllowsDirectInteraction;
++        _state = (Ps4TouchPadState){0, 128, 128, 128, 128};
++    }
++    return self;
++}
++
++static CGRect item_rect(const Ps4TouchPadItem *i) {
++    return CGRectMake(i->x - i->hw, i->y - i->hh, 2 * i->hw, 2 * i->hh);
++}
++
++- (void)layoutSubviews {
++    [super layoutSubviews];
++    const CGSize size = CGSizeMake(self.bounds.size.width, MIN(self.controlsHeight, self.bounds.size.height));
++    if (CGSizeEqualToSize(_laidOut, size)) return;
++    _laidOut = size;
++    [self releaseFingers];
++    ps4_touch_pad_layout(&_pad, (float)_laidOut.width, (float)_laidOut.height);
++    static const PS4UIGlyph glyphs[PS4_TP_COUNT] = {
++        [PS4_TP_CROSS] = PS4UIGlyphCross,     [PS4_TP_CIRCLE] = PS4UIGlyphCircle,
++        [PS4_TP_SQUARE] = PS4UIGlyphSquare,   [PS4_TP_TRIANGLE] = PS4UIGlyphTriangle,
++        [PS4_TP_L1] = PS4UIGlyphL1,           [PS4_TP_R1] = PS4UIGlyphR1,
++        [PS4_TP_L2] = PS4UIGlyphL2,           [PS4_TP_R2] = PS4UIGlyphR2,
++        [PS4_TP_OPTIONS] = PS4UIGlyphOptions, [PS4_TP_TOUCH_PAD] = PS4UIGlyphTouchPad,
++        [PS4_TP_DPAD] = PS4UIGlyphDpad,       [PS4_TP_LEFT_STICK] = PS4UIGlyphStickBase,
++        [PS4_TP_RIGHT_STICK] = PS4UIGlyphStickBase};
++    for (int e = 0; e < PS4_TP_COUNT; e++) {
++        if (!_items[e]) {
++            _items[e] = [UIImageView new];
++            [self addSubview:_items[e]];
++        }
++        _items[e].transform = CGAffineTransformIdentity;
++        _items[e].frame = item_rect(&_pad.item[e]);
++        _items[e].image = ps4_ui_ds4_glyph(glyphs[e], _items[e].bounds.size);
++    }
++    for (int s = 0; s < 2; s++) {
++        const Ps4TouchPadItem *base = &_pad.item[PS4_TP_LEFT_STICK + s];
++        if (!_knobs[s]) {
++            _knobs[s] = [UIImageView new];
++            [self addSubview:_knobs[s]];
++        }
++        _knobs[s].bounds = CGRectMake(0, 0, base->hw * 1.2, base->hw * 1.2);
++        _knobs[s].center = CGPointMake(base->x, base->y);
++        _knobs[s].image = ps4_ui_ds4_glyph(s ? PS4UIGlyphStickRight : PS4UIGlyphStickLeft, _knobs[s].bounds.size);
++    }
++    const Ps4TouchPadItem *d = &_pad.item[PS4_TP_DPAD];
++    const CGFloat arm = d->hw * 2 / 3;
++    const CGRect arms[4] = {CGRectMake(d->x - arm / 2, d->y - d->hh, arm, arm),
++                            CGRectMake(d->x + d->hw - arm, d->y - arm / 2, arm, arm),
++                            CGRectMake(d->x - arm / 2, d->y + d->hh - arm, arm, arm),
++                            CGRectMake(d->x - d->hw, d->y - arm / 2, arm, arm)};
++    [CATransaction begin];
++    [CATransaction setDisableActions:YES];
++    for (int i = 0; i < 4; i++) {
++        if (!_arms[i]) {
++            _arms[i] = [CAShapeLayer layer];
++            _arms[i].fillColor = ps4_ui_color_alpha(PS4_UI_ORANGE, 0.85).CGColor;
++            [self.layer addSublayer:_arms[i]];
++        }
++        _arms[i].path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(arms[i], 4, 4)
++                                                   cornerRadius:PS4_UI_CORNER].CGPath;
++        _arms[i].hidden = YES;
++    }
++    [CATransaction commit];
++}
++
++// Shows what the fingers hold and gives it to the pad.
++- (void)publish {
++    const Ps4TouchPadState s = ps4_touch_pad_state(&_pad);
++    if (memcmp(&s, &_state, sizeof(s)) == 0) return;
++    _state = s;
++    ps4_pad_set_touch(s.buttons, s.lx, s.ly, s.rx, s.ry);
++    static const uint32_t bits[PS4_TP_DPAD] = {
++        ORBIS_PAD_BUTTON_CROSS, ORBIS_PAD_BUTTON_CIRCLE, ORBIS_PAD_BUTTON_SQUARE, ORBIS_PAD_BUTTON_TRIANGLE,
++        ORBIS_PAD_BUTTON_L1,    ORBIS_PAD_BUTTON_R1,     ORBIS_PAD_BUTTON_L2,     ORBIS_PAD_BUTTON_R2,
++        ORBIS_PAD_BUTTON_OPTIONS, ORBIS_PAD_BUTTON_TOUCH_PAD};
++    for (int e = 0; e < PS4_TP_DPAD; e++) {
++        const BOOL down = (s.buttons & bits[e]) != 0;
++        _items[e].transform = down ? CGAffineTransformMakeScale(0.88, 0.88) : CGAffineTransformIdentity;
++        _items[e].layer.shadowColor = ps4_ui_color(PS4_UI_ORANGE).CGColor;
++        _items[e].layer.shadowOffset = CGSizeZero;
++        _items[e].layer.shadowRadius = 10;
++        _items[e].layer.shadowOpacity = down ? 1 : 0;
++    }
++    const uint32_t directions[4] = {ORBIS_PAD_BUTTON_UP, ORBIS_PAD_BUTTON_RIGHT, ORBIS_PAD_BUTTON_DOWN,
++                                    ORBIS_PAD_BUTTON_LEFT};
++    [CATransaction begin];
++    [CATransaction setDisableActions:YES];
++    for (int i = 0; i < 4; i++) _arms[i].hidden = !(s.buttons & directions[i]);
++    [CATransaction commit];
++    const uint8_t stick[2][2] = {{s.lx, s.ly}, {s.rx, s.ry}};
++    for (int i = 0; i < 2; i++) {
++        const Ps4TouchPadItem *base = &_pad.item[PS4_TP_LEFT_STICK + i];
++        const CGFloat travel = base->hw * 0.55;
++        _knobs[i].center = CGPointMake(base->x + (stick[i][0] - 128) / 127.0 * travel,
++                                       base->y + (stick[i][1] - 128) / 127.0 * travel);
++    }
++}
++
++- (void)fingers:(NSSet<UITouch *> *)touches phase:(int)phase {
++    for (UITouch *touch in touches) {
++        const CGPoint p = [touch locationInView:self];
++        ps4_touch_pad_event(&_pad, (uintptr_t)(__bridge void *)touch, phase, (float)p.x, (float)p.y);
++        // Each event on its own, so that a tap inside one event batch is still a press.
++        [self publish];
++    }
++}
++
++// Every touch in the controls' rectangle stays here: none reaches the game view's gestures (two thumbs
++// resting on buttons must not open the settings).
++- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
++    (void)event;
++    [self fingers:touches phase:PS4_TOUCH_PAD_DOWN];
++}
++- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
++    (void)event;
++    [self fingers:touches phase:PS4_TOUCH_PAD_MOVE];
++}
++- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
++    (void)event;
++    [self fingers:touches phase:PS4_TOUCH_PAD_UP];
++}
++- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
++    (void)event;
++    [self fingers:touches phase:PS4_TOUCH_PAD_UP];
++}
++
++- (void)releaseFingers {
++    ps4_touch_pad_release(&_pad);
++    if (_items[0]) [self publish];
++}
++@end
++
++static PS4IosTouchPad *pad_in(UIView *parent) {
++    for (UIView *view in parent.subviews)
++        if ([view isKindOfClass:PS4IosTouchPad.class]) return (PS4IosTouchPad *)view;
++    return nil;
++}
++
++void ps4_ios_touch_pad_place(UIView *parent, Ps4ViewRect rect) {
++    PS4IosTouchPad *pad = pad_in(parent);
++    if (ps4_view_rect_empty(rect)) {
++        if (!pad.hidden) [pad releaseFingers];
++        pad.hidden = YES;
++        return;
++    }
++    if (!pad) {
++        pad = [[PS4IosTouchPad alloc] initWithFrame:CGRectZero];
++        [parent addSubview:pad];
++    }
++    // Down to the view's edge, so the backdrop also fills the home indicator's strip.
++    pad.controlsHeight = rect.h;
++    pad.frame = CGRectMake(rect.x, rect.y, rect.w, MAX(rect.h, parent.bounds.size.height - rect.y));
++    pad.hidden = NO;
++    [pad setNeedsLayout];
++    [pad layoutIfNeeded];
++}
++
++void ps4_ios_touch_pad_release(UIView *parent) { [pad_in(parent) releaseFingers]; }
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_view_area.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_view_area.h
 new file mode 100644
@@ -33273,10 +33891,10 @@ index 0000000..2a91abf
 +#endif // PS4_SETTINGS_MENU_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
 new file mode 100644
-index 0000000..b9ef27c
+index 0000000..76081e1
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,656 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (see ps4_settings_menu.h).
 +#include <TargetConditionals.h>
@@ -33403,6 +34021,8 @@ index 0000000..b9ef27c
 +    MENU_TAKE(anisotropy)
 +    MENU_TAKE(anti_aliasing)
 +    MENU_TAKE(pause_button) // live: the pause button logic reads effective.pause_button at every pad update
++    MENU_TAKE(touch_controls) // live: the iOS host reads both at its next layout
++    MENU_TAKE(button_icons)
 +#undef MENU_TAKE
 +    const int rc = ps4_config_save(cfg);
 +    if (rc != 0) snprintf(error, error_size, "%s", cfg->error);
@@ -33558,6 +34178,8 @@ index 0000000..b9ef27c
 +    s->anisotropy = e->anisotropy;
 +    s->anti_aliasing = e->anti_aliasing;
 +    s->pause_button = e->pause_button;
++    s->touch_controls = e->touch_controls;
++    s->button_icons = e->button_icons;
 +}
 +
 +int ps4_settings_host_snapshot(Ps4GpuMenuHost *out) {
@@ -33587,6 +34209,7 @@ index 0000000..b9ef27c
 +    const int rc = on_menu_change(next, error, error_size, NULL);
 +    g_menu_host.settings = *next;
 +    ps4gpu_menu_configure(&g_menu_host);
++    ps4_metal_screen_surface_refresh(); // the iOS touch controls and button pictures follow at once
 +    fprintf(stderr,
 +            "[settings] native: showFpsCounter=%d frameRateCap=%d isPS4Pro=%d renderHeight=%d mouse=%d "
 +            "scalingFilter=%d sharpness=%d anisotropicFiltering=%d antiAliasing=%d pauseButton=%d (%s%s)\n",
@@ -33642,6 +34265,8 @@ index 0000000..b9ef27c
 +    host.settings.anisotropy = e.anisotropy;
 +    host.settings.anti_aliasing = e.anti_aliasing;
 +    host.settings.pause_button = e.pause_button;
++    host.settings.touch_controls = e.touch_controls;
++    host.settings.button_icons = e.button_icons;
 +    host.window_max_height = max_window_height;
 +    host.ps4_pro_at_launch = cfg->launch.is_ps4_pro;
 +    host.render_size_known = ps4_render_size_status(&host.game_render_width, &host.game_render_height,
@@ -33928,10 +34553,10 @@ index 0000000..b9ef27c
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.h b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.h
 new file mode 100644
-index 0000000..63b61e1
+index 0000000..3aadd07
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,129 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the project's own look for its native screens (settings, setup, dialogs, launch errors), built on
 +// ui_theme.h (colours, spacing, shape, motion; docs/dev/ui-design.md). Original shapes drawn in code; no
@@ -34011,6 +34636,17 @@ index 0000000..63b61e1
 +- (unsigned)heldButtons;
 +@end
 +
++// The DualShock 4 style button pictures, drawn in code (no game images, no logos).
++typedef NS_ENUM(NSInteger, PS4UIGlyph) {
++    PS4UIGlyphCross, PS4UIGlyphCircle, PS4UIGlyphSquare, PS4UIGlyphTriangle, PS4UIGlyphL1, PS4UIGlyphR1,
++    PS4UIGlyphL2, PS4UIGlyphR2, PS4UIGlyphDpad, PS4UIGlyphOptions, PS4UIGlyphTouchPad,
++    PS4UIGlyphStickBase, PS4UIGlyphStickLeft, PS4UIGlyphStickRight,
++};
++UIImage *ps4_ui_ds4_glyph(PS4UIGlyph glyph, CGSize size);
++
++// The button pictures of the prompt bars: 0 the connected controller's own, 1 DualShock 4.
++void ps4_ui_set_button_icons(int icons);
++
 +// Which actions a screen offers, for the prompt bar (the PS4_UI_NAV_* bits).
 +BOOL ps4_ui_controller_connected(void);
 +
@@ -34052,10 +34688,10 @@ index 0000000..63b61e1
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.m b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.m
 new file mode 100644
-index 0000000..1508b6a
+index 0000000..870134a
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ui_kit.m
-@@ -0,0 +1,922 @@
+@@ -0,0 +1,1069 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the project's own look for its native screens (ps4_ui_kit.h).
 +#include <TargetConditionals.h>
@@ -34479,6 +35115,128 @@ index 0000000..1508b6a
 +}
 +@end
 +
++static int g_button_icons;
++static NSString *const PS4UIButtonIconsChanged = @"PS4UIButtonIconsChanged";
++
++void ps4_ui_set_button_icons(int icons) {
++    if (g_button_icons == icons) return;
++    g_button_icons = icons;
++    [NSNotificationCenter.defaultCenter postNotificationName:PS4UIButtonIconsChanged object:nil];
++}
++
++UIImage *ps4_ui_ds4_glyph(PS4UIGlyph glyph, CGSize size) {
++    if (!(size.width > 0 && size.height > 0)) return nil;
++    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
++    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
++        (void)context;
++        const CGFloat w = size.width, h = size.height, s = MIN(w, h), line = MAX(1.5, s * 0.04);
++        const CGRect all = CGRectMake(line, line, w - 2 * line, h - 2 * line);
++        UIColor *rim = ps4_ui_color_alpha(PS4_UI_WHITE, 0.75);
++        void (^plate)(UIBezierPath *, unsigned) = ^(UIBezierPath *path, unsigned fill) {
++            [ps4_ui_color(fill) setFill];
++            [path fill];
++            path.lineWidth = line;
++            [rim setStroke];
++            [path stroke];
++        };
++        void (^text)(NSString *) = ^(NSString *name) {
++            NSDictionary *style = @{
++                NSFontAttributeName : [UIFont systemFontOfSize:h * 0.46 weight:UIFontWeightHeavy],
++                NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_WHITE)
++            };
++            const CGSize t = [name sizeWithAttributes:style];
++            [name drawAtPoint:CGPointMake((w - t.width) / 2, (h - t.height) / 2) withAttributes:style];
++        };
++        void (^symbol)(UIBezierPath *, unsigned) = ^(UIBezierPath *path, unsigned color) {
++            path.lineWidth = s * 0.09;
++            path.lineCapStyle = kCGLineCapRound;
++            path.lineJoinStyle = kCGLineJoinRound;
++            [ps4_ui_color(color) setStroke];
++            [path stroke];
++        };
++        const CGPoint c = CGPointMake(w / 2, h / 2);
++        const CGFloat r = s * 0.22;
++        switch (glyph) {
++        case PS4UIGlyphCross: {
++            plate([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_INK);
++            UIBezierPath *path = [UIBezierPath bezierPath];
++            [path moveToPoint:CGPointMake(c.x - r, c.y - r)];
++            [path addLineToPoint:CGPointMake(c.x + r, c.y + r)];
++            [path moveToPoint:CGPointMake(c.x + r, c.y - r)];
++            [path addLineToPoint:CGPointMake(c.x - r, c.y + r)];
++            symbol(path, PS4_UI_CROSS);
++            break;
++        }
++        case PS4UIGlyphCircle:
++            plate([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_INK);
++            symbol([UIBezierPath bezierPathWithOvalInRect:CGRectMake(c.x - r * 1.15, c.y - r * 1.15, r * 2.3, r * 2.3)],
++                   PS4_UI_CIRCLE);
++            break;
++        case PS4UIGlyphSquare:
++            plate([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_INK);
++            symbol([UIBezierPath bezierPathWithRect:CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r)], PS4_UI_SQUARE);
++            break;
++        case PS4UIGlyphTriangle: {
++            plate([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_INK);
++            UIBezierPath *path = [UIBezierPath bezierPath];
++            [path moveToPoint:CGPointMake(c.x, c.y - r * 1.25)];
++            [path addLineToPoint:CGPointMake(c.x + r * 1.2, c.y + r * 0.8)];
++            [path addLineToPoint:CGPointMake(c.x - r * 1.2, c.y + r * 0.8)];
++            [path closePath];
++            symbol(path, PS4_UI_TRIANGLE);
++            break;
++        }
++        case PS4UIGlyphL1:
++        case PS4UIGlyphR1:
++        case PS4UIGlyphL2:
++        case PS4UIGlyphR2: {
++            plate([UIBezierPath bezierPathWithRoundedRect:all cornerRadius:h * 0.3], PS4_UI_INK);
++            NSArray<NSString *> *names = @[ @"L1", @"R1", @"L2", @"R2" ];
++            text(names[(NSUInteger)(glyph - PS4UIGlyphL1)]);
++            break;
++        }
++        case PS4UIGlyphDpad: {
++            const CGFloat arm = w / 3;
++            UIBezierPath *plus = [UIBezierPath bezierPath];
++            const CGPoint points[] = {{arm, line},        {2 * arm, line},    {2 * arm, arm},     {w - line, arm},
++                                      {w - line, 2 * arm}, {2 * arm, 2 * arm}, {2 * arm, h - line}, {arm, h - line},
++                                      {arm, 2 * arm},      {line, 2 * arm},    {line, arm},         {arm, arm}};
++            [plus moveToPoint:points[0]];
++            for (int i = 1; i < 12; i++) [plus addLineToPoint:points[i]];
++            [plus closePath];
++            plus.lineJoinStyle = kCGLineJoinRound;
++            plate(plus, PS4_UI_INK);
++            break;
++        }
++        case PS4UIGlyphOptions: {
++            plate([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_INK);
++            UIBezierPath *path = [UIBezierPath bezierPath];
++            for (int i = -1; i <= 1; i++) {
++                [path moveToPoint:CGPointMake(c.x - r, c.y + i * r * 0.7)];
++                [path addLineToPoint:CGPointMake(c.x + r, c.y + i * r * 0.7)];
++            }
++            symbol(path, PS4_UI_WHITE);
++            break;
++        }
++        case PS4UIGlyphTouchPad:
++            plate([UIBezierPath bezierPathWithRoundedRect:all cornerRadius:PS4_UI_CORNER * 1.5], PS4_UI_INK);
++            symbol([UIBezierPath bezierPathWithRoundedRect:CGRectInset(all, w * 0.2, h * 0.3)
++                                              cornerRadius:PS4_UI_CORNER], PS4_UI_MUTED);
++            break;
++        case PS4UIGlyphStickBase:
++            [ps4_ui_color_alpha(PS4_UI_INK, 0.55) setFill];
++            [[UIBezierPath bezierPathWithOvalInRect:all] fill];
++            symbol([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_CYAN);
++            break;
++        case PS4UIGlyphStickLeft:
++        case PS4UIGlyphStickRight:
++            plate([UIBezierPath bezierPathWithOvalInRect:all], PS4_UI_INK);
++            text(glyph == PS4UIGlyphStickLeft ? @"L" : @"R");
++            break;
++        }
++    }];
++}
++
 +@implementation PS4UIPromptBar {
 +    NSDictionary<NSNumber *, NSString *> *_labels;
 +    UIStackView *_stack;
@@ -34513,7 +35271,7 @@ index 0000000..1508b6a
 +        __weak PS4UIPromptBar *weak = self;
 +        NSMutableArray<id> *observers = [NSMutableArray array];
 +        for (NSNotificationName name in @[ GCControllerDidConnectNotification, GCControllerDidDisconnectNotification,
-+                                           GCControllerDidBecomeCurrentNotification ])
++                                           GCControllerDidBecomeCurrentNotification, PS4UIButtonIconsChanged ])
 +            [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name
 +                                                                                 object:nil
 +                                                                                  queue:NSOperationQueue.mainQueue
@@ -34531,9 +35289,36 @@ index 0000000..1508b6a
 +    for (id observer in _observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
 +}
 +
++// The DualShock 4 picture and name of a controller element the bar shows.
++static UIView *ds4_part(GCExtendedGamepad *gp, GCControllerElement *element, NSString **name) {
++    const struct { GCControllerElement *element; PS4UIGlyph glyph; NSString *name; } all[] = {
++        {gp.buttonA, PS4UIGlyphCross, @"Cross"},   {gp.buttonB, PS4UIGlyphCircle, @"Circle"},
++        {gp.buttonX, PS4UIGlyphSquare, @"Square"}, {gp.dpad, PS4UIGlyphDpad, @"D-pad"},
++        {gp.leftShoulder, PS4UIGlyphL1, @"L1"},    {gp.rightShoulder, PS4UIGlyphR1, @"R1"}};
++    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
++        if (all[i].element != element) continue;
++        const BOOL pill = all[i].glyph == PS4UIGlyphL1 || all[i].glyph == PS4UIGlyphR1;
++        const CGFloat side = 20;
++        UIImageView *image = [[UIImageView alloc] initWithImage:ps4_ui_ds4_glyph(all[i].glyph, CGSizeMake(pill ? 28 : side, side))];
++        [image setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
++        *name = all[i].name;
++        return image;
++    }
++    return nil;
++}
++
 +- (void)add:(NSArray<GCControllerElement *> *)elements label:(NSString *)label {
 +    NSMutableArray<UIView *> *parts = [NSMutableArray array];
++    NSMutableArray<NSString *> *names = [NSMutableArray array];
 +    for (GCControllerElement *element in elements) {
++        NSString *ds4_name = nil;
++        UIView *ds4 = g_button_icons == 1 ? ds4_part(ui_controller().extendedGamepad, element, &ds4_name) : nil;
++        if (ds4) {
++            [parts addObject:ds4];
++            [names addObject:ds4_name];
++            continue;
++        }
++        [names addObject:element.localizedName ?: @"button"];
 +        UIImage *glyph = element.sfSymbolsName ? [UIImage systemImageNamed:element.sfSymbolsName] : nil;
 +        if (glyph) {
 +            UIImageView *image = [[UIImageView alloc] initWithImage:glyph];
@@ -34569,8 +35354,6 @@ index 0000000..1508b6a
 +    pair.layer.borderWidth = 1;
 +    pair.layer.cornerRadius = 12;
 +    pair.isAccessibilityElement = YES;
-+    NSMutableArray<NSString *> *names = [NSMutableArray array];
-+    for (GCControllerElement *element in elements) [names addObject:element.localizedName ?: @"button"];
 +    pair.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", [names componentsJoinedByString:@" or "], label];
 +    [_stack addArrangedSubview:pair];
 +}

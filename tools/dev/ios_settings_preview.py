@@ -2,7 +2,7 @@
 """Build the iOS simulator preview of the native screens (development only).
 
 The app compiles the settings, setup screen and shared UI (local/ps4recomp-full .../libSceVideoOut/
-ps4_ios_settings.m, ps4_ios_setup.m, ps4_ui_kit.m) with the stubbed host in
+ps4_ios_settings.m, ps4_ios_setup.m, ps4_ui_kit.m, ps4_ios_touch_pad.m) with the stubbed host in
 apps/ios/settings_preview/preview_main.m: no game code, no GPU backend, no game data. It opens the
 settings screen at launch so its layout, scrolling, controls and navigation can be checked in the iOS
 simulator (iPhone and iPad). It does not show that a change reaches
@@ -19,7 +19,10 @@ partially folded iPhone Duo) and logs it to stderr on every change. Launched wit
 With -PreviewSetup, -PreviewProblem, -PreviewDialog or -PreviewTextDialog it shows that screen instead.
 -PreviewController connects the system's virtual controller (controller prompts and glyphs),
 -PreviewFocus puts the settings cursor on the third row, -PreviewControls and -PreviewCapture walk to the
-controls page or the press-to-bind card, and -PreviewControllerChange posts a synthetic
+controls page or the press-to-bind card; -PreviewDS4 selects the DualShock 4 button pictures. -PreviewPad
+shows the on-screen controls (and allows portrait on iPad), -PreviewFold adds a made-up horizontal fold at
+mid-height for the tabletop arrangement and -PreviewPadPress holds Cross, the d-pad and a stick through the
+view's touch methods. -PreviewControllerChange posts a synthetic
 controller connect notification two seconds after launch, so the open settings screen's refresh shows in
 the log.
 """
@@ -55,7 +58,8 @@ def main() -> int:
     command = ["xcrun", "--sdk", "iphonesimulator", "clang", "-target", f"arm64-apple-ios{MIN_OS}-simulator",
                "-isysroot", sdk, "-fobjc-arc", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
                "-DPS4_GPU_BACKEND_SHADPS4=1", f"-I{VIDEO_OUT}", f"-I{RUNTIME / 'core'}",
-               f"-I{ROOT / 'runtime/gpu/ps4gpu'}", f"-I{RUNTIME / 'kernel/vfs'}", str(VIDEO_OUT / "ps4_ios_settings.m"),
+               f"-I{ROOT / 'runtime/gpu/ps4gpu'}", f"-I{RUNTIME / 'kernel/vfs'}", f"-I{RUNTIME / 'modules/libScePad'}",
+               str(VIDEO_OUT / "ps4_ios_settings.m"), str(VIDEO_OUT / "ps4_ios_touch_pad.m"),
                str(VIDEO_OUT / "ps4_ios_setup.m"), str(VIDEO_OUT / "ps4_ui_kit.m"),
                str(RUNTIME / "core/ps4_input_map.c"), str(RUNTIME / "core/ps4_sfo.c"),
                str(RUNTIME / "kernel/vfs/ps4_vfs.c"), str(PREVIEW / "preview_main.m"),
@@ -76,7 +80,8 @@ def main() -> int:
         "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
         "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationLandscapeLeft",
-                                                  "UIInterfaceOrientationLandscapeRight"],
+                                                  "UIInterfaceOrientationLandscapeRight",
+                                                  "UIInterfaceOrientationPortrait"],  # -PreviewPad
         "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
     }
     (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))

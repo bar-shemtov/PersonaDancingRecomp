@@ -164,6 +164,32 @@ int main(void) {
     area = ps4_view_panel_area(safe, edge, div1, 1);
     check("panel: nothing beyond the fold, unchanged", rect_is(area, 0, 0, 951, 635), area, image);
 
+    // On-screen controls under the picture (ps4_view_controls_split).
+    Ps4ViewRect controls;
+#define SPLIT(w, h, regions, kinds, count, bottom) \
+    ps4_view_controls_split(w, h, regions, kinds, count, bottom, PS4_VIEW_IMAGE_ASPECT, &area, &controls)
+    check("controls: tabletop, picture above the fold, controls below it",
+          SPLIT(669, 951, table, div1, 1, 34) && rect_is(area, 0, 0, 669, 455.5f) &&
+              rect_is(controls, 0, 495.5f, 669, 421.5f),
+          area, controls);
+    check("controls: upright, picture on top, controls under it",
+          SPLIT(669, 951, NULL, NULL, 0, 34) && rect_is(area, 0, 0, 669, 669 * 9.f / 16.f) &&
+              rect_is(controls, 0, 669 * 9.f / 16.f, 669, 917 - 669 * 9.f / 16.f),
+          area, controls);
+    const Ps4ViewRect top_band[] = {{0, 0, 420, 59}};
+    check("controls: upright with a top band, the picture starts below it",
+          SPLIT(420, 912, top_band, occ1, 1, 34) && near(area.y, 59) && near(controls.y, 59 + 420 * 9.f / 16.f), area,
+          controls);
+    area = controls = (Ps4ViewRect){1, 2, 3, 4};
+    check("controls: landscape, none, outputs untouched",
+          !SPLIT(951, 669, NULL, NULL, 0, 34) && rect_is(area, 1, 2, 3, 4) && rect_is(controls, 1, 2, 3, 4), area,
+          controls);
+    check("controls: book posture, none", !SPLIT(951, 669, book, div1, 1, 34), area, controls);
+    check("controls: vertical fold in an upright view, none", !SPLIT(669, 951, narrow, div1, 1, 34), area, controls);
+    check("controls: nearly square view, too little room", !SPLIT(600, 520, NULL, NULL, 0, 34), area, controls);
+    check("controls: narrower than the pad needs, none", !SPLIT(300, 900, NULL, NULL, 0, 0), area, controls);
+#undef SPLIT
+
     printf("SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

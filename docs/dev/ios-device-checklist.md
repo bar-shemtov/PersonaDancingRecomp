@@ -106,6 +106,16 @@ open. Check the following separately on each device.
 3. Disconnect and reconnect the controller while a dialog is open.
 4. A dialog that appears during gameplay while fingers are on the screen: nothing is answered by them.
 
+## On-screen controls (upright and tabletop; not yet run on any device)
+
+1. iPhone Duo inner display upright and in tabletop posture, no controller: picture on top, controls below,
+   nothing on the fold. Closing, opening and rotating switches without a stuck button.
+2. Play a song with them: d-pad and face notes, holds, two notes at once, scratches with each stick. Note
+   missed or late inputs against the drawn-target touch play.
+3. Slide between face buttons; rest two thumbs for two seconds (the settings must not open).
+4. Connect and disconnect a controller: the controls hide and return ("Touch Controls" Automatic).
+5. Open the settings and a save dialog while holding a button: nothing stays held afterwards.
+
 ## Leaving and returning
 
 Scripted on the iPad with a background/foreground cycle (`life-1..3`): same process, 60 fps after.

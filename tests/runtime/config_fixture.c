@@ -79,7 +79,8 @@ static int same(const Ps4Settings *a, const Ps4Settings *b) {
            a->game_mouse == b->game_mouse && !strcmp(a->dlc_folder, b->dlc_folder) &&
            !strcmp(a->save_folder, b->save_folder) && a->scaling_filter == b->scaling_filter &&
            a->sharpness == b->sharpness && a->anisotropy == b->anisotropy && a->anti_aliasing == b->anti_aliasing &&
-           a->pause_button == b->pause_button;
+           a->pause_button == b->pause_button && a->touch_controls == b->touch_controls &&
+           a->button_icons == b->button_icons;
 }
 
 static int src(const Ps4Settings *s, int device, int action, int slot) {
@@ -201,6 +202,13 @@ static void parse_checks(void) {
         }
         check("pauseButton parses \"auto\", \"on\" and \"off\"", ok, err);
     }
+    check("touchControls and buttonIcons default to automatic",
+          d.touch_controls == PS4_TOUCH_CONTROLS_AUTO && d.button_icons == PS4_BUTTON_ICONS_AUTO, "wrong default");
+    s = d;
+    check("touchControls and buttonIcons parse",
+          ps4_config_parse("[display]\ntouchControls = \"on\"\nbuttonIcons = \"ds4\"\n", &s, err, sizeof(err)) == 0 &&
+              s.touch_controls == PS4_TOUCH_CONTROLS_ON && s.button_icons == PS4_BUTTON_ICONS_DS4,
+          err);
     static const int aniso_ok[] = {0, 2, 4, 8, 16};
     int aniso_all = 1;
     for (size_t i = 0; i < sizeof(aniso_ok) / sizeof(aniso_ok[0]); i++) {
@@ -249,6 +257,9 @@ static void parse_checks(void) {
         {"pauseButton as a bool", "[display]\npauseButton = true\n", "pauseButton must be \"auto\", \"on\" or \"off\""},
         {"pauseButton in [system]", "[system]\npauseButton = \"on\"\n", "unknown key 'system.pauseButton'"},
         {"duplicate pauseButton", "[display]\npauseButton = \"on\"\npauseButton = \"off\"\n", "line 3: duplicate key"},
+        {"touchControls yes", "[display]\ntouchControls = \"yes\"\n", "touchControls must be \"auto\", \"on\" or \"off\", got 'yes'"},
+        {"buttonIcons on", "[display]\nbuttonIcons = \"on\"\n", "buttonIcons must be \"auto\" or \"ds4\", got 'on'"},
+        {"buttonIcons in [system]", "[system]\nbuttonIcons = \"ds4\"\n", "unknown key 'system.buttonIcons'"},
         {"fullscreen in [system]", "[system]\nfullscreen = true\n", "unknown key 'system.fullscreen'"},
         {"missing equals", "[display]\nmetalHud\n", "expected key = value"},
         {"broken header", "[display\n", "malformed section header"},
@@ -277,6 +288,8 @@ static void parse_checks(void) {
     all.anisotropy = 8;
     all.anti_aliasing = 1;
     all.pause_button = PS4_PAUSE_BUTTON_ON;
+    all.touch_controls = PS4_TOUCH_CONTROLS_OFF;
+    all.button_icons = PS4_BUTTON_ICONS_DS4;
     s = d;
     rc = ps4_config_format(&all, text, sizeof(text)) > 0 ? ps4_config_parse(text, &s, err, sizeof(err)) : -2;
     check("format/parse round trip", rc == 0 && same(&s, &all) && strstr(text, "renderHeight = 1440\n"), err);
@@ -290,6 +303,10 @@ static void parse_checks(void) {
     check("format writes pauseButton in [display]",
           strstr(text, "pauseButton = \"on\"\n") && strstr(text, "pauseButton") < strstr(text, "[dlc]"),
           "pauseButton missing from the text or outside [display]");
+    check("format writes touchControls and buttonIcons in [display]",
+          strstr(text, "touchControls = \"off\"\n") && strstr(text, "buttonIcons = \"ds4\"\n") &&
+              strstr(text, "buttonIcons") < strstr(text, "[dlc]"),
+          "keys missing from the text or outside [display]");
     check("format reports a short buffer", ps4_config_format(&all, text, 16) == -1, "no -1 for a 16-byte buffer");
 }
 

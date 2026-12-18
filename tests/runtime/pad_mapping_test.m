@@ -152,6 +152,26 @@ int main(void) {
   ps4_pad_release_keys();
   expect("ps4_pad_release_keys forgets held keys and modifiers", 90, 0, 128, 128, 128, 128, 0, 0);
 
+  // On-screen controls (iOS): added to the other sources; a tap or flick between two reads is seen once.
+  ps4_pad_set_touch(CROSS | ORBIS_PAD_BUTTON_L2, 128, 128, 128, 128);
+  expect("touch controls: held buttons, L2 analog full", 91, CROSS | ORBIS_PAD_BUTTON_L2, 128, 128, 128, 128, 255, 0);
+  ps4_pad_set_touch(0, 128, 128, 128, 128);
+  expect("touch controls: released", 92, 0, 128, 128, 128, 128, 0, 0);
+  ps4_pad_set_touch(TRIANGLE, 128, 128, 128, 128);
+  ps4_pad_set_touch(0, 128, 128, 128, 128);
+  expect_buttons("touch controls: a tap between two reads is seen", 93, TRIANGLE);
+  expect_buttons("touch controls: and only once", 94, 0);
+  ps4_pad_set_touch(0, 255, 128, 128, 128);
+  ps4_pad_set_touch(0, 128, 128, 128, 128);
+  expect("touch controls: a flick between two reads is seen", 95, 0, 255, 128, 128, 128, 0, 0);
+  expect("touch controls: then the stick is centred", 96, 0, 128, 128, 128, 128, 0, 0);
+  ps4_pad_set_touch(0, 128, 128, 200, 1);
+  expect("touch controls: a held right stick stays", 97, 0, 128, 128, 200, 1, 0, 0);
+  expect("touch controls: and on the next read", 98, 0, 128, 128, 200, 1, 0, 0);
+  ps4_pad_set_touch(SQUARE, 0, 0, 255, 255);
+  ps4_pad_release_keys();
+  expect("ps4_pad_release_keys lifts the touch controls too", 99, 0, 128, 128, 128, 128, 0, 0);
+
   // Script (runner): pad.B@1000+100, pad.A@2000+100, cross@3000+100, pad.RightTrigger@4000+100,
   // pad.LeftStickLeft@4500+100, key.H@4700+100, key.K@4800+100.
   expect_buttons("pad.B -> Cross through the config", 1000, CROSS);
