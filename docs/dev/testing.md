@@ -39,9 +39,13 @@ semantic coverage: compare observable memory or register effects, or an independ
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request, on a GitHub-hosted Mac with Xcode 27.1 and
-no game files ([release process](release-process.md#runner-and-toolchain)), with `PS4RECOMP_NO_GAME=1` and
-`PS4RECOMP_NO_REALTIME=1`:
+`.github/workflows/ci.yml` runs when a pull request opens, reopens or receives new commits,
+on pushes to `main`, and on manual dispatch. A task branch without an open PR gets no
+automatic CI run. Use manual dispatch to check it before opening a PR.
+
+The required **Tests without game files** job runs on a GitHub-hosted Mac for pull requests
+([runner and toolchain](release-process.md#runner-and-toolchain)). CI uses
+`PS4RECOMP_NO_GAME=1` and `PS4RECOMP_NO_REALTIME=1` for the following checks.
 
 ```sh
 python3 tools/bootstrap.py --sources-only   # pinned sources and local/ps4recomp-full only
