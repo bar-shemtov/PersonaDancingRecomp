@@ -2,7 +2,8 @@
 """Check the shared look (runtime/gpu/ps4gpu/ui_theme.h, docs/dev/ui-design.md):
 
 - every text / background pair the screens use keeps a WCAG contrast of at least 4.5:1;
-- the header compiles as C, C++ and Objective-C, and Swift imports its values (macOS launcher);
+- the header compiles as C, C++ and Objective-C, Swift imports its values and the macOS launcher
+  typechecks with it, as tools/package_macos_app.py compiles it;
 - the design document lists every colour with its value.
 
 No game data.
@@ -75,6 +76,10 @@ def main():
         swift.write_text("".join(f"_ = PS4_UI_{name}\n" for name in names))
         subprocess.run(["swiftc", "-typecheck", "-import-objc-header", str(header), str(swift)], check=True)
         print(f"PASS Swift imports all {len(names)} values")
+        sources = sorted((root / "apps/macos-launcher").glob("*.swift"))
+        subprocess.run(["swiftc", "-typecheck", "-parse-as-library", "-swift-version", "5", "-target",
+                        "arm64-apple-macos26.0", "-import-objc-header", str(header), *map(str, sources)], check=True)
+        print(f"PASS the launcher typechecks ({len(sources)} files)")
 
 
 if __name__ == "__main__":

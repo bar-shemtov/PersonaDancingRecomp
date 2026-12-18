@@ -481,14 +481,14 @@ struct FolderRow: View {
     let clear: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_XS) {
             HStack {
-                Text(label).font(.headline)
+                Text(label).font(.headline.weight(.heavy))
                 Spacer()
-                if let clear, path != nil { Button("Clear", action: clear) }
-                Button("Choose…", action: choose)
+                if let clear, path != nil { Button("Clear", action: clear).buttonStyle(.theme) }
+                Button("Choose…", action: choose).buttonStyle(.theme)
             }
-            Text(path ?? detail).font(.callout).foregroundStyle(path == nil ? .secondary : .primary)
+            Text(path ?? detail).font(.callout).foregroundStyle(path == nil ? Color.inkSoft : Color.ink)
                 .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
         }
     }
@@ -498,37 +498,66 @@ struct ContentView: View {
     @StateObject var model = LauncherModel()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        LauncherScreen(model: model).onAppear { model.start() }
+    }
+}
+
+struct LauncherScreen: View {
+    @ObservedObject var model: LauncherModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_L) {
             header
-            switch model.phase {
-            case .setup: setup
-            case .tools: tools
-            case .checking: ProgressView(model.stageMessage).frame(maxWidth: .infinity)
-            case .building, .buildingIOS: building
-            case .ready: ready
-            case .running: running
+            DialogueBox(title: boxTitle) {
+                switch model.phase {
+                case .setup: setup
+                case .tools: tools
+                case .checking: ProgressView(model.stageMessage).frame(maxWidth: .infinity)
+                case .building, .buildingIOS: building
+                case .ready: ready
+                case .running: running
+                }
+                // A failed game check is already shown beside the folder.
+                if !model.message.isEmpty && !(model.phase == .setup && model.message == model.gameCheck) {
+                    // The symbol tells an error from a notice, not only the colour.
+                    Label(model.message, systemImage: model.messageIsError ? "exclamationmark.octagon.fill" : "info.circle")
+                        .font(.callout).foregroundStyle(model.messageIsError ? Color.danger : Color.inkSoft)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if !model.logText.isEmpty && model.phase != .building && model.phase != .buildingIOS { logView }
             }
-            if !model.message.isEmpty {
-                Text(model.message).font(.callout).foregroundStyle(model.messageIsError ? .red : .secondary)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            if !model.logText.isEmpty && model.phase != .building && model.phase != .buildingIOS { logView }
             Spacer(minLength: 0)
         }
-        .padding(24)
+        .padding(PS4_UI_SPACE_XL)
+        .padding(.leading, PS4_UI_SPACE_L) // the backdrop's triangles
         .frame(minWidth: 640, minHeight: 440)
-        .onAppear { model.start() }
+        .background(Backdrop().ignoresSafeArea())
+        .tint(.row)
+    }
+
+    var boxTitle: String {
+        switch model.phase {
+        case .setup: "Set up your game"
+        case .tools: "Developer tools needed"
+        case .checking: "Checking"
+        case .building: "Building for this Mac"
+        case .buildingIOS: "Building your iPhone/iPad app"
+        case .ready: model.executable.isEmpty ? "Not built yet" : "Ready to play"
+        case .running: "Starting"
+        }
     }
 
     var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(model.title.isEmpty ? "Persona Dancing Recomp" : model.title).font(.title).bold()
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_XS) {
+            Text(model.title.isEmpty ? "Persona Dancing Recomp" : model.title).textCase(.uppercase)
+                .font(.title.weight(.black)).titleStyle()
+                .accessibilityAddTraits(.isHeader)
             Text("Builds and runs your own copy of the game on this Mac. This app contains no game code or assets.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(Color.mutedOnBlue).fixedSize(horizontal: false, vertical: true)
             if LauncherModel.translocated {
                 Label("macOS runs this app from a temporary copy (App Translocation). Quit, move the app to Applications with Finder and open it there, or run xattr -dr com.apple.quarantine on the app in Terminal.",
                       systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
+                    .font(.footnote).foregroundStyle(Color.yellowOnBlue).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -541,8 +570,8 @@ struct ContentView: View {
                       choose: { model.choose(\.gameFolder, prompt: "Choose the decrypted game folder (with eboot.bin and sce_sys).") },
                       clear: nil)
             if !model.gameCheck.isEmpty {
-                Label(model.gameCheck, systemImage: model.gameValid ? "checkmark.circle" : "exclamationmark.triangle")
-                    .foregroundStyle(model.gameValid ? .green : .orange).font(.callout)
+                Label(model.gameCheck, systemImage: model.gameValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(model.gameValid ? Color.row : Color.amberText).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             FolderRow(label: "DLC folder (optional)", detail: "A folder with one sub-folder per add-on. Without it the default folder next to the settings is used.",
@@ -555,37 +584,35 @@ struct ContentView: View {
                       clear: { model.settings.savesFolder = nil })
             HStack {
                 Spacer()
-                Button("Continue") { model.continueSetup() }
+                Button("Continue") { model.continueSetup() }.buttonStyle(.themePrimary)
                     .keyboardShortcut(.defaultAction).disabled(!model.gameValid)
             }
             Text("The first start translates and compiles the game on this Mac. It needs Apple's Command Line Tools, about 2 GB of free disk space and a few minutes.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(Color.inkSoft).fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { if model.settings.gameFolder != nil && !model.gameValid { model.validateGame() } }
     }
 
     var tools: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Developer tools needed").font(.headline)
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_M) {
             Text(model.toolsMessage).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Install Command Line Tools") { model.installTools() }
-                Button("Check Again") { model.build() }.keyboardShortcut(.defaultAction)
+                Button("Install Command Line Tools") { model.installTools() }.buttonStyle(.theme)
+                Button("Check Again") { model.build() }.buttonStyle(.themePrimary).keyboardShortcut(.defaultAction)
             }
         }
     }
 
     var building: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(model.phase == .buildingIOS ? "Building your iPhone/iPad app" : "Building the game for this Mac").font(.headline)
-            if !model.rebuildReason.isEmpty && model.phase == .building { Text(model.rebuildReason).font(.callout).foregroundStyle(.secondary) }
+            if !model.rebuildReason.isEmpty && model.phase == .building { Text(model.rebuildReason).font(.callout).foregroundStyle(Color.inkSoft) }
             if let percent = model.percent {
                 ProgressView(value: percent, total: 100) { Text(model.stageMessage).lineLimit(1).truncationMode(.middle) }
             } else {
                 ProgressView { Text(model.stageMessage) }.progressViewStyle(.linear)
             }
             logView
-            HStack { Spacer(); Button("Cancel") { model.cancel() } }
+            HStack { Spacer(); Button("Cancel") { model.cancel() }.buttonStyle(.theme) }
         }
     }
 
@@ -593,50 +620,53 @@ struct ContentView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 Text(model.logText).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    .padding(PS4_UI_SPACE_S)
                     .frame(maxWidth: .infinity, alignment: .leading).id("log")
             }
             .frame(minHeight: 140, maxHeight: 260)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(Color.white)
+            .overlay(Rectangle().stroke(Color.paperLine))
             .onChange(of: model.logText) { proxy.scrollTo("log", anchor: .bottom) }
         }
     }
 
     var ready: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_M) {
             if model.executable.isEmpty {
                 Text(model.rebuildReason.isEmpty ? "The game is not built yet." : model.rebuildReason).font(.callout)
-                Button("Build the Game") { model.build() }.keyboardShortcut(.defaultAction).controlSize(.large)
-            } else {
-                Button { model.play() } label: { Label("Play", systemImage: "play.fill").frame(minWidth: 120) }
+                Button("Build the Game") { model.build() }.buttonStyle(.themePrimary)
                     .keyboardShortcut(.defaultAction).controlSize(.large)
+            } else {
+                Button { model.play() } label: { Label("Play", systemImage: "play.fill").frame(minWidth: 120).padding(.vertical, PS4_UI_SPACE_XS) }
+                    .buttonStyle(.themePrimary).keyboardShortcut(.defaultAction)
                 Text("In the game: F1 or L3+R3 opens the settings (display, controls, DLC and save folders).")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Color.inkSoft)
             }
             Divider()
-            HStack(spacing: 10) {
-                Button("Build iPhone/iPad App…") { model.buildIOS() }.disabled(model.executable.isEmpty)
-                Button("Change Folders…") { model.gameCheck = ""; model.phase = .setup }
-                Button("Rebuild") { model.build() }
-                Button("Show Files") { model.reveal(model.titleFolder.appendingPathComponent("config.toml")) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { fileButtons }
+                VStack(alignment: .leading, spacing: PS4_UI_SPACE_S) { fileButtons }
             }
-            if !model.lastIPA.isEmpty { Button("Show the .ipa in Finder") { model.reveal(URL(fileURLWithPath: model.lastIPA)) } }
+            if !model.lastIPA.isEmpty {
+                Button("Show the .ipa in Finder") { model.reveal(URL(fileURLWithPath: model.lastIPA)) }.buttonStyle(.theme)
+            }
         }
+    }
+
+    @ViewBuilder var fileButtons: some View {
+        Button("Build iPhone/iPad App…") { model.buildIOS() }.buttonStyle(.theme).disabled(model.executable.isEmpty)
+        Button("Change Folders…") { model.gameCheck = ""; model.phase = .setup }.buttonStyle(.theme)
+        Button("Rebuild") { model.build() }.buttonStyle(.theme)
+        Button("Show Files") { model.reveal(model.titleFolder.appendingPathComponent("config.toml")) }.buttonStyle(.theme)
     }
 
     var running: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: PS4_UI_SPACE_M) {
             ProgressView().controlSize(.small)
             Text("Starting the game… This window closes once the game is running. Quit the game with Cmd-Q in its window.")
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Stop Game") { model.stopGame() }
+            Button("Stop Game") { model.stopGame() }.buttonStyle(.theme)
         }
-    }
-}
-
-@main
-struct LauncherApp: App {
-    var body: some Scene {
-        Window("Persona Dancing Recomp", id: "main") { ContentView() }
-            .windowResizability(.contentSize)
     }
 }

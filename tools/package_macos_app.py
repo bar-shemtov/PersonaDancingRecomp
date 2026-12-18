@@ -92,7 +92,8 @@ def launcher(work: Path) -> Path:
     # the same remapping as gpu.remap_flags(), in swiftc's two-argument form
     remap = [part for prefix, to in ((ROOT, "."), (Path.home(), "~")) for part in ("-file-prefix-map", f"{prefix}={to}")]
     run(["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5", "-O", *remap,
-         "-target", MACOS_TARGET, LAUNCHER / "LauncherApp.swift", "-o", binary], log=work / "launcher-build.log")
+         "-target", MACOS_TARGET, "-import-objc-header", ROOT / "runtime/gpu/ps4gpu/ui_theme.h",
+         *sorted(LAUNCHER.glob("*.swift")), "-o", binary], log=work / "launcher-build.log")
     return binary
 
 
