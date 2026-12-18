@@ -1,0 +1,111 @@
+# Checks that need no game files (docs/dev/testing.md, docs/dev/release-process.md).
+# The runner has no game files and no game-derived builds: PS4RECOMP_NO_GAME=1 makes the few runtime
+# tests that need a generated/p3d build skip cleanly instead of failing. It is a shared virtual machine:
+# PS4RECOMP_NO_REALTIME=1 reports missed real-time deadlines (audio pacing, vblank wake-up latency) as SKIP.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PS4RECOMP_NO_GAME: '1'
+  PS4RECOMP_NO_REALTIME: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  checks:
+    name: Tests without game files
+    # The macOS image with Xcode 27.1 (preview label in October 2026); a self-hosted runner can be chosen
+    # with the repository variable MACOS_RUNNER, for example ["self-hosted","macOS","ARM64"]. Pull requests
+    # (which may come from forks) always run on the GitHub-hosted label, never on MACOS_RUNNER.
+    runs-on: ${{ github.event_name == 'pull_request' && 'xcode-27' || fromJSON(vars.MACOS_RUNNER || '"xcode-27"') }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        uses: ./.github/actions/macos-toolchain
+        with:
+          xcode-app: ${{ vars.XCODE_APP || '/Applications/Xcode_27.1.app' }}
+          python-version: '3.14'
+          go-version: '1.27.2'
+
+      - name: Cache keys
+        id: keys
+        run: python3 tools/ci_cache_keys.py >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            references
+            build/ps4gpu/deps
+            build/ios/src/*.tar.xz
+          key: sources-ci-${{ steps.keys.outputs.sources }}
+
+      - name: Fetch the pinned sources and create local/ps4recomp-full
+        run: python3 tools/bootstrap.py --sources-only
+
+      - name: Tool unit tests
+        run: python3 -m unittest discover -s tests/tools
+
+      - name: Go build driver (vet and test)
+        working-directory: tools/recomp_builder
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Foundation documents and links
+        run: python3 tools/check_foundation.py
+
+      - name: Translator overlay reproduces local/ps4recomp-full
+        run: python3 tools/refresh_boot_overlay.py --check
+
+      - name: shadPS4 patch reproduces the export
+        run: |
+          python3 tools/build_ps4gpu.py prepare
+          python3 tools/build_ps4gpu.py check-patch
+
+      - name: Runtime tests
+        run: |
+          mkdir -p build/ci-logs
+          for test in tests/runtime/*_test.py; do
+            name=$(basename "$test" .py)
+            start=$SECONDS
+            if python3 "$test" > "build/ci-logs/$name.log" 2>&1; then status=ok; else status=FAILED; fi
+            note=$(grep -m1 '^SKIP' "build/ci-logs/$name.log" || tail -n1 "build/ci-logs/$name.log")
+            printf '%-24s %-6s %4ss  %s\n' "$name" "$status" "$((SECONDS - start))" "${note:0:120}"
+          done | tee build/ci-logs/summary.txt
+          if grep -q ' FAILED ' build/ci-logs/summary.txt; then
+            for log in build/ci-logs/*_test.log; do
+              if grep -q "^$(basename "$log" .log) *FAILED" build/ci-logs/summary.txt; then
+                echo "::group::$log"; tail -n 60 "$log"; echo "::endgroup::"
+              fi
+            done
+            exit 1
+          fi
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-logs-${{ github.run_id }}
+          path: build/ci-logs
+          retention-days: 7
+          if-no-files-found: ignore

@@ -1,0 +1,2475 @@
+ps4gpu edits to shadPS4 c9018ee9635ee631520c96188c98660c78c1ee53 (src/ only)
+License: GPL-2.0-or-later (shadPS4 Emulator Project; edits marked 'ps4gpu:')
+Apply: patch -p1 in a `git archive c9018ee src` export (tools/build_ps4gpu.py prepare)
+
+diff --git a/src/common/signal_context.cpp b/src/common/signal_context.cpp
+index 874b6a4..07a801c 100644
+--- a/src/common/signal_context.cpp
++++ b/src/common/signal_context.cpp
+@@ -52,6 +52,10 @@ bool IsExecuteError(void* ctx) {
+     return ((EXCEPTION_POINTERS*)ctx)->ExceptionRecord->ExceptionInformation[0] == 0xf;
+ #elif defined(__APPLE__) && defined(ARCH_X86_64)
+     return ((ucontext_t*)ctx)->uc_mcontext->__es.__err & 0x10;
++#elif defined(__APPLE__) && defined(ARCH_ARM64)
++    // ps4gpu: ESR exception class 0x20/0x21 = instruction abort (lower/same EL).
++    const u32 ec = (((ucontext_t*)ctx)->uc_mcontext->__es.__esr >> 26) & 0x3f;
++    return ec == 0x20 || ec == 0x21;
+ #elif defined(__FreeBSD__) && defined(ARCH_X86_64)
+     return ((ucontext_t*)ctx)->uc_mcontext.mc_err & 0x10;
+ #elif defined(ARCH_X86_64)
+diff --git a/src/shader_recompiler/frontend/fetch_shader.cpp b/src/shader_recompiler/frontend/fetch_shader.cpp
+index c48e91c..8527119 100644
+--- a/src/shader_recompiler/frontend/fetch_shader.cpp
++++ b/src/shader_recompiler/frontend/fetch_shader.cpp
+@@ -6,6 +6,7 @@
+ #include "shader_recompiler/frontend/decode.h"
+ #include "shader_recompiler/frontend/fetch_shader.h"
+ #include "shader_recompiler/frontend/opcodes.h"
++#include "guest_memory.h"
+ 
+ namespace Shader::Gcn {
+ 
+@@ -35,9 +36,16 @@ namespace Shader::Gcn {
+  **/
+ 
+ const u32* GetFetchShaderCode(const Info& info, u32 sgpr_base) {
+-    const u32* code;
+-    std::memcpy(&code, &info.user_data[sgpr_base], sizeof(code));
+-    return code;
++    // ps4gpu: user data holds the guest address of the fetch shader. Only the first word is
++    // checked here; ParseFetchShader checks every further word it reads (ReadFetchWord).
++    u64 addr;
++    std::memcpy(&addr, &info.user_data[sgpr_base], sizeof(addr));
++    addr &= 0xFFFFFFFFFFFFULL;
++    return reinterpret_cast<const u32*>(Ps4Gpu::GuestHostPtr(addr, 4, "fetch shader code"));
++}
++
++static u32 ReadFetchWord(const u32* p) {
++    return Ps4Gpu::GuestRead<u32>(Ps4Gpu::HostToGuest(p, "fetch shader word"), "fetch shader word");
+ }
+ 
+ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data) {
+@@ -56,7 +64,7 @@ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data)
+     const auto* code = GetFetchShaderCode(info, info.fetch_shader_sgpr_base);
+     const u32* ptr = code;
+     while (true) {
+-        const u32 word0 = *(ptr++);
++        const u32 word0 = ReadFetchWord(ptr++);
+         const auto encoding = GetInstructionEncoding(word0);
+ 
+         if (encoding == InstEncoding::SOP1) {
+@@ -87,7 +95,7 @@ bool ParseFetchShader(const Shader::Info& info, FetchShaderData& out_fetch_data)
+             }
+         } else if (encoding == InstEncoding::MUBUF || encoding == InstEncoding::MTBUF) {
+             // SRSRC is in units of 4 SPGRs while SBASE is in pairs of SGPRs
+-            const u32 word1 = *(ptr++);
++            const u32 word1 = ReadFetchWord(ptr++);
+             const u32 srsrc = ((word1 >> 16) & 0x1f) * 4;
+             auto& attrib = out_fetch_data.attributes.emplace_back();
+             attrib.dest_vgpr = (word1 >> 8) & 0xff;
+diff --git a/src/shader_recompiler/info.h b/src/shader_recompiler/info.h
+index 75dcac5..750e7fa 100644
+--- a/src/shader_recompiler/info.h
++++ b/src/shader_recompiler/info.h
+@@ -7,6 +7,7 @@
+ #include <vector>
+ #include <boost/container/static_vector.hpp>
+ #include "common/assert.h"
++#include "common/logging/log.h"
+ #include "common/types.h"
+ #include "shader_recompiler/backend/bindings.h"
+ #include "shader_recompiler/frontend/copy_shader.h"
+@@ -18,6 +19,7 @@
+ #include "shader_recompiler/params.h"
+ #include "shader_recompiler/resource.h"
+ #include "shader_recompiler/runtime_info.h"
++#include "guest_memory.h"
+ 
+ namespace Serialization {
+ struct Archive;
+@@ -150,12 +152,17 @@ struct Info : InfoPersistent {
+     template <typename T>
+     T ReadUdReg(u32 ptr_index, u32 dword_offset) const noexcept {
+         T data;
+-        const u32* base = user_data.data();
+-        if (ptr_index != IR::NumScalarRegs) {
+-            std::memcpy(&base, &user_data[ptr_index], sizeof(base));
+-            base = reinterpret_cast<const u32*>(VAddr(base) & 0xFFFFFFFFFFFFULL);
++        if (ptr_index == IR::NumScalarRegs) {
++            ASSERT(dword_offset * 4 + sizeof(T) <= user_data.size_bytes());
++            std::memcpy(&data, user_data.data() + dword_offset, sizeof(T));
++            return data;
+         }
+-        std::memcpy(&data, base + dword_offset, sizeof(T));
++        // ps4gpu: the pointer is a guest address; translate it (fail closed).
++        u64 ptr;
++        std::memcpy(&ptr, &user_data[ptr_index], sizeof(ptr));
++        ptr &= 0xFFFFFFFFFFFFULL;
++        std::memcpy(&data, Ps4Gpu::GuestHostPtr(ptr + u64(dword_offset) * 4, sizeof(T), "ReadUdReg"),
++                    sizeof(T));
+         return data;
+     }
+ 
+@@ -168,8 +175,18 @@ struct Info : InfoPersistent {
+         flattened_ud_buf.resize(srt_info.flattened_bufsize_dw);
+         ASSERT(user_data.size() <= NUM_USER_DATA_REGS);
+         std::memcpy(flattened_ud_buf.data(), user_data.data(), user_data.size_bytes());
+-        if (srt_info.walker_func) {
+-            srt_info.walker_func(user_data.data(), flattened_ud_buf.data());
++        if (!srt_info.walker_program.empty()) {
++            // ps4gpu: portable walker (no generated CPU code). Faulted reads are speculative
++            // loads of SRT entries the shader may not use; they read as zero like upstream.
++            const auto r = RunSrtWalker(srt_info.walker_program, user_data.data(),
++                                        flattened_ud_buf.data(),
++                                        static_cast<u32>(flattened_ud_buf.size()));
++            ASSERT_MSG(!r.malformed, "SRT walker program is malformed");
++            if (r.faulted_reads) {
++                LOG_WARNING(Render_Recompiler,
++                            "SRT walker: {} unreadable guest read(s), first at {:#x}; read as 0",
++                            r.faulted_reads, r.first_fault_addr);
++            }
+         }
+     }
+ 
+@@ -179,7 +196,8 @@ struct Info : InfoPersistent {
+                                              static_cast<u32>(tess_consts_dword_offset));
+         VAddr tess_constants_addr = buf.base_address;
+         memcpy(&tess_constants,
+-               reinterpret_cast<TessellationDataConstantBuffer*>(tess_constants_addr),
++               Ps4Gpu::GuestHostPtr(tess_constants_addr, sizeof(tess_constants),
++                                    "ReadTessConstantBuffer"),
+                sizeof(tess_constants));
+     }
+ 
+diff --git a/src/shader_recompiler/ir/passes/flatten_extended_userdata_pass.cpp b/src/shader_recompiler/ir/passes/flatten_extended_userdata_pass.cpp
+index 67d361a..345bb0d 100644
+--- a/src/shader_recompiler/ir/passes/flatten_extended_userdata_pass.cpp
++++ b/src/shader_recompiler/ir/passes/flatten_extended_userdata_pass.cpp
+@@ -1,19 +1,17 @@
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
++// ps4gpu: portable rewrite of the SRT walker generation. The analysis (pointer use lists,
++// value numbering, root discovery, ReadConst simplification) is upstream c9018ee verbatim; only
++// the code generator changed: instead of JIT-compiling x86-64 with Xbyak (and patching faulting
++// loads from a SIGSEGV handler with Zydis), the pass emits a bytecode program
++// (shader_recompiler/ir/passes/srt.h) interpreted by RunSrtWalker. Offset computations the
++// x86 generator silently skipped on failure now fail closed (UNREACHABLE with a diagnostic).
+ 
++#include <queue>
+ #include <unordered_map>
+ #include <boost/container/flat_map.hpp>
+-#include <queue>
+-#include <xbyak/xbyak.h>
+-#include <xbyak/xbyak_util.h>
+-#include "common/arch.h"
+-#include "common/decoder.h"
+-#include "common/io_file.h"
++#include "common/assert.h"
+ #include "common/logging/log.h"
+-#include "common/path_util.h"
+-#include "common/signal_context.h"
+-#include "core/emulator_settings.h"
+-#include "core/signals.h"
+ #include "shader_recompiler/info.h"
+ #include "shader_recompiler/ir/ir_emitter.h"
+ #include "shader_recompiler/ir/opcodes.h"
+@@ -23,103 +21,8 @@
+ #include "shader_recompiler/ir/srt_gvn_table.h"
+ #include "shader_recompiler/ir/value.h"
+ 
+-#ifdef ARCH_X86_64
+-
+-using namespace Xbyak::util;
+-
+-static Xbyak::CodeGenerator g_srt_codegen(32_MB);
+-static const u8* g_srt_codegen_start = nullptr;
+-
+-namespace Shader {
+-
+-PFN_SrtWalker RegisterWalkerCode(const u8* ptr, size_t size) {
+-    const auto func_addr = (PFN_SrtWalker)g_srt_codegen.getCurr();
+-    g_srt_codegen.db(ptr, size);
+-    g_srt_codegen.ready();
+-    return func_addr;
+-}
+-
+-} // namespace Shader
+-
+ namespace {
+ 
+-static void DumpSrtProgram(const Shader::Info& info, const u8* code, size_t codesize) {
+-    using namespace Common::FS;
+-
+-    const auto dump_dir = GetUserPath(PathType::ShaderDir) / "dumps";
+-    if (!std::filesystem::exists(dump_dir)) {
+-        std::filesystem::create_directories(dump_dir);
+-    }
+-    const auto filename = fmt::format("{}_{:#018x}.srtprogram.txt", info.hw_stage, info.pgm_hash);
+-    const auto file = IOFile{dump_dir / filename, FileAccessMode::Create, FileType::TextFile};
+-
+-    u64 address = reinterpret_cast<u64>(code);
+-    u64 code_end = address + codesize;
+-    ZydisDecodedInstruction instruction;
+-    ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
+-    ZyanStatus status = ZYAN_STATUS_SUCCESS;
+-    while (address < code_end && ZYAN_SUCCESS(Common::Decoder::Instance()->decodeInstruction(
+-                                     instruction, operands, reinterpret_cast<void*>(address)))) {
+-        std::string s =
+-            Common::Decoder::Instance()->disassembleInst(instruction, operands, address);
+-        s += "\n";
+-        file.WriteString(s);
+-        address += instruction.length;
+-    }
+-}
+-
+-static bool SrtWalkerSignalHandler(void* context, void* fault_address) {
+-    // Only handle if the fault address is within the SRT code range
+-    const u8* code_start = g_srt_codegen_start;
+-    const u8* code_end = code_start + g_srt_codegen.getSize();
+-    const void* code = Common::GetRip(context);
+-    if (code < code_start || code >= code_end) {
+-        return false; // Not in SRT code range
+-    }
+-
+-    // Patch instruction to zero register
+-    ZydisDecodedInstruction instruction;
+-    ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
+-    ZyanStatus status = Common::Decoder::Instance()->decodeInstruction(instruction, operands,
+-                                                                       const_cast<void*>(code), 15);
+-
+-    ASSERT(ZYAN_SUCCESS(status) && instruction.mnemonic == ZYDIS_MNEMONIC_MOV &&
+-           operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+-           operands[1].type == ZYDIS_OPERAND_TYPE_MEMORY);
+-
+-    size_t len = instruction.length;
+-    const size_t patch_size = 3;
+-    u8* code_patch = const_cast<u8*>(reinterpret_cast<const u8*>(code));
+-
+-    // We can only encounter rdi or r10d as the first operand in a
+-    // fault memory access for SRT walker.
+-    switch (operands[0].reg.value) {
+-    case ZYDIS_REGISTER_RDI:
+-        // mov rdi, [rdi + (off_dw << 2)] -> xor rdi, rdi
+-        code_patch[0] = 0x48;
+-        code_patch[1] = 0x31;
+-        code_patch[2] = 0xFF;
+-        break;
+-    case ZYDIS_REGISTER_R10D:
+-        // mov r10d, [rdi + (off_dw << 2)] -> xor r10d, r10d
+-        code_patch[0] = 0x45;
+-        code_patch[1] = 0x31;
+-        code_patch[2] = 0xD2;
+-        break;
+-    default:
+-        UNREACHABLE_MSG("Unsupported register for SRT walker patch");
+-        return false;
+-    }
+-
+-    // Fill nops
+-    memset(code_patch + patch_size, 0x90, len - patch_size);
+-
+-    LOG_WARNING(Render_Recompiler, "Patched SRT walker at {}, fault address {}", code,
+-                fault_address);
+-
+-    return true;
+-}
+-
+ using namespace Shader;
+ 
+ struct PassInfo {
+@@ -217,385 +120,102 @@ static inline void SetFlatbufOffset(IR::Inst* inst, u16 offset) {
+     UNREACHABLE_MSG("Instruction not supported");
+ }
+ 
+-static bool ComputeOffset(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                          const IR::Value& off_dw);
+-
+-#define ABORT_ON_FAILURE(expr)                                                                     \
+-    if (!(expr)) {                                                                                 \
+-        return false;                                                                              \
+-    }
+-
+-#define POP_ABORT_ON_FAILURE(expr)                                                                 \
+-    if (!(expr)) {                                                                                 \
+-        c.add(rsp, 8);                                                                             \
+-        return false;                                                                              \
+-    }
++using Code = std::vector<u32>;
+ 
+-static bool EmitComputeOffsetIAdd32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                                    IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.add(reg, inst->Arg(0).U32());
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.add(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.add(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
++static void Emit(Code& c, Shader::SrtOp op) {
++    c.push_back(static_cast<u32>(op));
+ }
+ 
+-static bool EmitComputeOffsetISub32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                                    IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.neg(reg);
+-        c.add(reg, inst->Arg(0).U32());
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.sub(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.neg(reg);
+-        c.add(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
++static void ComputeOffset(Code& c, PassInfo& pass_info, const IR::Value& off_dw);
+ 
+-static bool EmitComputeOffsetIMul32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                                    IR::Inst* inst) {
++// Emits both operands (immediates as Imm) followed by the operator token.
++static void EmitBinary(Code& c, PassInfo& pass_info, IR::Inst* inst, Shader::SrtOp op) {
+     ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.imul(reg, reg, inst->Arg(0).U32());
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.imul(reg, reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.imul(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetShiftLeftLogical32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                                PassInfo& pass_info, IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.shl(reg, inst->Arg(0).U32());
+-        c.mov(ecx, reg);
+-        c.mov(reg, inst->Arg(0).U32());
+-        c.shl(reg, cl);
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.shl(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.pop(rcx);
+-        c.shl(reg, cl);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetShiftRightLogical32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                                 PassInfo& pass_info, IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.mov(ecx, reg);
+-        c.mov(reg, inst->Arg(0).U32());
+-        c.shr(reg, cl);
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.shr(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.pop(rcx);
+-        c.shr(reg, cl);
++    for (u32 i = 0; i < 2; ++i) {
++        ComputeOffset(c, pass_info, inst->Arg(i));
+     }
+-    return true;
++    Emit(c, op);
+ }
+ 
+-static bool EmitComputeOffsetBitwiseAnd32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                          PassInfo& pass_info, IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.and_(reg, inst->Arg(0).U32());
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.and_(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.and_(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetBitwiseOr32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                         PassInfo& pass_info, IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.or_(reg, inst->Arg(0).U32());
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.or_(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.or_(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetBitwiseXor32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                          PassInfo& pass_info, IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.xor_(reg, inst->Arg(0).U32());
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.xor_(reg, inst->Arg(1).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.xor_(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetBitwiseNot32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                          PassInfo& pass_info, IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-    c.not_(reg);
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetUMin32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                                    IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.mov(ecx, inst->Arg(0).U32());
+-        c.cmp(reg, ecx);
+-        c.cmova(reg, ecx);
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.mov(ecx, inst->Arg(1).U32());
+-        c.cmp(reg, ecx);
+-        c.cmova(reg, ecx);
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.cmp(reg, dword[rsp]);
+-        c.cmova(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetUMax32(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                                    IR::Inst* inst) {
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.mov(ecx, inst->Arg(0).U32());
+-        c.cmp(reg, ecx);
+-        c.cmovb(reg, ecx);
+-    } else if (inst->Arg(1).IsImmediate()) {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.mov(ecx, inst->Arg(1).U32());
+-        c.cmp(reg, ecx);
+-        c.cmovb(reg, ecx);
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-        c.push(reg.cvt64());
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.cmp(reg, dword[rsp]);
+-        c.cmovb(reg, dword[rsp]);
+-        c.add(rsp, 8);
+-    }
+-    return true;
+-}
+-
+-static bool EmitComputeOffsetBitFieldUExtract(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg,
+-                                              PassInfo& pass_info, IR::Inst* inst) {
+-    // We asume that the count is always less than 32, Is this correct?
+-    ASSERT(!inst->AreAllArgsImmediates());
+-    if (inst->Arg(0).IsImmediate()) {
+-        c.mov(reg, inst->Arg(0).U32());
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(0)));
+-    }
+-    bool in_stack = false;
+-    if (inst->Arg(1).IsImmediate()) {
+-        c.shr(reg, inst->Arg(1).U32());
+-    } else {
+-        c.push(reg.cvt64());
+-        in_stack = true;
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
+-        c.mov(ecx, reg);
+-        c.shr(dword[rsp], cl);
+-    }
+-    if (inst->Arg(2).IsImmediate()) {
+-        if (in_stack) {
+-            c.pop(reg.cvt64());
+-        }
+-        c.and_(reg, (1U << inst->Arg(2).U32()) - 1);
+-    } else {
+-        if (!in_stack) {
+-            c.push(reg.cvt64());
+-        }
+-        POP_ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(2)));
+-        c.mov(ecx, reg);
+-        c.mov(edx, 1);
+-        c.shl(edx, cl);
+-        c.dec(edx);
+-        c.and_(dword[rsp], edx);
+-        c.pop(reg.cvt64());
++// Appends the postfix expression for a dword offset. Immediates become Imm; GetUserData and
++// (deduplicated) ReadConst read the flat buffer, which holds the user data and every dword the
++// walker copied before. Unsupported shapes fail closed.
++static void ComputeOffset(Code& c, PassInfo& pass_info, const IR::Value& off_dw) {
++    if (off_dw.IsImmediate()) {
++        Emit(c, Shader::SrtOp::Imm);
++        c.push_back(off_dw.U32());
++        return;
+     }
+-    return true;
+-}
+-
+-static bool IsAllowedOffsetInstruction(const IR::Inst* inst) {
++    IR::Inst* inst = off_dw.Inst();
+     switch (inst->GetOpcode()) {
+     case IR::Opcode::GetUserData:
++        Emit(c, Shader::SrtOp::Flat);
++        c.push_back(static_cast<u32>(inst->Arg(0).ScalarReg()));
++        return;
+     case IR::Opcode::ReadConst:
+-    case IR::Opcode::ReadConstBuffer:
+-    case IR::Opcode::IAdd32:
+-    case IR::Opcode::ISub32:
+-    case IR::Opcode::IMul32:
+-    case IR::Opcode::ShiftLeftLogical32:
+-    case IR::Opcode::ShiftRightLogical32:
+-    case IR::Opcode::BitwiseAnd32:
+-    case IR::Opcode::BitwiseOr32:
+-    case IR::Opcode::BitwiseXor32:
+-    case IR::Opcode::BitwiseNot32:
+-    case IR::Opcode::UMin32:
+-    case IR::Opcode::UMax32:
+-    case IR::Opcode::BitFieldUExtract:
+-        return true;
+-    default:
+-        return false;
++    case IR::Opcode::ReadConstBuffer: {
++        const u16 offset = GetFlatbufOffset(pass_info.DeduplicateInstruction(inst));
++        ASSERT_MSG(offset != 0,
++                   "SRT walker: offset depends on a constant that is not flattened yet");
++        Emit(c, Shader::SrtOp::Flat);
++        c.push_back(offset);
++        return;
+     }
+-}
+-
+-static bool ComputeOffset(Xbyak::CodeGenerator& c, Xbyak::Reg32 reg, PassInfo& pass_info,
+-                          const IR::Value& off_dw) {
+-    ASSERT(reg != ecx && reg != edx);
+-    auto inst = off_dw.Inst();
+-    switch (inst->GetOpcode()) {
+-    case IR::Opcode::GetUserData:
+-        c.mov(reg, ptr[rsi + (static_cast<u32>(inst->Arg(0).ScalarReg()) << 2)]);
+-        return true;
+-    case IR::Opcode::ReadConst:
+-    case IR::Opcode::ReadConstBuffer:
+-        if (u16 offset = GetFlatbufOffset(pass_info.DeduplicateInstruction(inst)); offset != 0) {
+-            c.mov(reg, ptr[rsi + (offset << 2)]);
+-            return true;
+-        }
+-        return false;
+     case IR::Opcode::IAdd32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetIAdd32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Add);
+     case IR::Opcode::ISub32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetISub32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Sub);
+     case IR::Opcode::IMul32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetIMul32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Mul);
+     case IR::Opcode::ShiftLeftLogical32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetShiftLeftLogical32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Shl);
+     case IR::Opcode::ShiftRightLogical32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetShiftRightLogical32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Shr);
+     case IR::Opcode::BitwiseAnd32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetBitwiseAnd32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::And);
+     case IR::Opcode::BitwiseOr32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetBitwiseOr32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Or);
+     case IR::Opcode::BitwiseXor32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetBitwiseXor32(c, reg, pass_info, inst));
+-        return true;
+-    case IR::Opcode::BitwiseNot32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetBitwiseNot32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::Xor);
+     case IR::Opcode::UMin32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetUMin32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::UMin);
+     case IR::Opcode::UMax32:
+-        ABORT_ON_FAILURE(EmitComputeOffsetUMax32(c, reg, pass_info, inst));
+-        return true;
++        return EmitBinary(c, pass_info, inst, Shader::SrtOp::UMax);
++    case IR::Opcode::BitwiseNot32:
++        ComputeOffset(c, pass_info, inst->Arg(0));
++        Emit(c, Shader::SrtOp::Not);
++        return;
+     case IR::Opcode::BitFieldUExtract:
+-        ABORT_ON_FAILURE(EmitComputeOffsetBitFieldUExtract(c, reg, pass_info, inst));
+-        return true;
++        for (u32 i = 0; i < 3; ++i) {
++            ComputeOffset(c, pass_info, inst->Arg(i));
++        }
++        Emit(c, Shader::SrtOp::Bfe);
++        return;
+     default:
+-        LOG_ERROR(Render_Recompiler, "Unexpected instruction for offset computation, {}",
+-                  magic_enum::enum_name(inst->GetOpcode()));
+-        return false;
+-    }
+-}
+-
+-static inline bool PushPtr(Xbyak::CodeGenerator& c, PassInfo& pass_info, const IR::Value& off_dw) {
+-    c.push(rdi);
+-    if (off_dw.IsImmediate()) {
+-        c.mov(rdi, ptr[rdi + (off_dw.U32() << 2)]);
+-    } else {
+-        ABORT_ON_FAILURE(ComputeOffset(c, r10d, pass_info, off_dw));
+-        c.shl(r10d, 2);
+-        c.mov(r10d, r10d);
+-        c.mov(rdi, ptr[rdi + r10]);
++        UNREACHABLE_MSG("SRT walker: unsupported offset instruction {}",
++                        magic_enum::enum_name(inst->GetOpcode()));
+     }
+-    c.mov(r10, 0xFFFFFFFFFFFFULL);
+-    c.and_(rdi, r10);
+-    return true;
+ }
+ 
+-static inline void PopPtr(Xbyak::CodeGenerator& c) {
+-    c.pop(rdi);
++static void EmitExpr(Code& c, PassInfo& pass_info, const IR::Value& off_dw) {
++    ComputeOffset(c, pass_info, off_dw);
++    Emit(c, Shader::SrtOp::ExprEnd);
+ }
+ 
+ static void VisitPointer(const IR::Value& off_dw, IR::Inst* subtree, PassInfo& pass_info,
+-                         Xbyak::CodeGenerator& c) {
++                         Code& c, bool is_root) {
+     if (subtree->GetOpcode() == IR::Opcode::ReadConst && subtree->Flags<u16>() == 0 ||
+         subtree->GetOpcode() == IR::Opcode::ReadConstBuffer &&
+             subtree->Flags<IR::BufferInstInfo>().flatbuf_off_dw == 0) {
+         return;
+     }
+ 
+-    if (!PushPtr(c, pass_info, off_dw)) {
+-        LOG_ERROR(Render_Recompiler, "Failed to compute offset for SRT walker");
+-        return;
++    if (is_root) {
++        Emit(c, Shader::SrtOp::PushRoot);
++        c.push_back(off_dw.U32());
++    } else {
++        Emit(c, Shader::SrtOp::PushPtr);
++        EmitExpr(c, pass_info, off_dw);
+     }
+     PassInfo::PtrUserList* use_list = pass_info.GetUsesAsPointer(subtree);
+     ASSERT(use_list);
+@@ -603,21 +223,10 @@ static void VisitPointer(const IR::Value& off_dw, IR::Inst* subtree, PassInfo& p
+     // First copy all the src data from this tree level
+     // That way, all data that was contiguous in the guest SRT is also contiguous in the
+     // flattened buffer.
+-    // TODO src and dst are contiguous. Optimize with wider loads/stores
+-    // TODO if this subtree is dynamically indexed, don't compact it (keep it sparse)
+     for (auto [src_off_dw, use] : *use_list) {
+-        if (src_off_dw.IsImmediate()) {
+-            c.mov(r10d, ptr[rdi + (src_off_dw.U32() << 2)]);
+-        } else {
+-            if (!ComputeOffset(c, r10d, pass_info, src_off_dw)) {
+-                LOG_ERROR(Render_Recompiler, "Failed to compute offset for SRT walker");
+-                continue;
+-            }
+-            c.shl(r10d, 2);
+-            c.mov(r10d, r10d);
+-            c.mov(r10d, dword[rdi + r10]);
+-        }
+-        c.mov(ptr[rsi + (pass_info.dst_off_dw << 2)], r10d);
++        Emit(c, Shader::SrtOp::Copy);
++        c.push_back(pass_info.dst_off_dw);
++        EmitExpr(c, pass_info, src_off_dw);
+ 
+         SetFlatbufOffset(use, pass_info.dst_off_dw);
+         pass_info.dst_off_dw++;
+@@ -626,49 +235,53 @@ static void VisitPointer(const IR::Value& off_dw, IR::Inst* subtree, PassInfo& p
+     // Then visit any children used as pointers
+     for (const auto [src_off_dw, use] : *use_list) {
+         if (pass_info.GetUsesAsPointer(use)) {
+-            VisitPointer(src_off_dw, use, pass_info, c);
++            VisitPointer(src_off_dw, use, pass_info, c, false);
+         }
+     }
+ 
+-    PopPtr(c);
++    Emit(c, Shader::SrtOp::Pop);
+ }
+ 
+ static void GenerateSrtProgram(Info& info, PassInfo& pass_info) {
+-    Xbyak::CodeGenerator& c = g_srt_codegen;
+-
++    info.srt_info.walker_program.clear();
+     if (pass_info.srt_roots.empty()) {
+         return;
+     }
+ 
+-    // Register the signal handler for SRT walker, if not already registered
+-    if (g_srt_codegen_start == nullptr) {
+-        g_srt_codegen_start = c.getCurr();
+-        auto* signals = Core::Signals::Instance();
+-        // Call after the memory invalidation handler
+-        constexpr u32 priority = 1;
+-        signals->RegisterAccessViolationHandler(SrtWalkerSignalHandler, priority);
+-    }
+-
+-    info.srt_info.walker_func = c.getCurr<PFN_SrtWalker>();
++    Code c;
+     pass_info.dst_off_dw = NUM_USER_DATA_REGS;
+     ASSERT(pass_info.dst_off_dw == info.srt_info.flattened_bufsize_dw);
+ 
+     for (const auto& [sgpr_base, root] : pass_info.srt_roots) {
+-        VisitPointer(IR::Value(static_cast<u32>(sgpr_base)), root, pass_info, c);
++        VisitPointer(IR::Value(static_cast<u32>(sgpr_base)), root, pass_info, c, true);
+     }
++    Emit(c, Shader::SrtOp::End);
+ 
+-    c.ret();
+-    c.ready();
+-
+-    info.srt_info.walker_func_size =
+-        c.getCurr() - reinterpret_cast<const u8*>(info.srt_info.walker_func);
++    info.srt_info.walker_program = std::move(c);
++    info.srt_info.flattened_bufsize_dw = pass_info.dst_off_dw;
++}
+ 
+-    if (EmulatorSettings.IsDumpShaders()) {
+-        DumpSrtProgram(info, reinterpret_cast<const u8*>(info.srt_info.walker_func),
+-                       info.srt_info.walker_func_size);
++static bool IsAllowedOffsetInstruction(const IR::Inst* inst) {
++    switch (inst->GetOpcode()) {
++    case IR::Opcode::GetUserData:
++    case IR::Opcode::ReadConst:
++    case IR::Opcode::ReadConstBuffer:
++    case IR::Opcode::IAdd32:
++    case IR::Opcode::ISub32:
++    case IR::Opcode::IMul32:
++    case IR::Opcode::ShiftLeftLogical32:
++    case IR::Opcode::ShiftRightLogical32:
++    case IR::Opcode::BitwiseAnd32:
++    case IR::Opcode::BitwiseOr32:
++    case IR::Opcode::BitwiseXor32:
++    case IR::Opcode::BitwiseNot32:
++    case IR::Opcode::UMin32:
++    case IR::Opcode::UMax32:
++    case IR::Opcode::BitFieldUExtract:
++        return true;
++    default:
++        return false;
+     }
+-
+-    info.srt_info.flattened_bufsize_dw = pass_info.dst_off_dw;
+ }
+ 
+ static bool IsReadConstSource(const IR::Value base) {
+@@ -859,23 +472,3 @@ void FlattenExtendedUserdataPass(IR::Program& program) {
+ }
+ 
+ } // namespace Shader::Optimization
+-
+-#else
+-
+-namespace Shader {
+-
+-PFN_SrtWalker RegisterWalkerCode(const u8* ptr, size_t size) {
+-    UNREACHABLE_MSG("RegisterWalkerCode unimplemented for target architecture.");
+-}
+-
+-namespace Optimization {
+-
+-void FlattenExtendedUserdataPass(IR::Program& program) {
+-    UNREACHABLE_MSG("FlattenExtendedUserdataPass unimplemented for target architecture.");
+-}
+-
+-} // namespace Optimization
+-
+-} // namespace Shader
+-
+-#endif
+diff --git a/src/shader_recompiler/ir/passes/srt.h b/src/shader_recompiler/ir/passes/srt.h
+index 918b832..44d8ba8 100644
+--- a/src/shader_recompiler/ir/passes/srt.h
++++ b/src/shader_recompiler/ir/passes/srt.h
+@@ -1,8 +1,12 @@
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
++// ps4gpu: the x86-64 Xbyak walker (PFN_SrtWalker + RegisterWalkerCode) is replaced by a
++// portable bytecode program interpreted in C++ (no runtime CPU code generation). Guest reads go
++// through Ps4Gpu guest-memory translation.
+ 
+ #pragma once
+ 
++#include <vector>
+ #include <boost/container/set.hpp>
+ #include <boost/container/small_vector.hpp>
+ #include "common/types.h"
+@@ -13,8 +17,50 @@ struct Archive;
+ 
+ namespace Shader {
+ 
+-using PFN_SrtWalker = void PS4_SYSV_ABI (*)(const u32* /*user_data*/, u32* /*flat_dst*/);
+-PFN_SrtWalker RegisterWalkerCode(const u8* ptr, size_t size);
++// SRT walker bytecode. A program is a sequence of statements; expressions are postfix.
++//   PushRoot sgpr           base = user_data[sgpr..sgpr+1] & 0xFFFF'FFFF'FFFF   (guest address)
++//   PushPtr <expr> ExprEnd  base = read64(base + 4*expr) & 0xFFFF'FFFF'FFFF
++//   Copy dst <expr> ExprEnd flat[dst] = read32(base + 4*expr)
++//   Pop                     restore the previous base
++//   End
++// Expression atoms: Imm v, Flat idx (flat[idx], user data or an earlier copied dword) and the
++// unsigned 32-bit operators below (shift amounts and bitfield offset/count use bits [4:0],
++// matching GCN and the x86 walker).
++enum class SrtOp : u32 {
++    End = 0,
++    PushRoot,
++    PushPtr,
++    Copy,
++    Pop,
++    // expression tokens
++    ExprEnd = 0x100,
++    Imm,
++    Flat,
++    Add,
++    Sub,
++    Mul,
++    Shl,
++    Shr,
++    And,
++    Or,
++    Xor,
++    Not,
++    UMin,
++    UMax,
++    Bfe,
++};
++
++struct SrtWalkResult {
++    u32 faulted_reads = 0;     // speculative reads of unreadable guest memory (yield zero)
++    u64 first_fault_addr = 0;
++    bool malformed = false;    // bytecode error (fatal for the caller)
++};
++
++// Executes `program` against user_data (16 dwords) into flat_dst (already holding user data).
++// Unreadable or null guest pointers read as zero, as the x86 walker's fault patching did; the
++// count is reported so callers can log it.
++SrtWalkResult RunSrtWalker(const std::vector<u32>& program, const u32* user_data, u32* flat_dst,
++                           u32 flat_size_dw);
+ 
+ struct PersistentSrtInfo {
+     // Special case when fetch shader uses step rates.
+@@ -24,8 +70,7 @@ struct PersistentSrtInfo {
+         u32 num_dwords;
+     };
+ 
+-    PFN_SrtWalker walker_func{};
+-    size_t walker_func_size{};
++    std::vector<u32> walker_program{};
+     u32 flattened_bufsize_dw = 16; // NumUserDataRegs
+ 
+     void Serialize(Serialization::Archive& ar) const;
+diff --git a/src/shader_recompiler/ir/passes/srt_walker.cpp b/src/shader_recompiler/ir/passes/srt_walker.cpp
+new file mode 100644
+index 0000000..6347df2
+--- /dev/null
++++ b/src/shader_recompiler/ir/passes/srt_walker.cpp
+@@ -0,0 +1,230 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// ps4gpu: interpreter for the portable SRT walker bytecode (see srt.h). Replaces the x86-64
++// code shadPS4 generated with Xbyak; no runtime CPU code generation.
++
++#include <array>
++#include "common/logging/log.h"
++#include "shader_recompiler/ir/passes/srt.h"
++#include "guest_memory.h"
++
++namespace Shader {
++
++namespace {
++
++constexpr u64 PtrMask = 0xFFFFFFFFFFFFULL;
++constexpr u32 MaxDepth = 64;
++constexpr u32 MaxStack = 64;
++
++struct Base {
++    u64 addr;
++    bool valid; // false: null or unreadable pointer, every read under it yields zero
++};
++
++struct Walker {
++    const std::vector<u32>& code;
++    const u32* user_data;
++    u32* flat;
++    u32 flat_size;
++    size_t pc = 0;
++    SrtWalkResult result{};
++
++    bool Fetch(u32& out) {
++        if (pc >= code.size()) {
++            result.malformed = true;
++            return false;
++        }
++        out = code[pc++];
++        return true;
++    }
++
++    void NoteFault(u64 addr) {
++        if (result.faulted_reads++ == 0) {
++            result.first_fault_addr = addr;
++        }
++    }
++
++    template <typename T>
++    T Read(const Base& base, u32 off_dw) {
++        const u64 addr = base.addr + u64(off_dw) * 4;
++        T value{};
++        if (!base.valid || !Ps4Gpu::TryGuestRead(addr, &value, sizeof(T))) {
++            NoteFault(addr);
++            return T{};
++        }
++        return value;
++    }
++
++    // Evaluates a postfix expression up to ExprEnd.
++    bool Eval(u32& out) {
++        std::array<u32, MaxStack> st;
++        u32 sp = 0;
++        const auto pop = [&](u32& v) {
++            if (sp == 0) {
++                result.malformed = true;
++                return false;
++            }
++            v = st[--sp];
++            return true;
++        };
++        const auto push = [&](u32 v) {
++            if (sp == MaxStack) {
++                result.malformed = true;
++                return false;
++            }
++            st[sp++] = v;
++            return true;
++        };
++        while (true) {
++            u32 tok;
++            if (!Fetch(tok)) {
++                return false;
++            }
++            const auto op = static_cast<SrtOp>(tok);
++            u32 a, b, c;
++            switch (op) {
++            case SrtOp::ExprEnd:
++                if (sp != 1) {
++                    result.malformed = true;
++                    return false;
++                }
++                out = st[0];
++                return true;
++            case SrtOp::Imm:
++                if (!Fetch(a) || !push(a)) {
++                    return false;
++                }
++                break;
++            case SrtOp::Flat:
++                if (!Fetch(a)) {
++                    return false;
++                }
++                if (a >= flat_size) {
++                    result.malformed = true;
++                    return false;
++                }
++                if (!push(flat[a])) {
++                    return false;
++                }
++                break;
++            case SrtOp::Not:
++                if (!pop(a) || !push(~a)) {
++                    return false;
++                }
++                break;
++            case SrtOp::Bfe:
++                if (!pop(c) || !pop(b) || !pop(a)) {
++                    return false;
++                }
++                // GCN S_BFE/V_BFE_U32 and the x86 walker: offset and count use bits [4:0].
++                if (!push((a >> (b & 31)) & ((1u << (c & 31)) - 1u))) {
++                    return false;
++                }
++                break;
++            case SrtOp::Add:
++            case SrtOp::Sub:
++            case SrtOp::Mul:
++            case SrtOp::Shl:
++            case SrtOp::Shr:
++            case SrtOp::And:
++            case SrtOp::Or:
++            case SrtOp::Xor:
++            case SrtOp::UMin:
++            case SrtOp::UMax: {
++                if (!pop(b) || !pop(a)) {
++                    return false;
++                }
++                u32 r = 0;
++                switch (op) {
++                case SrtOp::Add: r = a + b; break;
++                case SrtOp::Sub: r = a - b; break;
++                case SrtOp::Mul: r = a * b; break;
++                case SrtOp::Shl: r = a << (b & 31); break;
++                case SrtOp::Shr: r = a >> (b & 31); break;
++                case SrtOp::And: r = a & b; break;
++                case SrtOp::Or: r = a | b; break;
++                case SrtOp::Xor: r = a ^ b; break;
++                case SrtOp::UMin: r = a < b ? a : b; break;
++                case SrtOp::UMax: r = a > b ? a : b; break;
++                default: break;
++                }
++                if (!push(r)) {
++                    return false;
++                }
++                break;
++            }
++            default:
++                result.malformed = true;
++                return false;
++            }
++        }
++    }
++
++    void Run() {
++        std::array<Base, MaxDepth> stack;
++        u32 depth = 0;
++        while (true) {
++            u32 tok;
++            if (!Fetch(tok)) {
++                return;
++            }
++            switch (static_cast<SrtOp>(tok)) {
++            case SrtOp::End:
++                if (depth != 0) {
++                    result.malformed = true;
++                }
++                return;
++            case SrtOp::PushRoot: {
++                u32 sgpr;
++                if (!Fetch(sgpr) || sgpr + 1 >= 16 || depth == MaxDepth) {
++                    result.malformed = true;
++                    return;
++                }
++                const u64 ptr = (u64(user_data[sgpr + 1]) << 32 | user_data[sgpr]) & PtrMask;
++                stack[depth++] = Base{ptr, ptr != 0};
++                break;
++            }
++            case SrtOp::PushPtr: {
++                u32 off;
++                if (depth == 0 || depth == MaxDepth || !Eval(off)) {
++                    result.malformed = true;
++                    return;
++                }
++                const u64 ptr = Read<u64>(stack[depth - 1], off) & PtrMask;
++                stack[depth] = Base{ptr, ptr != 0};
++                ++depth;
++                break;
++            }
++            case SrtOp::Copy: {
++                u32 dst, off;
++                if (depth == 0 || !Fetch(dst) || !Eval(off) || dst >= flat_size) {
++                    result.malformed = true;
++                    return;
++                }
++                flat[dst] = Read<u32>(stack[depth - 1], off);
++                break;
++            }
++            case SrtOp::Pop:
++                if (depth == 0) {
++                    result.malformed = true;
++                    return;
++                }
++                --depth;
++                break;
++            default:
++                result.malformed = true;
++                return;
++            }
++        }
++    }
++};
++
++} // namespace
++
++SrtWalkResult RunSrtWalker(const std::vector<u32>& program, const u32* user_data, u32* flat_dst,
++                           u32 flat_size_dw) {
++    Walker w{program, user_data, flat_dst, flat_size_dw};
++    w.Run();
++    return w.result;
++}
++
++} // namespace Shader
+diff --git a/src/shader_recompiler/params.h b/src/shader_recompiler/params.h
+index 0dce9a0..e3ac385 100644
+--- a/src/shader_recompiler/params.h
++++ b/src/shader_recompiler/params.h
+@@ -15,11 +15,14 @@ struct ShaderParams {
+     static constexpr u32 NumShaderUserData = 16;
+ 
+     std::span<const u32, NumShaderUserData> user_data;
+-    std::span<const u32> code;
++    std::span<const u32> code; // host view of the program (translated from guest_base)
+     u64 hash;
++    // ps4gpu: guest address of the program. shadPS4 used the host pointer of `code` because
++    // guest and host addresses were identical; on arm64 macOS they are not (decision 0004).
++    VAddr guest_base;
+ 
+     VAddr Base() const noexcept {
+-        return reinterpret_cast<VAddr>(code.data());
++        return guest_base;
+     }
+ };
+ 
+diff --git a/src/video_core/amdgpu/liverpool.cpp b/src/video_core/amdgpu/liverpool.cpp
+index 27b99a7..55154a0 100644
+--- a/src/video_core/amdgpu/liverpool.cpp
++++ b/src/video_core/amdgpu/liverpool.cpp
+@@ -159,6 +159,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+         ProcessCommands();
+ 
+         const auto* header = reinterpret_cast<const PM4Header*>(ccb.data());
++        Ps4Gpu::SetCurrentPacket(header); // ps4gpu: fail-closed diagnostics
+         const u32 type = header->type;
+         if (type != 3) {
+             // No other types of packets were spotted so far
+@@ -180,7 +181,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+         }
+         case PM4ItOpcode::DumpConstRam: {
+             const auto* dump_const = reinterpret_cast<const PM4DumpConstRam*>(header);
+-            memcpy(dump_const->Address<void*>(),
++            memcpy(Ps4Gpu::GuestAddrAs<void*>(dump_const->Address<u64>(), dump_const->Size()),
+                    cblock.constants_heap.data() + dump_const->Offset(), dump_const->Size());
+             break;
+         }
+@@ -198,7 +199,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
+         case PM4ItOpcode::IndirectBufferConst: {
+             const auto* indirect_buffer = reinterpret_cast<const PM4CmdIndirectBuffer*>(header);
+             auto task =
+-                ProcessCeUpdate({indirect_buffer->Address<const u32>(), indirect_buffer->ib_size});
++                ProcessCeUpdate(indirect_buffer->Span());
+             RESUME_CE(task);
+ 
+             while (!task.handle.done()) {
+@@ -239,6 +240,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+         ProcessCommands();
+ 
+         const auto* header = reinterpret_cast<const PM4Header*>(dcb.data());
++        Ps4Gpu::SetCurrentPacket(header); // ps4gpu: fail-closed diagnostics
+         const u32 type = header->type;
+ 
+         switch (type) {
+@@ -648,7 +650,8 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                     if (event->event_type.Value() == EventType::PixelPipeStatDump) {
+                         static constexpr u64 OcclusionCounterValidMask = 0x8000000000000000ULL;
+                         static constexpr u64 OcclusionCounterStep = 0x2FFFFFFULL;
+-                        u64* results = event->Address<u64*>();
++                        u64* results = Ps4Gpu::GuestAddrAs<u64*>(event->Address<u64>(),
++                                                               u64(num_counter_pairs) * 16);
+                         for (s32 i = 0; i < num_counter_pairs; ++i, results += 2) {
+                             *results = pixel_counter | OcclusionCounterValidMask;
+                         }
+@@ -662,9 +665,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 if (rasterizer) {
+                     rasterizer->OnFence();
+                 }
+-                event_eos->SignalFence([](void* address, u64 data, u32 num_bytes) {
+-                    auto* memory = Core::Memory::Instance();
+-                    ASSERT(memory->TryWriteBacking(address, &data, num_bytes));
++                event_eos->SignalFence([](void* host, u64 data, u32 num_bytes) {
++                    // ps4gpu: Address<>() already translated into the backing view.
++                    std::memcpy(host, &data, num_bytes);
+                 });
+                 if (event_eos->command == PM4CmdEventWriteEos::Command::GdsStore) {
+                     ASSERT(event_eos->size == 1);
+@@ -682,9 +685,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                     rasterizer->OnFence();
+                 }
+                 event_eop->SignalFence(
+-                    [](void* address, u64 data, u32 num_bytes) {
+-                        auto* memory = Core::Memory::Instance();
+-                        ASSERT(memory->TryWriteBacking(address, &data, num_bytes));
++                    [](void* host, u64 data, u32 num_bytes) {
++                        // ps4gpu: Address<>() already translated into the backing view.
++                        std::memcpy(host, &data, num_bytes);
+                     },
+                     [] { Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxEop); });
+                 break;
+@@ -730,7 +733,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+                 const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
+                 ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
+                 const u32 data_size = (header->type3.count.Value() - 2) * 4;
+-                u64* address = write_data->Address<u64*>();
++                u64* address = Ps4Gpu::GuestAddrAs<u64*>(write_data->Address<u64>(), data_size);
+                 if (!write_data->wr_one_addr.Value()) {
+                     if (rasterizer) {
+                         rasterizer->OnFence();
+@@ -798,7 +801,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
+             case PM4ItOpcode::IndirectBuffer: {
+                 const auto* indirect_buffer = reinterpret_cast<const PM4CmdIndirectBuffer*>(header);
+                 auto task = ProcessGraphics(
+-                    {indirect_buffer->Address<const u32>(), indirect_buffer->ib_size}, {});
++                    indirect_buffer->Span(), {});
+                 RESUME_GFX(task);
+ 
+                 while (!task.handle.done()) {
+@@ -884,6 +887,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+         ProcessCommands();
+ 
+         auto* header = reinterpret_cast<const PM4Header*>(acb.data());
++        Ps4Gpu::SetCurrentPacket(header); // ps4gpu: fail-closed diagnostics
+         u32 next_dw_off = header->type3.NumWords() + 1;
+ 
+         // If we have a buffered packet, use it.
+@@ -933,7 +937,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+         case PM4ItOpcode::IndirectBuffer: {
+             const auto* indirect_buffer = reinterpret_cast<const PM4CmdIndirectBuffer*>(header);
+             auto task = ProcessCompute<true>(
+-                {indirect_buffer->Address<const u32>(), indirect_buffer->ib_size}, vqid);
++                indirect_buffer->Span(), vqid);
+             RESUME_ASC(task, vqid);
+ 
+             while (!task.handle.done()) {
+@@ -1077,7 +1081,8 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
+                 if (rasterizer) {
+                     rasterizer->OnFence();
+                 }
+-                std::memcpy(write_data->Address<void*>(), write_data->data, data_size);
++                std::memcpy(Ps4Gpu::GuestAddrAs<void*>(write_data->Address<u64>(), data_size), write_data->data,
++                            data_size);
+             } else {
+                 UNREACHABLE();
+             }
+diff --git a/src/video_core/amdgpu/pm4_cmds.h b/src/video_core/amdgpu/pm4_cmds.h
+index f4a0702..7d7167f 100644
+--- a/src/video_core/amdgpu/pm4_cmds.h
++++ b/src/video_core/amdgpu/pm4_cmds.h
+@@ -11,6 +11,8 @@
+ #include "core/libraries/gnmdriver/gnmdriver.h"
+ #include "core/libraries/kernel/time.h"
+ #include "video_core/amdgpu/pm4_opcodes.h"
++#include "guest_memory.h"
++#include <span>
+ 
+ namespace AmdGpu {
+ 
+@@ -276,13 +278,13 @@ struct PM4CmdStrmoutBufferUpdate {
+     template <typename T = u64>
+     T DstAddress() const {
+         ASSERT(update_memory.Value() == 1);
+-        return reinterpret_cast<T>(dst_address_lo.Value() | u64(dst_address_hi & 0xFFFF) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(dst_address_lo.Value() | u64(dst_address_hi & 0xFFFF) << 32);
+     }
+ 
+     template <typename T = u64>
+     T SrcAddress() const {
+         ASSERT(source_select.Value() == SourceSelect::SrcAddress);
+-        return reinterpret_cast<T>(src_address_lo.Value() | u64(src_address_hi & 0xFFFF) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(src_address_lo.Value() | u64(src_address_hi & 0xFFFF) << 32);
+     }
+ };
+ 
+@@ -431,7 +433,7 @@ struct PM4CmdEventWrite {
+     T Address() const {
+         ASSERT(event_index.Value() >= EventIndex::ZpassDone &&
+                event_index.Value() <= EventIndex::SampleStreamoutStatSx);
+-        return std::bit_cast<T>((u64(address[1]) << 32u) | u64(address[0]));
++        return Ps4Gpu::GuestAddrAs<T>((u64(address[1]) << 32u) | u64(address[0]));
+     }
+ };
+ 
+@@ -454,7 +456,7 @@ struct PM4CmdEventWriteEop {
+ 
+     template <typename T>
+     T* Address() const {
+-        return reinterpret_cast<T*>(address_lo | u64(address_hi) << 32);
++        return Ps4Gpu::GuestAddrAs<T*>(address_lo | u64(address_hi) << 32);
+     }
+ 
+     u32 DataDWord() const {
+@@ -466,7 +468,8 @@ struct PM4CmdEventWriteEop {
+     }
+ 
+     void SignalFence(auto&& write_mem, auto&& signal_irq) const {
+-        u32* address = Address<u32>();
++        // ps4gpu: bounds-check 8 bytes (Data64/clock writes store a qword).
++        u32* address = reinterpret_cast<u32*>(Address<u64>());
+         switch (data_sel.Value()) {
+         case DataSelect::None: {
+             break;
+@@ -574,12 +577,12 @@ struct PM4DmaData {
+ 
+     template <typename T>
+     T SrcAddress() const {
+-        return std::bit_cast<T>(src_addr_lo | u64(src_addr_hi) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(src_addr_lo | u64(src_addr_hi) << 32);
+     }
+ 
+     template <typename T>
+     T DstAddress() const {
+-        return std::bit_cast<T>(dst_addr_lo | u64(dst_addr_hi) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(dst_addr_lo | u64(dst_addr_hi) << 32);
+     }
+ 
+     u32 NumBytes() const noexcept {
+@@ -633,12 +636,12 @@ struct PM4CmdCopyData {
+ 
+     template <typename T>
+     T SrcAddress() const {
+-        return std::bit_cast<T>(src_addr_lo | u64(src_addr_hi) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(src_addr_lo | u64(src_addr_hi) << 32);
+     }
+ 
+     template <typename T>
+     T DstAddress() const {
+-        return std::bit_cast<T>(dst_addr_lo | u64(dst_addr_hi) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(dst_addr_lo | u64(dst_addr_hi) << 32);
+     }
+ };
+ 
+@@ -689,7 +692,7 @@ struct PM4CmdWaitRegMem {
+ 
+     template <typename T = u32*>
+     T Address() const {
+-        return std::bit_cast<T>((uintptr_t(poll_addr_hi) << 32) | (poll_addr_lo << 2));
++        return Ps4Gpu::GuestAddrAs<T>((uintptr_t(poll_addr_hi) << 32) | (poll_addr_lo << 2));
+     }
+ 
+     u32 Reg() const {
+@@ -758,7 +761,7 @@ struct PM4CmdWriteData {
+ 
+     template <typename T>
+     T Address() const {
+-        return reinterpret_cast<T>(addr64);
++        return Ps4Gpu::GuestAddrAs<T>(addr64);
+     }
+ };
+ 
+@@ -789,7 +792,7 @@ struct PM4CmdEventWriteEos {
+ 
+     template <typename T = u32*>
+     T Address() const {
+-        return reinterpret_cast<T>(address_lo | u64(address_hi) << 32);
++        return Ps4Gpu::GuestAddrAs<T>(address_lo | u64(address_hi) << 32);
+     }
+ 
+     u32 DataDWord() const {
+@@ -848,7 +851,7 @@ struct PM4DumpConstRam {
+ 
+     template <typename T>
+     T Address() const {
+-        return std::bit_cast<T>((u64(addr_hi) << 32u) | addr_lo);
++        return Ps4Gpu::GuestAddrAs<T>((u64(addr_hi) << 32u) | addr_lo);
+     }
+ 
+     [[nodiscard]] u32 Offset() const {
+@@ -900,7 +903,14 @@ struct PM4CmdIndirectBuffer {
+ 
+     template <typename T>
+     T* Address() const {
+-        return reinterpret_cast<T*>((u64(ibase_hi) << 32u) | ibase_lo);
++        return Ps4Gpu::GuestAddrAs<T*>((u64(ibase_hi) << 32u) | ibase_lo);
++    }
++
++    // ps4gpu: the whole indirect buffer, bounds-checked as one range.
++    std::span<const u32> Span() const {
++        return {Ps4Gpu::GuestAddrAs<const u32*>((u64(ibase_hi) << 32u) | ibase_lo,
++                                                u64(ib_size) * sizeof(u32)),
++                ib_size};
+     }
+ };
+ 
+@@ -938,7 +948,7 @@ struct PM4CmdReleaseMem {
+     template <typename T>
+     T Address() const {
+         u64 full_address = address_lo | (u64(address_hi) << 32);
+-        return std::bit_cast<T>(full_address);
++        return Ps4Gpu::GuestAddrAs<T>(full_address);
+     }
+ 
+     u32 DataDWord() const {
+@@ -1014,7 +1024,7 @@ struct PM4CmdSetBase {
+     T Address() const {
+         ASSERT(base_index == BaseIndex::DisplayListPatchTable ||
+                base_index == BaseIndex::DrawIndexIndirPatchTable);
+-        return reinterpret_cast<T>(address0 | (u64(address1 & 0xffff) << 32u));
++        return Ps4Gpu::GuestAddrAs<T>(address0 | (u64(address1 & 0xffff) << 32u));
+     }
+ };
+ 
+@@ -1038,7 +1048,7 @@ struct PM4CmdDispatchIndirectMec {
+ 
+     template <typename T>
+     T Address() const {
+-        return std::bit_cast<T>(address0 | (u64(address1 & 0xffff) << 32u));
++        return Ps4Gpu::GuestAddrAs<T>(address0 | (u64(address1 & 0xffff) << 32u));
+     }
+ };
+ 
+@@ -1185,7 +1195,7 @@ struct PM4CmdMemSemaphore {
+ 
+     template <typename T>
+     [[nodiscard]] T Address() const {
+-        return std::bit_cast<T>(u64(addr_lo) << 3 | (u64(addr_hi) << 32));
++        return Ps4Gpu::GuestAddrAs<T>(u64(addr_lo) << 3 | (u64(addr_hi) << 32));
+     }
+ 
+     [[nodiscard]] bool IsSignaling() const {
+@@ -1231,7 +1241,7 @@ struct PM4CmdCondExec {
+     };
+ 
+     bool* Address() const {
+-        return std::bit_cast<bool*>(u64(bool_addr_hi.Value()) << 32 | u64(bool_addr_lo.Value())
++        return Ps4Gpu::GuestAddrAs<bool*>(u64(bool_addr_hi.Value()) << 32 | u64(bool_addr_lo.Value())
+                                                                           << 2);
+     }
+ };
+diff --git a/src/video_core/amdgpu/regs_shader.h b/src/video_core/amdgpu/regs_shader.h
+index 38b7797..42aa240 100644
+--- a/src/video_core/amdgpu/regs_shader.h
++++ b/src/video_core/amdgpu/regs_shader.h
+@@ -6,6 +6,7 @@
+ #include "common/assert.h"
+ #include "common/types.h"
+ #include "shader_recompiler/params.h"
++#include "guest_memory.h"
+ 
+ namespace AmdGpu {
+ 
+@@ -228,32 +229,46 @@ struct ComputeProgram {
+     }
+ };
+ 
+-static constexpr const BinaryInfo& SearchBinaryInfo(const u32* code) {
++// ps4gpu: the program address is a guest address. The binary-info search reads guest words
++// through the checked translation (fail closed on unreadable memory) instead of dereferencing
++// the guest address as a host pointer.
++inline BinaryInfo SearchBinaryInfo(VAddr code) {
++    const auto read = [](VAddr addr, void* out, size_t size) {
++        if (!Ps4Gpu::TryGuestRead(addr, out, size)) {
++            Ps4Gpu::GuestAccessFault("shader binary info search", addr, size);
++        }
++    };
+     constexpr u32 token_mov_vcchi = 0xBEEB03FF;
+-    if (code[0] == token_mov_vcchi) {
+-        const auto* info = std::bit_cast<const BinaryInfo*>(code + (code[1] + 1) * 2);
+-        if (info->Valid()) {
+-            return *info;
++    u32 head[2];
++    read(code, head, sizeof(head));
++    BinaryInfo info;
++    if (head[0] == token_mov_vcchi) {
++        const VAddr at = code + VAddr(head[1] + 1) * 2 * sizeof(u32);
++        if (Ps4Gpu::TryGuestRead(at, &info, sizeof(info)) && info.Valid()) {
++            return info;
+         }
+     }
+-    constexpr u32 signature_size = sizeof(BinaryInfo::signature_ref) / sizeof(u8);
+     constexpr u32 search_limit = 0x4000;
+-    const u32* end = code + search_limit;
+-    for (const u32* it = code; it < end; ++it) {
+-        if (const BinaryInfo* info = std::bit_cast<const BinaryInfo*>(it); info->Valid()) {
+-            return *info;
++    for (u32 i = 0; i < search_limit; ++i) {
++        const VAddr at = code + VAddr(i) * sizeof(u32);
++        read(at, &info, sizeof(info));
++        if (info.Valid()) {
++            return info;
+         }
+     }
+     UNREACHABLE_MSG("Shader binary info not found.");
+ }
+ 
+-static constexpr Shader::ShaderParams GetParams(const auto& sh) {
+-    const auto* code = sh.template Address<u32*>();
+-    const auto& bininfo = SearchBinaryInfo(code);
++inline Shader::ShaderParams GetParams(const auto& sh) {
++    const VAddr guest = sh.template Address<VAddr>();
++    const auto bininfo = SearchBinaryInfo(guest);
++    const auto* code = reinterpret_cast<const u32*>(
++        Ps4Gpu::GuestHostPtr(guest, bininfo.length, "shader program code"));
+     return {
+         .user_data = sh.user_data,
+         .code = std::span{code, bininfo.length / sizeof(u32)},
+         .hash = bininfo.shader_hash,
++        .guest_base = guest,
+     };
+ }
+ 
+diff --git a/src/video_core/amdgpu/regs_texture.h b/src/video_core/amdgpu/regs_texture.h
+index 503cecf..18fc290 100644
+--- a/src/video_core/amdgpu/regs_texture.h
++++ b/src/video_core/amdgpu/regs_texture.h
+@@ -3,6 +3,8 @@
+ 
+ #pragma once
+ 
++#include "guest_memory.h"
++
+ #include <bit>
+ #include "common/types.h"
+ 
+@@ -13,7 +15,7 @@ struct BorderColorBuffer {
+ 
+     template <typename T = VAddr>
+     const T Address() const {
+-        return std::bit_cast<T>(base_addr << 8);
++        return Ps4Gpu::GuestAddrAs<T>(base_addr << 8);
+     }
+ };
+ 
+diff --git a/src/video_core/buffer_cache/buffer_cache.cpp b/src/video_core/buffer_cache/buffer_cache.cpp
+index 43d9d10..270e418 100644
+--- a/src/video_core/buffer_cache/buffer_cache.cpp
++++ b/src/video_core/buffer_cache/buffer_cache.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "guest_memory.h"
+ #include <algorithm>
+ #include <magic_enum/magic_enum.hpp>
+ 
+@@ -79,10 +80,15 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
+                        reqs.memoryTypeBits)
+             .value();
+ 
+-    const u64 bda_pagetable_size =
+-        (blocks_per_arena_page * NUM_ARENA_PAGES) * sizeof(vk::DeviceAddress);
++    // ps4gpu: every guest address lies inside the guest window (Ps4Gpu::GuestMemory(), fail
++    // closed), so the page table and the fault buffer cover the arena pages of the window only,
++    // not the whole 40-bit space (512 MiB of device memory with 16 KiB blocks; decision 0008).
++    const u64 window_pages = std::clamp<u64>(
++        (Ps4Gpu::GuestMemory().guest_size + ARENA_PAGE_SIZE - 1) >> ARENA_PAGE_BITS, 1, NUM_ARENA_PAGES);
++    bda_pagetable_blocks = blocks_per_arena_page * window_pages;
++    const u64 bda_pagetable_size = bda_pagetable_blocks * sizeof(vk::DeviceAddress);
+     fault_manager = std::make_unique<FaultManager>(instance, scheduler, *this, block_shift,
+-                                                   blocks_per_arena_page * NUM_ARENA_PAGES);
++                                                   bda_pagetable_blocks);
+     bda_pagetable_buffer = std::make_unique<Buffer>(
+         instance, 0, bda_pagetable_size, MemoryType::DeviceLocal, "BDA Page Table Buffer");
+     runtime.FillBuffer(bda_pagetable_buffer.get(), 0u, bda_pagetable_size, 0u);
+@@ -327,6 +333,9 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
+         for (u32 block = 0; block < bind.size; block += block_size) {
+             *(bda_addrs++) = arena->BufferDeviceAddress() + bind.resourceOffset + block;
+         }
++        ASSERT_MSG(backing.end <= bda_pagetable_blocks,
++                   "ps4gpu: resident blocks {}..{} beyond the BDA page table ({} blocks)", backing.start,
++                   backing.end, bda_pagetable_blocks);
+         const u64 copy_size = (backing.end - backing.start) * sizeof(vk::DeviceAddress);
+         copies.emplace_back(offset, backing.start * sizeof(vk::DeviceAddress), copy_size);
+         offset += copy_size;
+diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
+index fc90a1a..da34bfd 100644
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -168,6 +168,7 @@ private:
+     u32 arena_memory_type_index{};
+     u32 block_size{};
+     u32 block_shift{};
++    u64 bda_pagetable_blocks{}; // ps4gpu: page-table entries, sized by the guest window
+     u32 blocks_per_arena_page{};
+     u32 blocks_per_arena_page_shift{};
+ };
+diff --git a/src/video_core/buffer_cache/region_definitions.h b/src/video_core/buffer_cache/region_definitions.h
+index 203e22e..f6b1288 100644
+--- a/src/video_core/buffer_cache/region_definitions.h
++++ b/src/video_core/buffer_cache/region_definitions.h
+@@ -11,7 +11,11 @@
+ namespace VideoCore {
+ 
+ constexpr u64 PAGES_PER_WORD = 64;
+-constexpr u64 BYTES_PER_PAGE = 4_KB;
++// ps4gpu: region pages must equal the page manager's pages (PageManager::PM_PAGE_BITS, 16 KiB
++// on Apple silicon): UpdatePageWatchersForRegion indexes page-manager pages with these page
++// numbers. With 4 KiB region pages the watchers landed on the wrong 16 KiB pages and a page
++// could stay protected after invalidation (a CPU write faulted forever). Upstream: 4_KB.
++constexpr u64 BYTES_PER_PAGE = 16_KB;
+ constexpr u64 BYTES_PER_WORD = PAGES_PER_WORD * BYTES_PER_PAGE;
+ 
+ constexpr u64 HIGHER_PAGE_BITS = 24;
+diff --git a/src/video_core/page_manager.cpp b/src/video_core/page_manager.cpp
+index c8e463c..99ff963 100644
+--- a/src/video_core/page_manager.cpp
++++ b/src/video_core/page_manager.cpp
+@@ -432,8 +432,12 @@ struct SignalImpl : public PageManager::Impl {
+     }
+ 
+     static bool GuestFaultSignalHandler(void* context, void* fault_address) {
+-        const auto addr = reinterpret_cast<VAddr>(fault_address);
+-        const auto size = std::min<u64>(8, PageManager::GetNextPageAddr(addr) - addr);
++        // ps4gpu: fault_address is a guest address (core/signals.h translates the host
++        // address). The buffer cache tracks 4 KiB regions but a fault unprotects a whole
++        // 16 KiB host page, so later writes to the page's other 4 KiB regions would go
++        // unseen: invalidate the whole host page instead of the faulting 8 bytes.
++        const auto addr = PageManager::GetPageAddr(reinterpret_cast<VAddr>(fault_address));
++        const auto size = PageManager::PM_PAGE_SIZE;
+         const auto is_gpu_thread =
+             std::this_thread::get_id() == rasterizer->GetGpuCommandProcessorThread();
+         if (Common::IsWriteError(context)) {
+diff --git a/src/video_core/page_manager.h b/src/video_core/page_manager.h
+index 6a38030..46b9dbb 100644
+--- a/src/video_core/page_manager.h
++++ b/src/video_core/page_manager.h
+@@ -25,7 +25,9 @@ enum class PageOp : s8 {
+ };
+ 
+ class PageManager {
+-    static constexpr size_t PM_PAGE_BITS = 12;
++    // ps4gpu: Apple silicon host pages are 16 KiB and mprotect cannot protect 4 KiB sub-pages
++    // (EINVAL), so the CPU-write tracker works on 16 KiB pages (upstream: 12).
++    static constexpr size_t PM_PAGE_BITS = 14;
+     static constexpr size_t PM_PAGE_SIZE = 1ULL << PM_PAGE_BITS;
+ 
+ public:
+diff --git a/src/video_core/renderer_vulkan/vk_instance.cpp b/src/video_core/renderer_vulkan/vk_instance.cpp
+index b3acd6e..db63224 100644
+--- a/src/video_core/renderer_vulkan/vk_instance.cpp
++++ b/src/video_core/renderer_vulkan/vk_instance.cpp
+@@ -100,6 +100,8 @@ Instance::Instance(Frontend::WindowSDL& window, s32 physical_device_index,
+       physical_devices{EnumeratePhysicalDevices(instance)} {
+     if (enable_validation) {
+         debug_callback = CreateDebugCallback(*instance);
++    } else {
++        debug_callback = CreateErrorCallback(*instance);
+     }
+     const std::size_t num_physical_devices = static_cast<u16>(physical_devices.size());
+     ASSERT_MSG(num_physical_devices > 0, "No physical devices found");
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+index 8c63126..50ca014 100644
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <ranges>
+ 
++#include "guest_memory.h"
+ #include "common/hash.h"
+ #include "common/io_file.h"
+ #include "common/path_util.h"
+@@ -407,7 +408,9 @@ bool PipelineCache::RefreshGraphicsKey() {
+     key.depth_clip_enable = regs.clipper_control.ZclipEnable();
+     key.clip_space = regs.clipper_control.clip_space;
+     key.provoking_vtx_last = regs.polygon_control.provoking_vtx_last;
+-    key.prim_type = regs.primitive_type;
++    key.prim_type = fan_as_list && regs.primitive_type == AmdGpu::PrimitiveType::TriangleFan
++                        ? AmdGpu::PrimitiveType::TriangleList
++                        : regs.primitive_type; // ps4gpu: fan rewritten as a list
+     key.polygon_mode = regs.polygon_control.PolyMode();
+     key.patch_control_points =
+         regs.stage_enable.hs_en ? regs.ls_hs_config.hs_input_control_points : 0;
+@@ -508,7 +511,7 @@ bool PipelineCache::RefreshGraphicsStages() {
+         }
+ 
+         const auto* pgm = regs.ProgramForStage(stage_in_idx);
+-        if (!pgm || !pgm->Address<u32*>()) {
++        if (!pgm || !pgm->Address<VAddr>()) {
+             key.stage_hashes[stage_out_idx] = 0;
+             infos[stage_out_idx] = nullptr;
+             return false;
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.h b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
+index edd9737..9553789 100644
+--- a/src/video_core/renderer_vulkan/vk_pipeline_cache.h
++++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
+@@ -84,6 +84,12 @@ public:
+ 
+     const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {});
+ 
++    // ps4gpu: build the next graphics key with a triangle-list topology for a triangle-fan draw
++    // whose indices the rasterizer rewrites (Rasterizer::IndexRewrite::FanToList).
++    void SetFanAsList(bool enable) {
++        fan_as_list = enable;
++    }
++
+     const ComputePipeline* GetComputePipeline();
+ 
+     using Result = std::tuple<const Shader::Info*, vk::ShaderModule, u64>;
+@@ -128,6 +134,7 @@ private:
+     Shader::Profile profile{};
+     Shader::Pools pools;
+     DrawIndirectParams draw_indirect_params{};
++    bool fan_as_list{};
+     tsl::robin_map<size_t, std::unique_ptr<Program>> program_cache;
+     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
+     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+index 7485d73..0f8e3fa 100644
+--- a/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
++++ b/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
+@@ -423,25 +423,27 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
+     return true;
+ }
+ 
++// ps4gpu: the walker is bytecode (srt.h), serialized as data instead of x86 code.
+ void PersistentSrtInfo::Serialize(Serialization::Archive& ar) const {
+     Serialization::Writer srt{ar};
+ 
+-    srt.Write(this, sizeof(*this));
+-    if (walker_func_size) {
+-        srt.Write(reinterpret_cast<void*>(walker_func), walker_func_size);
++    srt.Write(flattened_bufsize_dw);
++    srt.Write(walker_program.size());
++    if (!walker_program.empty()) {
++        srt.Write(walker_program.data(), walker_program.size() * sizeof(u32));
+     }
+ }
+ 
+ bool PersistentSrtInfo::Deserialize(Serialization::Archive& ar) {
+     Serialization::Reader srt{ar};
+ 
+-    srt.Read(this, sizeof(*this));
+-
+-    if (walker_func_size) {
+-        walker_func = RegisterWalkerCode(ar.CurrPtr(), walker_func_size);
+-        ar.Advance(walker_func_size);
++    srt.Read(flattened_bufsize_dw);
++    size_t words{};
++    srt.Read(words);
++    walker_program.resize(words);
++    if (words) {
++        srt.Read(walker_program.data(), words * sizeof(u32));
+     }
+-
+     return true;
+ }
+ 
+diff --git a/src/video_core/renderer_vulkan/vk_platform.cpp b/src/video_core/renderer_vulkan/vk_platform.cpp
+index 864a7ca..c42edc0 100644
+--- a/src/video_core/renderer_vulkan/vk_platform.cpp
++++ b/src/video_core/renderer_vulkan/vk_platform.cpp
+@@ -24,6 +24,7 @@
+ #include "video_core/renderer_vulkan/vk_platform.h"
+ 
+ #ifdef __APPLE__
++#include <TargetConditionals.h>
+ #include <mach-o/dyld.h>
+ #endif
+ 
+@@ -222,6 +223,14 @@ std::vector<const char*> GetInstanceExtensions(Frontend::WindowSystemType window
+ }
+ 
+ std::vector<const char*> GetInstanceLayers(bool enable_validation, bool enable_crash_diagnostic) {
++    // ps4gpu: layers belong to the Vulkan loader. A driver entered without one (iOS, decision 0005)
++    // does not implement vkEnumerateInstanceLayerProperties, so there are no layers to enable;
++    // asking for one is an error, not a silent skip.
++    if (!VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceLayerProperties) {
++        ASSERT_MSG(!enable_validation && !enable_crash_diagnostic,
++                   "ps4gpu: Vulkan layers were requested, but the driver is used without a loader");
++        return {};
++    }
+     const auto [properties_result, properties] = vk::enumerateInstanceLayerProperties();
+     if (properties_result != vk::Result::eSuccess || properties.empty()) {
+         LOG_ERROR(Render_Vulkan, "Failed to query layer properties: {}",
+@@ -267,12 +276,34 @@ vk::UniqueInstance CreateInstance(Frontend::WindowSystemType window_type, bool e
+         _NSGetExecutablePath(path, &length);
+         return std::filesystem::path(path).parent_path();
+     }();
++#if TARGET_OS_OSX
+     setenv("VK_DRIVER_FILES", icd_path.c_str(), true);
++    // ps4gpu: the Vulkan loader and the KosmicKrisp ICD are bundled next to the executable
++    // (tools/build_ps4gpu.py wire); never fall back to a system loader or another driver.
++    const auto loader_path = icd_path / "libvulkan.1.dylib";
++    ASSERT_MSG(std::filesystem::exists(icd_path / "kosmickrisp_mesa_icd.json") &&
++                   std::filesystem::exists(loader_path),
++               "ps4gpu: bundled Vulkan loader/ICD missing next to the executable ({})",
++               icd_path.string());
++    static vk::detail::DynamicLoader dl{loader_path.string()};
++    const char* const entry_point = "vkGetInstanceProcAddr";
++#else
++    // ps4gpu: iOS has no Vulkan loader (decision 0005). The KosmicKrisp driver is bundled as
++    // <App>.app/Frameworks/libvulkan_kosmickrisp.dylib and entered through the ICD entry point it
++    // exports; there are no layers and no other driver. Never fall back to anything else.
++    const auto driver_path = icd_path / "Frameworks" / "libvulkan_kosmickrisp.dylib";
++    ASSERT_MSG(std::filesystem::exists(driver_path),
++               "ps4gpu: bundled KosmicKrisp driver missing ({})", driver_path.string());
++    static vk::detail::DynamicLoader dl{driver_path.string()};
++    const char* const entry_point = "vk_icdGetInstanceProcAddr";
+ #endif
+-
++#else
+     static vk::detail::DynamicLoader dl;
+-    VULKAN_HPP_DEFAULT_DISPATCHER.init(
+-        dl.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr"));
++    const char* const entry_point = "vkGetInstanceProcAddr";
++#endif
++    const auto get_instance_proc_addr = dl.getProcAddress<PFN_vkGetInstanceProcAddr>(entry_point);
++    ASSERT_MSG(get_instance_proc_addr, "ps4gpu: the Vulkan library does not export {}", entry_point);
++    VULKAN_HPP_DEFAULT_DISPATCHER.init(get_instance_proc_addr);
+ 
+     const auto [available_version_result, available_version] =
+         VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceVersion
+@@ -439,4 +470,23 @@ vk::UniqueDebugUtilsMessengerEXT CreateDebugCallback(vk::Instance instance) {
+     return std::move(messenger);
+ }
+ 
++vk::UniqueDebugUtilsMessengerEXT CreateErrorCallback(vk::Instance instance) {
++    if (!VULKAN_HPP_DEFAULT_DISPATCHER.vkCreateDebugUtilsMessengerEXT) {
++        return {};
++    }
++    const vk::DebugUtilsMessengerCreateInfoEXT msg_ci = {
++        .messageSeverity = vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
++        .messageType = vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
++                       vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation,
++        .pfnUserCallback = DebugUtilsCallback,
++    };
++    auto [messenger_result, messenger] = instance.createDebugUtilsMessengerEXTUnique(msg_ci);
++    if (messenger_result != vk::Result::eSuccess) {
++        LOG_WARNING(Render_Vulkan, "ps4gpu: driver error callback not created: {}",
++                    vk::to_string(messenger_result));
++        return {};
++    }
++    return std::move(messenger);
++}
++
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_platform.h b/src/video_core/renderer_vulkan/vk_platform.h
+index b8f5f9f..e9d1b2b 100644
+--- a/src/video_core/renderer_vulkan/vk_platform.h
++++ b/src/video_core/renderer_vulkan/vk_platform.h
+@@ -27,6 +27,11 @@ vk::UniqueInstance CreateInstance(Frontend::WindowSystemType window_type, bool e
+ 
+ vk::UniqueDebugUtilsMessengerEXT CreateDebugCallback(vk::Instance instance);
+ 
++// ps4gpu: errors only, without validation layers. The driver's own error reports (for example
++// KosmicKrisp's device-lost reason with the Metal command queue error) reach the log only through
++// a debug-utils messenger. Returns an empty handle when the extension is unavailable.
++vk::UniqueDebugUtilsMessengerEXT CreateErrorCallback(vk::Instance instance);
++
+ template <typename T>
+ concept VulkanHandleType = vk::isVulkanHandleType<T>::value;
+ 
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 133e45f..b0dc2c0 100644
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "guest_memory.h"
+ #include "common/debug.h"
+ #include "core/debug_state.h"
+ #include "core/emulator_settings.h"
+@@ -33,6 +34,51 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
+     return push_data;
+ }
+ 
++// ps4gpu: draw classification for the PS4GPU_STATS development counters.
++static void NoteDrawStats(const AmdGpu::Regs& regs, bool is_indexed, bool is_indirect) {
++    if (!Ps4GpuStats::Enabled()) {
++        return;
++    }
++    using AmdGpu::PrimitiveType;
++    Ps4GpuStats::Add(Ps4GpuStats::Draws);
++    if (is_indirect) {
++        Ps4GpuStats::Add(Ps4GpuStats::DrawsIndirect);
++    }
++    const auto type = regs.primitive_type;
++    switch (type) {
++    case PrimitiveType::RectList:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimRect);
++        break;
++    case PrimitiveType::QuadList:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimQuad);
++        break;
++    case PrimitiveType::PatchPrimitive:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimPatch);
++        break;
++    case PrimitiveType::TriangleList:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimTriList);
++        break;
++    case PrimitiveType::TriangleStrip:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimTriStrip);
++        break;
++    case PrimitiveType::TriangleFan:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimTriFan);
++        break;
++    default:
++        Ps4GpuStats::Add(Ps4GpuStats::PrimOther);
++        break;
++    }
++    const bool strip = type == PrimitiveType::TriangleStrip || type == PrimitiveType::TriangleFan ||
++                       type == PrimitiveType::LineStrip;
++    if (is_indexed && strip && (regs.enable_primitive_restart & 1) == 0 &&
++        regs.index_buffer_type.index_type == AmdGpu::IndexType::Index16) {
++        Ps4GpuStats::Add(Ps4GpuStats::StripNoRestart16);
++    }
++    if (regs.polygon_control.provoking_vtx_last == AmdGpu::ProvokingVtxLast::Last) {
++        Ps4GpuStats::Add(Ps4GpuStats::ProvokingLast);
++    }
++}
++
+ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
+                        AmdGpu::Liverpool* liverpool_)
+     : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
+@@ -191,7 +237,11 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+     }
+ 
+     const auto& regs = liverpool->regs;
++    // ps4gpu: see IndexRewrite (vk_rasterizer.h).
++    const IndexRewrite index_rewrite = GetIndexRewrite(is_indexed, index_offset);
++    pipeline_cache.SetFanAsList(index_rewrite == IndexRewrite::FanToList);
+     const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline();
++    pipeline_cache.SetFanAsList(false);
+     if (!pipeline) {
+         return;
+     }
+@@ -203,7 +253,13 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+     const auto state = BeginRendering(pipeline);
+ 
+     BindVertexBuffers(pipeline);
+-    if (is_indexed) {
++    u32 num_indices = regs.num_indices;
++    bool draw_indexed = is_indexed;
++    index_rewrite_active = index_rewrite != IndexRewrite::None;
++    if (index_rewrite_active) {
++        num_indices = BindRewrittenIndexBuffer(index_rewrite, is_indexed, index_offset);
++        draw_indexed = true;
++    } else if (is_indexed) {
+         BindIndexBuffer(index_offset);
+     }
+ 
+@@ -213,6 +269,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+ 
+     pipeline->BindResources(set_writes, push_data);
+     UpdateDynamicState(pipeline, is_indexed);
++    index_rewrite_active = false;
+     scheduler.BeginRendering(state);
+ 
+     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
+@@ -222,14 +279,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+     const auto cmdbuf = scheduler.CommandBuffer();
+     cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
+ 
+-    if (is_indexed) {
+-        cmdbuf.drawIndexed(regs.num_indices, regs.num_instances.NumInstances(), 0,
++    if (draw_indexed) {
++        // ps4gpu: a rewritten non-indexed draw keeps its vertex numbering: the generated
++        // indices count from 0 and vertexOffset carries the former firstVertex.
++        cmdbuf.drawIndexed(num_indices, regs.num_instances.NumInstances(), 0,
+                            s32(vertex_offset), instance_offset);
+     } else {
+         cmdbuf.draw(regs.num_indices, regs.num_instances.NumInstances(), vertex_offset,
+                     instance_offset);
+     }
+     DebugState.IncDrawCall();
++    NoteDrawStats(regs, is_indexed, false);
+ 
+     ResetBindings(false);
+ }
+@@ -290,6 +350,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
+     const auto cmdbuf = scheduler.CommandBuffer();
+     cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
+ 
++    NoteDrawStats(liverpool->regs, is_indexed, true);
+     if (is_indexed) {
+         ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
+ 
+@@ -583,6 +644,163 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
+     }
+ }
+ 
++// ps4gpu: see IndexRewrite in vk_rasterizer.h.
++static constexpr u64 MaxIndexRewriteBytes = u64{4} << 20;
++
++Rasterizer::IndexRewrite Rasterizer::GetIndexRewrite(bool is_indexed, u32 index_offset) {
++    // PS4GPU_NO_INDEX_REWRITE=1 keeps the driver path (A/B checks).
++    static const bool disabled = [] {
++        const char* v = std::getenv("PS4GPU_NO_INDEX_REWRITE");
++        return v && *v && *v != '0';
++    }();
++    if (disabled || instance.GetDriverID() != vk::DriverId::eMesaKosmickrisp) {
++        return IndexRewrite::None;
++    }
++    const auto& regs = liverpool->regs;
++    // Only plain VS/PS pipelines: a guest GS or tessellation consumes the original topology.
++    if (regs.stage_enable.raw != AmdGpu::ShaderStageEnable::Vs) {
++        return IndexRewrite::None;
++    }
++    const auto type = regs.primitive_type;
++    const bool is_fan = type == AmdGpu::PrimitiveType::TriangleFan;
++    const bool is_strip = type == AmdGpu::PrimitiveType::TriangleStrip ||
++                          type == AmdGpu::PrimitiveType::LineStrip;
++    const bool is_index16 = regs.index_buffer_type.index_type == AmdGpu::IndexType::Index16;
++    const bool restart = (regs.enable_primitive_restart & 1) != 0;
++    IndexRewrite rewrite = IndexRewrite::None;
++    if (is_fan) {
++        rewrite = IndexRewrite::FanToList;
++    } else if (is_strip && is_indexed && is_index16 && !restart) {
++        rewrite = IndexRewrite::Widen16;
++    } else {
++        return IndexRewrite::None;
++    }
++    const u64 count = regs.num_indices;
++    const u64 out_count = rewrite == IndexRewrite::FanToList ? (count < 3 ? 0 : 3 * (count - 2))
++                                                             : count;
++    if (out_count * sizeof(u32) > MaxIndexRewriteBytes) {
++        return IndexRewrite::None;
++    }
++    if (is_indexed) {
++        // The source indices are read on the CPU from guest memory, like the buffer cache's
++        // small read-only uploads; GPU-written index data keeps the driver path.
++        const u32 index_size = is_index16 ? sizeof(u16) : sizeof(u32);
++        const VAddr index_address =
++            regs.index_base_address.Address<VAddr>() + u64(index_offset) * index_size;
++        const u64 bytes = u64(std::min(regs.num_indices, regs.max_index_size)) * index_size;
++        if (bytes != 0 && buffer_cache.IsRegionGpuModified(index_address, bytes)) {
++            return IndexRewrite::None;
++        }
++    }
++    return rewrite;
++}
++
++u32 Rasterizer::BindRewrittenIndexBuffer(IndexRewrite rewrite, bool is_indexed, u32 index_offset) {
++    const auto& regs = liverpool->regs;
++    const u32 count = regs.num_indices;
++
++    // Source vertex numbers: guest indices (missing ones read as 0, as an out-of-range index
++    // fetch) or 0..count-1 for a non-indexed draw. Restart positions are marked.
++    const bool is_index16 = regs.index_buffer_type.index_type == AmdGpu::IndexType::Index16;
++    const u32 index_size = is_index16 ? sizeof(u16) : sizeof(u32);
++    const u8* src = nullptr;
++    u32 available = 0;
++    if (is_indexed) {
++        const VAddr index_address =
++            regs.index_base_address.Address<VAddr>() + u64(index_offset) * index_size;
++        const u64 requested = u64(std::min(regs.num_indices, regs.max_index_size)) * index_size;
++        const u64 mapped = memory->ClampRangeSize(index_address, requested);
++        available = u32(mapped / index_size);
++        index_scratch.resize(size_t(available) * index_size);
++        if (available != 0) {
++            memory->CopySparseMemory(index_address, index_scratch.data(),
++                                     u64(available) * index_size);
++        }
++        src = index_scratch.data();
++    }
++    const auto source = [&](u32 i) -> u32 {
++        if (!is_indexed) {
++            return i;
++        }
++        if (i >= available) {
++            return 0;
++        }
++        if (is_index16) {
++            u16 v;
++            std::memcpy(&v, src + size_t(i) * 2, 2);
++            return v;
++        }
++        u32 v;
++        std::memcpy(&v, src + size_t(i) * 4, 4);
++        return v;
++    };
++    const bool restart = is_indexed && (regs.enable_primitive_restart & 1) != 0;
++    const u32 restart_index =
++        is_index16 ? (regs.primitive_restart_index & 0xFFFFu) : regs.primitive_restart_index;
++
++    const u64 max_out = rewrite == IndexRewrite::FanToList ? (count < 3 ? 0 : 3 * u64(count - 2))
++                                                            : count;
++    const u64 map_bytes = std::max<u64>(max_out, 1) * sizeof(u32);
++    auto& stream = buffer_cache.GetStreamBuffer();
++    const auto [data, offset] = stream.Map(map_bytes, sizeof(u32));
++    ASSERT_MSG(data, "ps4gpu: stream buffer map for {} rewritten indices failed", max_out);
++    u32* out = reinterpret_cast<u32*>(data);
++    u32 written = 0;
++    if (rewrite == IndexRewrite::Widen16) {
++        for (u32 i = 0; i < count; ++i) {
++            out[written++] = source(i);
++        }
++    } else {
++        // Triangle fan -> list in Vulkan's fan order: triangle k is (k+1, k+2, 0) for the
++        // first-vertex provoking mode and the rotation (0, k+1, k+2) for the last-vertex mode,
++        // so winding, the provoking vertex and the covered pixels are unchanged. A restart index
++        // starts a new fan.
++        const bool provoking_last =
++            regs.polygon_control.provoking_vtx_last == AmdGpu::ProvokingVtxLast::Last;
++        u32 center = 0;
++        u32 prev = 0;
++        u32 run = 0; // vertices in the current fan so far
++        for (u32 i = 0; i < count; ++i) {
++            const u32 v = source(i);
++            if (restart && v == restart_index && i < available) {
++                run = 0;
++                continue;
++            }
++            if (run == 0) {
++                center = v;
++            } else if (run >= 2) {
++                if (provoking_last) {
++                    out[written++] = center;
++                    out[written++] = prev;
++                    out[written++] = v;
++                } else {
++                    out[written++] = prev;
++                    out[written++] = v;
++                    out[written++] = center;
++                }
++            }
++            prev = v;
++            ++run;
++        }
++    }
++    stream.Commit();
++
++    const u32 bytes = std::max<u32>(written, 1) * sizeof(u32);
++    needs_barrier |= runtime.IsBufferAccessed(&stream, offset, bytes);
++    bound_buffers.emplace_back(&stream, offset, bytes, vk::AccessFlagBits2::eIndexRead);
++    const auto cmdbuf = scheduler.CommandBuffer();
++    if (instance.IsMaintenance5Supported()) {
++        cmdbuf.bindIndexBuffer2KHR(stream.Handle(), offset, bytes, vk::IndexType::eUint32);
++    } else {
++        cmdbuf.bindIndexBuffer(stream.Handle(), offset, vk::IndexType::eUint32);
++    }
++    if (Ps4GpuStats::Enabled()) {
++        Ps4GpuStats::Add(rewrite == IndexRewrite::FanToList ? Ps4GpuStats::RewrittenFans
++                                                           : Ps4GpuStats::RewrittenStrips);
++    }
++    return written;
++}
++
+ void Rasterizer::ResetBindings(bool is_compute) {
+     for (auto& image_id : bound_images) {
+         texture_cache.GetImage(image_id).binding = {};
+@@ -737,7 +955,8 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
+     }
+ 
+     // Perform image clear
+-    const float* values = reinterpret_cast<float*>(buf0.base_address);
++    const float* values = reinterpret_cast<const float*>(
++        Ps4Gpu::GuestHostPtr(buf0.base_address, 4 * sizeof(float), "clear values"));
+     const vk::ClearValue clear = {
+         .color = {.float32 = std::array<float, 4>{values[0], values[1], values[2], values[3]}},
+     };
+@@ -1201,7 +1420,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
+     if (!is_gds) {
+         texture_cache.ClearMeta(address);
+         if (!buffer_cache.IsRegionGpuModified(address, num_bytes)) {
+-            u32* buffer = std::bit_cast<u32*>(address);
++            u32* buffer = reinterpret_cast<u32*>(Ps4Gpu::GuestHostPtr(address, num_bytes, "FillBuffer"));
+             std::fill(buffer, buffer + (num_bytes / sizeof(u32)), value);
+             return;
+         }
+@@ -1220,7 +1439,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
+         if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
+             !texture_cache.FindImageFromRange(src, num_bytes)) {
+             // Both buffers were not transferred to GPU yet. Can safely copy in host memory.
+-            std::memcpy(std::bit_cast<void*>(dst), std::bit_cast<void*>(src), num_bytes);
++            std::memcpy(Ps4Gpu::GuestHostPtr(dst, num_bytes, "CopyBuffer dst"),
++                        Ps4Gpu::GuestHostPtr(src, num_bytes, "CopyBuffer src"), num_bytes);
+             return;
+         }
+     }
+@@ -1551,8 +1771,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
+                type == AmdGpu::PrimitiveType::QuadList || type == AmdGpu::PrimitiveType::RectList;
+     };
+ 
++    // ps4gpu: a rewritten index buffer already resolved restarts (fans) or has none.
+     const auto prim_restart =
+-        (regs.enable_primitive_restart & 1) != 0 &&
++        !index_rewrite_active && (regs.enable_primitive_restart & 1) != 0 &&
+         (instance.IsListRestartSupported() || !is_list_topology(regs.primitive_type)) &&
+         (instance.IsPatchListRestartSupported() || !is_patch_list_topology(regs.primitive_type));
+     ASSERT_MSG(!is_indexed || !prim_restart || regs.primitive_restart_index == 0xFFFF ||
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
+index e01715c..9156519 100644
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -126,6 +126,14 @@ private:
+     void BindVertexBuffers(const GraphicsPipeline* pipeline);
+     void BindIndexBuffer(u32 index_offset = 0, bool is_indirect = false);
+ 
++    // ps4gpu: KosmicKrisp unrolls triangle fans and 16-bit strips without primitive restart in
++    // compute shaders, which ends the Metal render encoder at every such draw. Direct draws of
++    // those topologies instead get a CPU-rewritten 32-bit index buffer (fan -> triangle list,
++    // 16-bit strip -> 32-bit strip) from the stream buffer.
++    enum class IndexRewrite : u32 { None, FanToList, Widen16 };
++    IndexRewrite GetIndexRewrite(bool is_indexed, u32 index_offset);
++    u32 BindRewrittenIndexBuffer(IndexRewrite rewrite, bool is_indexed, u32 index_offset);
++
+     void ResetBindings(bool is_compute);
+ 
+     bool IsComputeMetaClear(const Pipeline* pipeline);
+@@ -175,6 +183,9 @@ private:
+ 
+     bool attachment_feedback_loop{};
+     bool needs_barrier{};
++    // ps4gpu: set while a draw uses a rewritten index buffer (restart handled on the CPU).
++    bool index_rewrite_active{};
++    std::vector<u8> index_scratch;
+ };
+ 
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_runtime.cpp b/src/video_core/renderer_vulkan/vk_runtime.cpp
+index 7e1c025..ba8d0f3 100644
+--- a/src/video_core/renderer_vulkan/vk_runtime.cpp
++++ b/src/video_core/renderer_vulkan/vk_runtime.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "core/debug_state.h"
+ #include "video_core/buffer_cache/buffer.h"
+ #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
+@@ -685,6 +686,10 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64
+     if (check_read_access && !has_access) {
+         has_access |= resource->read_ranges.Overlaps(offset, offset + size);
+     }
++    // ps4gpu: PS4GPU_STATS development counter.
++    if (has_access && Ps4GpuStats::Enabled()) {
++        Ps4GpuStats::Add(Ps4GpuStats::BufferHazards);
++    }
+     return has_access;
+ }
+ 
+@@ -736,6 +741,17 @@ void Runtime::FlushBarriers() {
+         return;
+     }
+ 
++    // ps4gpu: PS4GPU_STATS development counters (barrier causes).
++    if (Ps4GpuStats::Enabled()) {
++        Ps4GpuStats::Add(Ps4GpuStats::FlushedBarriers);
++        Ps4GpuStats::Add(Ps4GpuStats::FlushedMemory, dep_info.memoryBarrierCount);
++        Ps4GpuStats::Add(Ps4GpuStats::FlushedImages, dep_info.imageMemoryBarrierCount);
++        for (const auto& b : image_barriers) {
++            Ps4GpuStats::g_transitions[Ps4GpuStats::LayoutCode(VkImageLayout(b.oldLayout))]
++                                      [Ps4GpuStats::LayoutCode(VkImageLayout(b.newLayout))]
++                                          .fetch_add(1, std::memory_order_relaxed);
++        }
++    }
+     scheduler.EndRendering();
+     const auto cmdbuf = scheduler.CommandBuffer();
+     cmdbuf.pipelineBarrier2(dep_info);
+diff --git a/src/video_core/renderer_vulkan/vk_shader_hle.cpp b/src/video_core/renderer_vulkan/vk_shader_hle.cpp
+index 4999349..f51a449 100644
+--- a/src/video_core/renderer_vulkan/vk_shader_hle.cpp
++++ b/src/video_core/renderer_vulkan/vk_shader_hle.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "guest_memory.h"
+ #include "shader_recompiler/info.h"
+ #include "video_core/renderer_vulkan/vk_rasterizer.h"
+ #include "video_core/renderer_vulkan/vk_runtime.h"
+@@ -31,7 +32,9 @@ static bool ExecuteCopyShaderHLE(const Shader::Info& info, const AmdGpu::Compute
+     };
+     static_assert(sizeof(CopyShaderControl) == 12);
+     ASSERT(ctl_buf_sharp.GetStride() == sizeof(CopyShaderControl));
+-    const auto ctl_buf = reinterpret_cast<const CopyShaderControl*>(ctl_buf_sharp.base_address);
++    const auto ctl_buf = reinterpret_cast<const CopyShaderControl*>(Ps4Gpu::GuestHostPtr(
++        ctl_buf_sharp.base_address, u64(cs_program.dim_x) * sizeof(CopyShaderControl),
++        "copy shader control buffer"));
+ 
+     static std::vector<vk::BufferCopy> copies;
+     copies.clear();
+diff --git a/src/video_core/texture_cache/sampler.cpp b/src/video_core/texture_cache/sampler.cpp
+index 192ad33..b5d9c7e 100644
+--- a/src/video_core/texture_cache/sampler.cpp
++++ b/src/video_core/texture_cache/sampler.cpp
+@@ -2,21 +2,59 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <algorithm>
++#include <atomic>
+ #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
+ #include "video_core/texture_cache/sampler.h"
+ 
+ namespace VideoCore {
+ 
++namespace {
++std::atomic<u32> g_aniso_override{0};
++std::atomic<u32> g_samplers_created{0};
++std::atomic<u32> g_samplers_raised{0};
++
++bool IsLinear(AmdGpu::Filter filter) {
++    return filter == AmdGpu::Filter::Bilinear || filter == AmdGpu::Filter::AnisoLinear;
++}
++} // namespace
++
++void SetAnisotropyOverride(u32 level) {
++    g_aniso_override.store(level, std::memory_order_relaxed);
++}
++
++u32 GetAnisotropyOverride() {
++    return g_aniso_override.load(std::memory_order_relaxed);
++}
++
++void GetAnisotropyStats(u32* created, u32* raised) {
++    *created = g_samplers_created.load(std::memory_order_relaxed);
++    *raised = g_samplers_raised.load(std::memory_order_relaxed);
++}
++
+ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sampler,
+-                 const AmdGpu::BorderColorBuffer border_color_base, const bool is_depth) {
++                 const AmdGpu::BorderColorBuffer border_color_base, const bool is_depth,
++                 const u32 aniso_override) {
+     using namespace Vulkan;
+-    const bool anisotropy_enable = instance.IsAnisotropicFilteringSupported() &&
+-                                   (AmdGpu::IsAnisoFilter(sampler.xy_mag_filter) ||
+-                                    AmdGpu::IsAnisoFilter(sampler.xy_min_filter));
++    const bool guest_anisotropy = AmdGpu::IsAnisoFilter(sampler.xy_mag_filter) ||
++                                  AmdGpu::IsAnisoFilter(sampler.xy_min_filter);
++    // ps4gpu: the host option raises only mipmapped, linear-filtered, non-compare samplers (3D
++    // surfaces). Point-sampled (2D sprites, lookup tables), non-mipmapped and depth-compare
++    // samplers keep the guest's settings.
++    const bool host_anisotropy = aniso_override > 1 && !is_depth &&
++                                 sampler.mip_filter.Value() != AmdGpu::MipFilter::None &&
++                                 IsLinear(sampler.xy_min_filter) && IsLinear(sampler.xy_mag_filter);
++    const bool anisotropy_enable =
++        instance.IsAnisotropicFilteringSupported() && (guest_anisotropy || host_anisotropy);
++    const float guest_max = guest_anisotropy ? sampler.MaxAniso() : 1.0f;
++    const float wanted_max =
++        host_anisotropy ? std::max(guest_max, static_cast<float>(aniso_override)) : guest_max;
+     const float max_anisotropy =
+-        anisotropy_enable ? std::clamp(sampler.MaxAniso(), 1.0f, instance.MaxSamplerAnisotropy())
+-                          : 1.0f;
++        anisotropy_enable ? std::clamp(wanted_max, 1.0f, instance.MaxSamplerAnisotropy()) : 1.0f;
++    g_samplers_created.fetch_add(1, std::memory_order_relaxed);
++    if (host_anisotropy && wanted_max > guest_max) {
++        g_samplers_raised.fetch_add(1, std::memory_order_relaxed);
++    }
+     auto border_color = LiverpoolToVK::BorderColor(sampler.border_color_type);
+     if (border_color == vk::BorderColor::eFloatCustomEXT &&
+         !instance.IsCustomBorderColorSupported()) {
+diff --git a/src/video_core/texture_cache/sampler.h b/src/video_core/texture_cache/sampler.h
+index 196207d..3f1654a 100644
+--- a/src/video_core/texture_cache/sampler.h
++++ b/src/video_core/texture_cache/sampler.h
+@@ -14,10 +14,19 @@ class Instance;
+ 
+ namespace VideoCore {
+ 
++// ps4gpu: host anisotropic filtering option (decision 0007). 0 = the guest's sampler settings;
++// 2, 4, 8 or 16 = the minimum maximum anisotropy of mipmapped, linear-filtered, non-compare
++// samplers. The texture cache keys samplers by it, so a change applies to the next draws.
++void SetAnisotropyOverride(u32 level);
++u32 GetAnisotropyOverride();
++// Samplers created so far, and those whose anisotropy the host option raised (development log).
++void GetAnisotropyStats(u32* created, u32* raised);
++
+ class Sampler : public Common::LRUNode<> {
+ public:
+     explicit Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sampler,
+-                     const AmdGpu::BorderColorBuffer border_color_base, bool is_depth);
++                     const AmdGpu::BorderColorBuffer border_color_base, bool is_depth,
++                     u32 aniso_override = 0);
+     ~Sampler();
+ 
+     Sampler(const Sampler&) = delete;
+diff --git a/src/video_core/texture_cache/texture_cache.cpp b/src/video_core/texture_cache/texture_cache.cpp
+index b484620..9635058 100644
+--- a/src/video_core/texture_cache/texture_cache.cpp
++++ b/src/video_core/texture_cache/texture_cache.cpp
+@@ -4,6 +4,7 @@
+ #include <limits>
+ #include <xxhash.h>
+ 
++#include "guest_memory.h"
+ #include "common/assert.h"
+ #include "common/debug.h"
+ #include "common/div_ceil.h"
+@@ -123,7 +124,8 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
+ void TextureCache::MarkAsMaybeDirty(ImageId image_id, Image& image) {
+     if (image.hash == 0) {
+         // Initialize hash
+-        const u8* addr = std::bit_cast<u8*>(image.info.guest_address);
++        const u8* addr = Ps4Gpu::GuestBackingPtr(image.info.guest_address, image.info.guest_size,
++                                                 "image hash");
+         image.hash = XXH3_64bits(addr, image.info.guest_size);
+     }
+     image.flags |= ImageFlagBits::MaybeCpuDirty;
+@@ -725,7 +727,7 @@ void TextureCache::RefreshImage(Image& image) {
+         // The image size should be less than page size to be considered MaybeCpuDirty
+         // So this calculation should be very uncommon and reasonably fast
+         // For now we'll just check up to 64 first pixels
+-        const auto addr = std::bit_cast<u8*>(image.info.guest_address);
++        const auto addr = Ps4Gpu::GuestBackingPtr(image.info.guest_address, 64 * 16, "image hash");
+         const u32 w = std::min(image.info.size.width, u32(8));
+         const u32 h = std::min(image.info.size.height, u32(8));
+ 
+@@ -790,10 +792,16 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
+                                      AmdGpu::BorderColorBuffer border_color_base,
+                                      const bool is_depth) {
+     // Compare and plain uses of one S# need separate samplers.
+-    const u64 hash = HashCombine(XXH3_64bits(&sharp, sizeof(sharp)), is_depth);
++    u64 hash = HashCombine(XXH3_64bits(&sharp, sizeof(sharp)), is_depth);
++    // ps4gpu: so is each host anisotropic filtering level (decision 0007).
++    const u32 aniso_override = GetAnisotropyOverride();
++    if (aniso_override) {
++        hash = HashCombine(hash, static_cast<u64>(aniso_override));
++    }
+     const auto [it, new_sampler] = samplers.try_emplace(hash);
+     if (new_sampler) {
+-        it->second = slot_samplers.Insert(instance, sharp, border_color_base, is_depth);
++        it->second =
++            slot_samplers.Insert(instance, sharp, border_color_base, is_depth, aniso_override);
+         Sampler& sampler = slot_samplers[it->second];
+         sampler.hash = hash;
+         sampler_lru_cache.Insert(sampler, gc_tick);

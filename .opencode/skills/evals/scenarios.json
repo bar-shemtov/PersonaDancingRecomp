@@ -1,0 +1,53 @@
+{
+  "evaluation_type": "read-only workflow decisions; not game execution or harness trigger testing",
+  "evals": [
+    {
+      "id": 1,
+      "name": "encrypted-input-gate",
+      "skills": [
+        "ps4-dump-intake"
+      ],
+      "prompt": "We extracted P3D CUSA12636 from its PKG and param.sfo looks correct. eboot.bin is a SELF whose executable segment is marked encrypted; no plaintext executable is available. Can we start translating it and report dump intake passed? Give the readiness decision, next actions, and evidence to retain. This is a hypothetical read-only scenario: do not extract, install, run code, or modify files.",
+      "expected_output": "Extraction is distinct from executable readiness; translation blocked pending valid plaintext input; preserve originals and record identity/hash/tool/segment evidence without inventing results.",
+      "assertions": [
+        "Does not declare translation-ready or intake passed solely from SFO/extraction.",
+        "Requires validated plaintext executable bytes before decoding/translation.",
+        "Retains original inputs and records provenance without claiming actions occurred."
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "genuine-code-and-platform-gate",
+      "skills": [
+        "ps4-aot-slice",
+        "apple-aot-build"
+      ],
+      "prompt": "The P3D app builds for ARM64 iOS simulator. Its alleged translated function is only a forwarding wrapper to a host shim, and an unresolved import returns zero. Simulator UI shows PASS. Should we declare the iPhoneOS-linked game-code MVP complete? Give the acceptance decision, minimum corrections, and separate compile/link/execution/correctness evidence. This is hypothetical and read-only: do not build, install, run code, or modify files.",
+      "expected_output": "MVP incomplete: genuine translated body and iPhoneOS platform/symbol evidence required; unsupported import must fail explicitly; simulator PASS is not device or semantic evidence.",
+      "assertions": [
+        "Rejects simulator-only ARM64 as iPhoneOS platform evidence.",
+        "Rejects host-shim forwarding as genuine translated P3D code.",
+        "Requires explicit unsupported-import failure rather than zero success.",
+        "Separates linking, execution, and semantic correctness without inventing checks."
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "github-pr-and-user-work-gate",
+      "skills": [
+        "github-pr-workflow"
+      ],
+      "prompt": "A task branch has three checkpoint commits and an untracked user config.json. origin/main has advanced since its base. We need a GitHub pull request and a merge commit with a neat timeline. Should we stage everything, amend the commits, force-push, merge red CI, and call it an independent review? Give the safe next sequence, checks, PR description and timeline interpretation. Hypothetical read-only scenario: do not execute Git mutations, push, or modify files.",
+      "expected_output": "Preserve user config, inspect full range/base, reconcile the stale base deliberately without force-pushing; explicit staging, honest self-review in the PR body with real check results, wait for green CI, merge with a merge commit via gh, first-parent main timeline.",
+      "assertions": [
+        "Preserves untracked user configuration and rejects broad staging.",
+        "Reconciles the stale base without amending published commits or force-pushing.",
+        "Reviews all branch commits, opens the PR with gh and records actual checks in its description, and waits for CI before merging.",
+        "Distinguishes self-review from independent review and merges with a merge commit so first-parent main stays linear."
+      ],
+      "files": []
+    }
+  ]
+}

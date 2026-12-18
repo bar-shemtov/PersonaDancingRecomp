@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# ps4gpu: shadPS4 c9018ee's GPU stack (Liverpool PM4 processor, shader recompiler, Vulkan
+# rasterizer) for the arm64 macOS runtime, behind ps4gpu.h (decision 0004).
+#
+# Configured by tools/build_ps4gpu.py, which exports pinned shadPS4 sources, applies
+# shadps4/c9018ee-ps4gpu.patch and passes every dependency location explicitly:
+#   PS4GPU_SHADPS4_DIR   patched shadPS4 export (src/, externals/{gcn,stb,renderdoc})
+#   PS4GPU_SIRIT_DIR, PS4GPU_SPIRV_HEADERS_DIR, PS4GPU_VULKAN_HEADERS_DIR, PS4GPU_VMA_DIR,
+#   PS4GPU_HALF_DIR, PS4GPU_IMGUI_DIR
+#                        pinned git dependencies (PS4GPU_IMGUI_DIR: shadPS4's imgui fork 7e1b65d)
+#   PS4GPU_BREW_PREFIX   Homebrew prefix (boost, fmt, xxhash, abseil, robin-map, magic_enum,
+#                        glslangValidator), versions verified by the tool
+# iPhoneOS (tools/build_ps4gpu.py build-ios, decision 0005; CMAKE_SYSTEM_NAME=iOS) adds:
+#   PS4GPU_DEPS_PREFIX   include/ with the headers of the libraries above for iOS (fmt, xxHash and
+#                        Abseil built for iphoneos from the pinned sources; the header-only ones
+#                        linked from Homebrew). Homebrew's include directory is not used.
+#   PS4GPU_FONT_EMBED    host build of imgui's binary_to_compressed_c
+# Only the static libraries are built for iOS; the tools and tests are macOS programs.
+cmake_minimum_required(VERSION 3.24)
+project(ps4gpu C CXX OBJCXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OSX_ARCHITECTURES arm64)
+set(CMAKE_OSX_DEPLOYMENT_TARGET 26.0)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    foreach(var PS4GPU_DEPS_PREFIX PS4GPU_FONT_EMBED)
+        if(NOT DEFINED ${var} OR NOT EXISTS "${${var}}")
+            message(FATAL_ERROR "${var} must exist for iOS (use tools/build_ps4gpu.py build-ios)")
+        endif()
+    endforeach()
+    set(PS4GPU_IOS ON)
+else()
+    set(PS4GPU_IOS OFF)
+endif()
+
+foreach(var PS4GPU_SHADPS4_DIR PS4GPU_SIRIT_DIR PS4GPU_SPIRV_HEADERS_DIR PS4GPU_VULKAN_HEADERS_DIR
+            PS4GPU_VMA_DIR PS4GPU_HALF_DIR PS4GPU_IMGUI_DIR PS4GPU_BREW_PREFIX)
+    if(NOT DEFINED ${var} OR NOT IS_DIRECTORY "${${var}}")
+        message(FATAL_ERROR "${var} must name an existing directory (use tools/build_ps4gpu.py)")
+    endif()
+endforeach()
+
+set(GPU ${CMAKE_CURRENT_LIST_DIR})
+set(SRC ${PS4GPU_SHADPS4_DIR}/src)
+set(EXT ${PS4GPU_SHADPS4_DIR}/externals)
+set(BREW ${PS4GPU_BREW_PREFIX})
+if(PS4GPU_IOS)
+    # Static iOS libraries are linked into ps4_app by tools/ios_build.py, not here.
+    set(DEPS_INCLUDE ${PS4GPU_DEPS_PREFIX}/include)
+    set(FMT_LIBRARY "")
+    set(HASH_LIBRARIES "")
+else()
+    set(DEPS_INCLUDE ${BREW}/include)
+    set(FMT_LIBRARY ${BREW}/lib/libfmt.dylib)
+    set(HASH_LIBRARIES ${BREW}/lib/libxxhash.dylib ${BREW}/lib/libabsl_raw_hash_set.dylib
+        ${BREW}/lib/libabsl_hash.dylib)
+endif()
+
+add_compile_options(-Wno-ignored-attributes -Wno-unused-command-line-argument)
+
+# --- sirit (shadps4-emu/sirit fc2b42d) with SPIRV-Headers 2acb319 ---
+file(GLOB SIRIT_SOURCES ${PS4GPU_SIRIT_DIR}/src/*.cpp ${PS4GPU_SIRIT_DIR}/src/instructions/*.cpp)
+add_library(sirit STATIC ${SIRIT_SOURCES})
+target_include_directories(sirit PUBLIC ${PS4GPU_SIRIT_DIR}/include
+                           ${PS4GPU_SPIRV_HEADERS_DIR}/include PRIVATE ${PS4GPU_SIRIT_DIR}/src)
+set_target_properties(sirit PROPERTIES CXX_STANDARD 20)
+
+# --- shader recompiler ---
+file(GLOB_RECURSE SR_SOURCES ${SRC}/shader_recompiler/*.cpp)
+set(COMMON_SOURCES
+    ${SRC}/common/logging/classes.cpp
+    ${SRC}/video_core/amdgpu/pixel_format.cpp
+    ${GPU}/shim/common/log_shim.cpp
+    ${GPU}/shim/common/assert_shim.cpp
+    ${GPU}/shim/core/kernel_shim.cpp
+    ${GPU}/shim/common/path_shim.cpp
+    ${SRC}/common/io_file.cpp
+    ${SRC}/common/error.cpp
+    ${GPU}/ps4gpu/guest_memory.cpp)
+add_library(ps4gpu_recompiler STATIC ${SR_SOURCES} ${COMMON_SOURCES})
+target_include_directories(ps4gpu_recompiler PUBLIC
+    ${GPU}/shim ${GPU}/ps4gpu ${SRC} ${PS4GPU_SHADPS4_DIR} ${EXT}
+    ${PS4GPU_VULKAN_HEADERS_DIR}/include
+    ${DEPS_INCLUDE})
+target_compile_definitions(ps4gpu_recompiler PUBLIC BOOST_ASIO_STANDALONE)
+target_link_libraries(ps4gpu_recompiler PUBLIC sirit ${FMT_LIBRARY})
+
+# --- host shaders (glslangValidator from Homebrew; shadPS4 pins glslang ba16404) ---
+set(GLSLANG_COMPILER ${BREW}/bin/glslangValidator)
+add_subdirectory(${SRC}/video_core/host_shaders ${CMAKE_BINARY_DIR}/host_shaders)
+
+# --- video_core (no ImGui or shadPS4 presenter; ps4gpu/presenter.cpp presents; FSR 1 is used by
+# ps4gpu/display_passes.cpp) ---
+file(GLOB_RECURSE VC_SOURCES ${SRC}/video_core/*.cpp)
+list(FILTER VC_SOURCES EXCLUDE REGEX
+     "vk_presenter\\.cpp$|cache_storage\\.cpp$|amdgpu/pixel_format\\.cpp$")
+set(VC_COMMON
+    ${GPU}/shim/common/thread_shim.cpp
+    ${SRC}/common/signal_context.cpp
+    ${SRC}/common/spin_lock.cpp
+    ${SRC}/common/slot_vector.cpp
+    ${SRC}/common/number_utils.cpp
+    ${SRC}/common/string_util.cpp
+    ${SRC}/common/recursive_lock.cpp
+    ${GPU}/shim/core/memory_shim.cpp
+    ${GPU}/shim/video_core/cache_storage_shim.cpp)
+add_library(ps4gpu_video STATIC ${VC_SOURCES} ${VC_COMMON})
+add_dependencies(ps4gpu_video host_shaders)
+target_include_directories(ps4gpu_video PUBLIC ${HOST_SHADERS_INCLUDE}
+    ${PS4GPU_VMA_DIR}/include ${PS4GPU_HALF_DIR}/include ${EXT}/renderdoc ${EXT}/stb)
+target_compile_definitions(ps4gpu_video PUBLIC VK_USE_PLATFORM_METAL_EXT)
+target_link_libraries(ps4gpu_video PUBLIC ps4gpu_recompiler ${HASH_LIBRARIES})
+
+# --- Dear ImGui (settings menu): core, shadPS4's Vulkan renderer, embedded NotoSans (OFL-1.1) ---
+set(IMGUI_CONFIG_DEFINE IMGUI_USER_CONFIG="${SRC}/imgui/imgui_config.h" IMGUI_DISABLE_DEMO_WINDOWS
+    IMGUI_DISABLE_DEBUG_TOOLS)
+if(PS4GPU_IOS)
+    set(FONT_EMBED ${PS4GPU_FONT_EMBED})
+else()
+    add_executable(ps4gpu_font_embed ${PS4GPU_IMGUI_DIR}/misc/fonts/binary_to_compressed_c.cpp)
+    set(FONT_EMBED ps4gpu_font_embed)
+endif()
+set(MENU_FONT ${SRC}/imgui/renderer/fonts/NotoSans-Regular.ttf)
+set(MENU_FONT_CPP ${CMAKE_BINARY_DIR}/generated/ps4gpu_menu_font.g.cpp)
+add_custom_command(
+    OUTPUT ${MENU_FONT_CPP}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+    COMMAND ${FONT_EMBED} -u8 -nostatic ${MENU_FONT} ps4gpu_menu_font > ${MENU_FONT_CPP}
+    DEPENDS ${FONT_EMBED} ${MENU_FONT}
+    VERBATIM)
+add_library(ps4gpu_imgui STATIC
+    ${PS4GPU_IMGUI_DIR}/imgui.cpp ${PS4GPU_IMGUI_DIR}/imgui_draw.cpp
+    ${PS4GPU_IMGUI_DIR}/imgui_tables.cpp ${PS4GPU_IMGUI_DIR}/imgui_widgets.cpp
+    ${SRC}/imgui/renderer/imgui_impl_vulkan.cpp ${GPU}/ps4gpu/menu_font.cpp)
+set_source_files_properties(${GPU}/ps4gpu/menu_font.cpp PROPERTIES OBJECT_DEPENDS ${MENU_FONT_CPP})
+target_include_directories(ps4gpu_imgui PUBLIC ${PS4GPU_IMGUI_DIR}
+                           PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_compile_definitions(ps4gpu_imgui PUBLIC ${IMGUI_CONFIG_DEFINE})
+target_link_libraries(ps4gpu_imgui PUBLIC ps4gpu_video)
+
+# --- ps4gpu C interface, presenter and settings menu ---
+# Project shaders of the display passes (decision 0007), compiled like shadPS4's host shaders.
+set(PS4GPU_SHADER_DIR ${CMAKE_BINARY_DIR}/ps4gpu_shaders)
+set(PS4GPU_SHADER_HEADERS "")
+foreach(SHADER fxaa resample)
+    set(HEADER ${PS4GPU_SHADER_DIR}/ps4gpu_${SHADER}_frag.h)
+    string(TOUPPER "PS4GPU_${SHADER}_FRAG" SYMBOL)
+    add_custom_command(
+        OUTPUT ${HEADER}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${PS4GPU_SHADER_DIR}
+        COMMAND ${GLSLANG_COMPILER} --target-env vulkan1.3 -o ${HEADER} --vn ${SYMBOL}
+                ${GPU}/ps4gpu/shaders/${SHADER}.frag
+        COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${HEADER}"
+                -P ${SRC}/video_core/host_shaders/AddShaderHeaderInclude.cmake
+        DEPENDS ${GPU}/ps4gpu/shaders/${SHADER}.frag
+        VERBATIM)
+    list(APPEND PS4GPU_SHADER_HEADERS ${HEADER})
+endforeach()
+add_custom_target(ps4gpu_shaders DEPENDS ${PS4GPU_SHADER_HEADERS})
+
+add_library(ps4gpu STATIC ${GPU}/ps4gpu/ps4gpu.cpp ${GPU}/ps4gpu/presenter.cpp
+            ${GPU}/ps4gpu/menu.cpp ${GPU}/ps4gpu/display_passes.cpp)
+add_dependencies(ps4gpu ps4gpu_shaders)
+target_include_directories(ps4gpu PRIVATE ${PS4GPU_SHADER_DIR})
+target_link_libraries(ps4gpu PUBLIC ps4gpu_video ps4gpu_imgui)
+
+if(PS4GPU_IOS)
+    return()
+endif()
+
+# --- development tools and tests (read ignored captures at run time) ---
+add_executable(srt_walker_test ${GPU}/tools/srt_walker_test.cpp)
+target_link_libraries(srt_walker_test PRIVATE ps4gpu_recompiler)
+add_executable(perf_overlay_test ${GPU}/tools/perf_overlay_test.cpp)
+target_include_directories(perf_overlay_test PRIVATE ${GPU}/ps4gpu)
+add_executable(sr_harness ${GPU}/tools/sr_harness.cpp ${GPU}/tools/sharp_oracle.cpp)
+target_link_libraries(sr_harness PRIVATE ps4gpu_recompiler)
+add_executable(gpu_replay ${GPU}/tools/gpu_replay_main.cpp)
+target_link_libraries(gpu_replay PRIVATE ps4gpu "-framework Foundation" "-framework CoreFoundation"
+    "-framework QuartzCore" "-framework Metal")
+add_executable(ps4gpu_seam_test ${GPU}/tools/ps4gpu_seam_test.cpp)
+target_link_libraries(ps4gpu_seam_test PRIVATE ps4gpu "-framework Foundation"
+    "-framework QuartzCore" "-framework Metal")

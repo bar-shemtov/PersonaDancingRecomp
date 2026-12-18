@@ -1,0 +1,3 @@
+runtime/boot/*.patch -whitespace
+runtime/gpu/shadps4/*.patch -whitespace
+runtime/gpu/kosmickrisp/*.patch -whitespace

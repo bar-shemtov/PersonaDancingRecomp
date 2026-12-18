@@ -1,0 +1,122 @@
+# Release process
+
+The shared artifact is the game-free macOS app (decision
+[0010](../decisions/0010-distribution-without-game-code.md)). It contains no game code, data, title or
+artwork; each user builds the game from their own files on first launch. GitHub Actions builds and
+publishes it; the same steps also run by hand.
+
+## What a release contains
+
+Only these files, built on a runner that has no game files at all:
+
+| File | What it is |
+| --- | --- |
+| `PersonaDancingRecomp-<version>[-<label>].zip` | the launcher app from `tools/package_macos_app.py --release`: the translator, `recomp-builder`, the runtime sources, the prebuilt game-independent libraries for macOS and iPhoneOS (so the app can build the user's personal IPA) and the license texts |
+| `LICENSE`, `THIRD_PARTY_NOTICES.md` | the project license (GPL-2.0-only) and the third-party notices |
+| `package.json`, `bundle-scan.json` | packaging record (revisions, pins, hashes, sizes) and the no-game-content scan |
+| `SHA256SUMS.txt` | SHA-256 of every file above (`shasum -a 256 -c SHA256SUMS.txt`) |
+
+Never part of a release: an IPA, anything from `generated/` or `local/`, game files. The packager fails
+when `bundle-scan` finds game-derived content; on the runner the scan has no game folder to compare
+against, so its name, symbol, title-id and game-path checks run (the report says so), and the workflow
+also rejects game-like or IPA file names in the zip.
+
+## Workflows
+
+`.github/workflows/release.yml` (shared setup: `.github/actions/macos-toolchain`):
+
+| Trigger | Result |
+| --- | --- |
+| push to `main` | rolling prerelease `nightly`, titled `Nightly <date> <short sha>`: the previous nightly release and its tag are deleted and recreated at the pushed commit, so its assets are replaced. Zip: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>.zip` |
+| push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z.zip`, marked as the latest release (the tag must have this form) |
+| `workflow_dispatch` | on `main` with `publish` checked: the nightly. On any other ref, or without `publish`: a dry run; the files are only a workflow artifact (`release-files`, kept 14 days) |
+
+The `build` job (macOS runner, `contents: read`) fetches the pinned sources, builds the GPU stacks for
+macOS and iPhoneOS, packages the app and checks it. The `publish` job (Ubuntu, the only job with
+`contents: write`) downloads that artifact and creates the release with `gh` and the workflow's
+`GITHUB_TOKEN`; no other secret is used. A newer push to the same ref cancels a running build
+(concurrency group per ref). The repository variable `NIGHTLY_DISABLED=true` stops the nightly on
+pushes (tags and manual runs still build).
+
+`.github/workflows/ci.yml` runs on every push and pull request (and by hand): the tests that need no game
+files ([testing](testing.md#ci)).
+
+### Why the nightly is a prerelease and the README links to the `nightly` tag
+
+GitHub's `/releases/latest` never resolves to a prerelease. Marking each nightly as a full, latest release
+would make every push to `main` look like a stable release and would replace a versioned release as
+"latest" until the next tag. So the nightly stays a prerelease and the README and the user guide link to
+`/releases/tag/nightly`, which always exists once `main` has been built, and to `/releases` for versioned
+releases. When the first `vX.Y.Z` release is published, `/releases/latest` points at it.
+
+### Runner and toolchain
+
+The build needs Xcode 27.1 or newer (macOS 26+ and iOS 27.1 SDKs), the Homebrew packages of
+`tools/build_ps4gpu.py` (`BREW_PINS`, `MESA_BUILD_BREW`), Go 1.27.1 or newer and Python 3.11 or newer.
+State of the GitHub-hosted images on 2026-10-24 (`actions/runner-images` README and image READMEs):
+
+| Label | OS | Xcode |
+| --- | --- | --- |
+| `macos-26` / `macos-latest` (arm64) | macOS 26.6 | 26.0.1 to 26.6 only (iOS SDK up to 26.5): too old |
+| `xcode-27` (arm64, **preview**) | macOS 27.0.1 | 27.0 (default), 27.1 (`/Applications/Xcode_27.1.app`, build 27A9275), 27.2 beta; iOS SDKs 27.0 to 27.2 |
+
+The workflows therefore use `runs-on: xcode-27` and `sudo xcode-select --switch /Applications/Xcode_27.1.app`.
+The setup action fails at once, naming the installed Xcode versions, when that Xcode is missing or its SDKs are
+older than macOS 26.0 / iOS 27.1. The image's Go toolcache stops at 1.26, so `actions/setup-go` installs Go
+1.27.2; `actions/setup-python` selects Python 3.14. When the preview label changes (for example to a
+`macos-27` image at general availability), set the repository variables instead of editing the workflows:
+
+- `MACOS_RUNNER`: a JSON runner label, for example `"macos-27"` or `["self-hosted","macOS","ARM64"]`;
+- `XCODE_APP`: the Xcode to select, for example `/Applications/Xcode.app`.
+
+A self-hosted Mac must be Apple silicon with Homebrew in `/opt/homebrew`; the job installs the Homebrew
+packages there. Pull requests never use it: `ci.yml` runs `pull_request` events on the GitHub-hosted
+`xcode-27` label whatever `MACOS_RUNNER` says (update that literal when the hosted label changes), and
+`release.yml` has no pull request trigger. Repository setting for the owner to make: Settings > Actions >
+General > "Approval for running fork pull request workflows from contributors" set to "Require approval
+for all external contributors", so no fork workflow runs before a maintainer has read it.
+
+### Pins and caches
+
+Third-party actions are pinned to full commit SHAs (version in a comment). Homebrew cannot install old
+versions, so the job installs the current packages and then checks the library pins (`BREW_PINS`: boost,
+fmt, xxHash, Abseil, robin-map, magic_enum, glslang, vulkan-loader) exactly: their headers and ABI enter
+libps4gpu (a Homebrew rebuild revision such as `1.92.0_1` of a pinned version matches), and a newer
+Homebrew stops the build with the package name until the pins are updated
+deliberately. The Mesa build tools (`MESA_BUILD_BREW`: llvm, spirv-llvm-translator, meson) may drift
+(`--allow-brew-drift`); their versions go into the KosmicKrisp cache key and the GPU stage manifest. On
+2026-10-24 Homebrew had llvm 23.1.4 (pinned 23.1.2).
+
+`tools/ci_cache_keys.py` derives exact cache keys (no fallback to older entries): the pinned sources
+(`references/`, `build/ps4gpu/deps`, the FreeType tarball), the Homebrew downloads, and the two
+KosmicKrisp drivers (key over the Mesa pins, meson options, the iOS patch, the build code, the Xcode build,
+the Mesa build tool versions and Python). A cached driver is reused with `build_ps4gpu.py build
+--kosmickrisp-from` and `build-ios --kosmickrisp-ios-from`; libps4gpu, the static libraries and the
+launcher are built fresh in every run. Go's module and build cache comes from `actions/setup-go`.
+
+Cost: on a private repository GitHub bills macOS minutes at a multiplier (10x in 2026); a release run takes
+tens of minutes, a CI run about ten. `NIGHTLY_DISABLED` and fewer pushes to `main` keep this down.
+
+## Build a release by hand
+
+1. Update the tree: all checks in [testing](testing.md) pass, `THIRD_PARTY_NOTICES.md` matches the
+   pins in `tools/bootstrap.py` and `tools/build_ps4gpu.py`.
+2. Build the inputs: `python3 tools/build_ps4gpu.py build` (macOS libraries) and `build-ios` (iPhoneOS
+   libraries, so the app can build the user's personal IPA).
+3. `python3 tools/package_macos_app.py --release --version X.Y.Z` writes `build/macos-app/`: the app,
+   `PersonaDancingRecomp-X.Y.Z.zip`, `bundle-scan.json` and `package.json`. It builds the game-independent
+   iPhoneOS libatrac9 and FreeType when they are missing; `--release` fails when the iPhoneOS libraries or a
+   license text are missing.
+4. Read `bundle-scan.json`: `ok` must be true and `failures` empty. The scan looks for game-derived
+   file names, translated-code symbols, title ids, game paths and, on a machine with the game folder,
+   64-byte windows of the local executable, modules and guest image.
+
+## Rules
+
+- The app is ad-hoc signed and not notarized; users open it with "Open Anyway"
+  ([troubleshooting](../user/troubleshooting.md)).
+- Source must accompany any distribution: the translator and GPU code are GPL. License texts go
+  into the bundle from `LICENSE` and the pinned sources; the release notes name the commit.
+- Never publish an IPA or any build output from `generated/`: they contain translated game code.
+- Do not create release tags or releases by hand beside the workflow; push a `vX.Y.Z` tag instead.
+- Record versioned release checks in the GitHub pull request and link the release run in the release notes.

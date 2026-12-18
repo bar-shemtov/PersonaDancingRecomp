@@ -1,0 +1,61 @@
+# Shared toolchain setup of the CI and release workflows (docs/dev/release-process.md).
+# Selects the pinned Xcode, fails fast when the runner lacks it or its SDKs, and installs pinned
+# Python and Go. Third-party actions are pinned to full commit SHAs.
+name: macOS toolchain
+description: Select Xcode (macOS 26+ and iOS 27.1+ SDKs), Python and Go for the Persona Dancing Recomp build
+inputs:
+  xcode-app:
+    description: Path of the Xcode to select
+    required: true
+  python-version:
+    description: Python version for actions/setup-python
+    required: true
+  go-version:
+    description: Go version for actions/setup-go (the pinned PS4Recomp go.mod needs 1.27.1 or newer)
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode and check the SDKs
+      shell: bash
+      env:
+        XCODE_APP: ${{ inputs.xcode-app }}
+      run: |
+        set -euo pipefail
+        if [ "$(uname -m)" != arm64 ]; then
+          echo "::error::This build needs an Apple silicon (arm64) runner; this one is $(uname -m)."
+          exit 1
+        fi
+        if [ ! -d "$XCODE_APP" ]; then
+          echo "::error::$XCODE_APP is not installed on this runner. The build needs Xcode 27.1 or newer" \
+               "(iOS 27.1 SDK). Installed: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')." \
+               "Set the repository variable XCODE_APP or MACOS_RUNNER (docs/dev/release-process.md)."
+          exit 1
+        fi
+        sudo xcode-select --switch "$XCODE_APP"
+        xcodebuild -version
+        version_at_least() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+        macos_sdk=$(xcrun --sdk macosx --show-sdk-version)
+        ios_sdk=$(xcrun --sdk iphoneos --show-sdk-version || echo 0)
+        echo "macOS SDK $macos_sdk, iOS SDK $ios_sdk"
+        if ! version_at_least "$macos_sdk" 26.0 || ! version_at_least "$ios_sdk" 27.1; then
+          echo "::error::$XCODE_APP has the macOS $macos_sdk and iOS $ios_sdk SDKs; the build needs" \
+               "macOS 26.0+ (Metal 4) and iOS 27.1+ (tools/ios_build.py MIN_SDK)."
+          exit 1
+        fi
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Set up Go
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache-dependency-path: tools/recomp_builder/go.mod
+    - name: Show tool versions
+      shell: bash
+      run: |
+        sw_vers
+        python3 --version
+        GOTOOLCHAIN=local go version
+        brew --version | head -n1
