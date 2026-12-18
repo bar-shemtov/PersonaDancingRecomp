@@ -17,6 +17,8 @@
 #include "ps4_settings_menu.h"
 #include "ps4_ios_view_area.h"
 #include "ps4_ui_kit.h"
+#include "ps4_ios_touch_pad.h"
+#include "ps4_touch_pad.h"
 
 // ---- stubbed host ----
 
@@ -174,6 +176,10 @@ void ps4_settings_native_set_open(int open) {
 
 void ps4_pad_capture_poll(void) {}
 
+void ps4_pad_set_touch(uint32_t buttons, uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
+    fprintf(stderr, "[preview] touch pad buttons 0x%x sticks %u,%u %u,%u\n", buttons, lx, ly, rx, ry);
+}
+
 int ps4_pad_capture_key(unsigned short key_code, int is_down, int is_repeat) {
     (void)is_repeat;
     if (g_capture_row < 0 || g_capture_device != PS4GPU_CONTROLS_KEYBOARD || !is_down) return 0;
@@ -211,6 +217,8 @@ void ps4_host_pause_set(unsigned reason, int on) {
 @property(nonatomic, strong) UILabel *info;
 @property(nonatomic, strong) UIButton *open;
 @end
+static BOOL argument(NSString *name) { return [NSProcessInfo.processInfo.arguments containsObject:name]; }
+
 @implementation PreviewGameView
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -266,7 +274,15 @@ void ps4_host_pause_set(unsigned reason, int on) {
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    const Ps4IosViewArea a = ps4_ios_view_area(self);
+    Ps4IosViewArea a = ps4_ios_view_area(self);
+    // As the host (ps4_ios_host.m): the on-screen controls go under the picture when there is room.
+    if (argument(@"-PreviewFold") && a.count < PS4_IOS_VIEW_AREA_MAX_REGIONS) {
+        a.regions[a.count] = (Ps4ViewRect){0, a.view.h / 2 - 20, a.view.w, 40};
+        a.kinds[a.count++] = PS4_VIEW_REGION_DIVISION;
+    }
+    const Ps4ViewRect controls = ps4_ios_view_area_controls(&a, ps4_ios_touch_controls_wanted(g_settings.touch_controls),
+                                                            self.safeAreaInsets.bottom);
+    ps4_ios_touch_pad_place(self, controls);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.image.frame = CGRectMake(a.image.x, a.image.y, a.image.w, a.image.h);
@@ -300,7 +316,6 @@ void ps4_host_pause_set(unsigned reason, int on) {
 @end
 
 // The launch arguments that show one screen for a screenshot; each logs what it showed.
-static BOOL argument(NSString *name) { return [NSProcessInfo.processInfo.arguments containsObject:name]; }
 
 static void show_setup(UIViewController *parent) {
     PS4SetupViewController *setup = [[PS4SetupViewController alloc] initWithReason:@"Welcome." start:^{
@@ -341,6 +356,47 @@ static void show_dialog(UIViewController *parent, BOOL text) {
 
 static void later(double seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+}
+
+// A stand-in for a UITouch: the controls ask a finger only where it is.
+@interface PreviewFinger : NSObject
+@property(nonatomic) CGPoint at;
+@end
+@implementation PreviewFinger
+- (CGPoint)locationInView:(UIView *)view {
+    (void)view;
+    return self.at;
+}
+@end
+
+// -PreviewPadPress: Cross, the d-pad's left and the right stick pushed down, held through the controls
+// view's own touch methods (the simulator takes no scripted touches).
+static void press_pad(UIView *game) {
+    for (UIView *view in game.subviews) {
+        if (![NSStringFromClass(view.class) isEqualToString:@"PS4IosTouchPad"] || view.hidden) continue;
+        Ps4TouchPad layout;
+        // The controls end above the home indicator; the view's backdrop goes on below them.
+        ps4_touch_pad_layout(&layout, (float)view.bounds.size.width,
+                             (float)(view.bounds.size.height - game.safeAreaInsets.bottom));
+        const Ps4TouchPadItem *i = layout.item;
+        const CGPoint points[] = {
+            CGPointMake(i[PS4_TP_CROSS].x, i[PS4_TP_CROSS].y),
+            CGPointMake(i[PS4_TP_DPAD].x - i[PS4_TP_DPAD].hw * 0.7, i[PS4_TP_DPAD].y),
+            CGPointMake(i[PS4_TP_RIGHT_STICK].x, i[PS4_TP_RIGHT_STICK].y)};
+        static NSMutableSet *fingers;
+        fingers = [NSMutableSet set];
+        for (int f = 0; f < 3; f++) {
+            PreviewFinger *finger = [PreviewFinger new];
+            finger.at = points[f];
+            [fingers addObject:finger];
+        }
+        [view touchesBegan:fingers withEvent:nil];
+        for (PreviewFinger *finger in fingers)
+            if (CGPointEqualToPoint(finger.at, points[2])) finger.at = CGPointMake(points[2].x, points[2].y + 200);
+        [view touchesMoved:fingers withEvent:nil];
+        return;
+    }
+    fprintf(stderr, "[preview] FAIL no on-screen controls to press\n");
 }
 
 // Holds A on the virtual controller for a moment.
@@ -387,12 +443,20 @@ static void check_covered_dialog(UIViewController *parent) {
     static BOOL once;
     if (!once) {
         once = YES;
+        g_settings.button_icons = argument(@"-PreviewDS4") ? 1 : 0;
+        g_settings.touch_controls = argument(@"-PreviewPad") ? 1 : 2;
+        ps4_ui_set_button_icons(g_settings.button_icons);
+        [self.view setNeedsLayout];
+        if (argument(@"-PreviewPadPress"))
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                press_pad(self.view);
+            });
         if (argument(@"-PreviewSetup")) show_setup(self);
         else if (argument(@"-PreviewProblem")) show_problem(self);
         else if (argument(@"-PreviewDialog")) show_dialog(self, NO);
         else if (argument(@"-PreviewDialogCovered")) check_covered_dialog(self);
         else if (argument(@"-PreviewTextDialog")) show_dialog(self, YES);
-        else if (!argument(@"-PreviewArea")) ps4_ios_settings_present("preview launch");
+        else if (!argument(@"-PreviewArea") && !argument(@"-PreviewPad")) ps4_ios_settings_present("preview launch");
         // -PreviewController: the system's on-screen virtual controller, so that the controller prompts and
         // glyphs show in the simulator. -PreviewFocus: the settings open with the cursor on their third row.
         if (argument(@"-PreviewController") || argument(@"-PreviewDialogCovered")) {
@@ -432,7 +496,9 @@ static void check_covered_dialog(UIViewController *parent) {
             });
     }
 }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return argument(@"-PreviewPad") ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskLandscape;
+}
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 #if PS4_IOS_HAVE_RESERVED_REGIONS

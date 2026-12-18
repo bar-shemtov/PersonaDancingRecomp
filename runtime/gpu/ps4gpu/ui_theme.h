@@ -27,6 +27,10 @@
 #define PS4_UI_AMBER_TEXT 0x8A4B00 /* warnings on light */
 #define PS4_UI_DANGER 0xB00F3A     /* destructive actions on light */
 #define PS4_UI_DANGER_ON_BLUE 0xFFD0D8
+#define PS4_UI_CROSS 0x8FB4FF      /* the DualShock 4 style symbols, on ink */
+#define PS4_UI_CIRCLE 0xFF8088
+#define PS4_UI_SQUARE 0xF3A0DC
+#define PS4_UI_TRIANGLE 0x52DDB5
 #define PS4_UI_PINK 0xFF4FA8       /* mosaic only */
 #define PS4_UI_PURPLE 0x7A4BE0     /* mosaic only */
 #define PS4_UI_LIME 0xB8F03C       /* mosaic only */

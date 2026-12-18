@@ -210,6 +210,8 @@ typedef struct Ps4GpuMenuSettings {
     int anisotropy;       /* 0 = the game's own, 2, 4, 8, 16 */
     int anti_aliasing;    /* 0 = off, 1 = FXAA */
     int pause_button;     /* [display] pauseButton: 0 = auto (touch screens), 1 = on, 2 = off; live */
+    int touch_controls;   /* [display] touchControls (iOS): 0 = auto (no controller), 1 = on, 2 = off; live */
+    int button_icons;     /* [display] buttonIcons (iOS): 0 = the controller's own, 1 = DualShock 4; live */
 } Ps4GpuMenuSettings;
 
 enum {

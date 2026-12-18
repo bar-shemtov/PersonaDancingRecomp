@@ -11,6 +11,7 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 | Surface | Renderer | Follows this document |
 |---|---|---|
 | iOS settings, setup, dialogs, launch errors | UIKit (`ps4_ui_kit.m` in the runtime overlay) | yes |
+| iOS on-screen controls | UIKit (`ps4_ios_touch_pad.m`) | yes |
 | In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`runtime/gpu/ps4gpu/menu.cpp`) | not yet |
 | Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | not yet |
 | macOS launcher | SwiftUI (`apps/macos-launcher`) | not yet |
@@ -41,6 +42,10 @@ pairs in use and that this table matches the header.
 | `AMBER_TEXT` | `#8A4B00` | warnings on light |
 | `DANGER` | `#B00F3A` | destructive actions on light |
 | `DANGER_ON_BLUE` | `#FFD0D8` | destructive actions on blue |
+| `CROSS` | `#8FB4FF` | the cross symbol, on `INK` |
+| `CIRCLE` | `#FF8088` | the circle symbol, on `INK` |
+| `SQUARE` | `#F3A0DC` | the square symbol, on `INK` |
+| `TRIANGLE` | `#52DDB5` | the triangle symbol, on `INK` |
 | `PINK` | `#FF4FA8` | mosaic only |
 | `PURPLE` | `#7A4BE0` | mosaic only |
 | `LIME` | `#B8F03C` | mosaic only |
@@ -64,8 +69,13 @@ pairs in use and that this table matches the header.
 - **Button**: primary is amber with `INK` text. Selected: an inverted box with an amber outline and a
   sparkle. One primary button per screen.
 - **Dialogue box**: `PAPER` with a slanted blue name tag holding the title, over a dimmed screen.
-- **Prompt bar**: one white pill per action, with the connected controller's own button symbols. Shown
-  only while a controller is connected; lists only actions that work on that screen.
+- **Prompt bar**: one white pill per action, with the connected controller's own button symbols, or the
+  DualShock 4 pictures when the player chooses them. Shown only while a controller is connected; lists only
+  actions that work on that screen.
+- **DualShock 4 pictures**: an `INK` plate with a light rim; the cross, circle, square and triangle in their
+  own colour; L1, L2, R1, R2 as named pills. Drawn in code, without logos.
+- **On-screen controls**: those pictures under the game picture, on the backdrop without a mosaic. A press
+  shrinks the button and lights an amber glow; the d-pad lights the pressed arm; a stick's cap moves.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.

@@ -22,6 +22,8 @@ PAIRS = [
     *((text, ground) for text in ("ROW", "INK", "INK_SOFT", "DANGER", "AMBER_TEXT") for ground in ("WHITE", "PAPER")),
     # primary buttons and selected segments
     ("INK", "ORANGE"),
+    # the button symbols
+    ("CROSS", "INK"), ("CIRCLE", "INK"), ("SQUARE", "INK"), ("TRIANGLE", "INK"),
 ]
 
 
