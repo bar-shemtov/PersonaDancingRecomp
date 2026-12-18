@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <string>
 
+#include "ui_theme.h"
+
 namespace Ps4Gpu {
 
 class PerfOverlay {
@@ -148,8 +150,9 @@ private:
     struct Rgb {
         uint8_t r, g, b;
     };
-    static constexpr Rgb Background{16, 16, 16};
-    static constexpr Rgb Foreground{235, 235, 235};
+    // PS4_UI_INK and PS4_UI_WHITE (ui_theme.h, docs/dev/ui-design.md).
+    static constexpr Rgb Background{PS4_UI_INK >> 16 & 255, PS4_UI_INK >> 8 & 255, PS4_UI_INK & 255};
+    static constexpr Rgb Foreground{PS4_UI_WHITE >> 16 & 255, PS4_UI_WHITE >> 8 & 255, PS4_UI_WHITE & 255};
 
     static void Put(uint8_t* pixel, Rgb color, bool bgra) {
         pixel[0] = bgra ? color.b : color.r;
