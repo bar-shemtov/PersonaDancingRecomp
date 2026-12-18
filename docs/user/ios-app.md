@@ -53,5 +53,13 @@ The app supports iPhone Duo: opening or closing the device moves the game to the
 it while it keeps running; the picture stays clear of the camera and, when the device is partly folded, of
 the fold. When the fold runs down the middle of the picture, the pause button moves just to its right.
 A finger that stays on the screen while you fold or rotate keeps what it was doing. The inner display ignores the app's landscape-only setting, so the game can appear in portrait
-there, letterboxed. The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
+there, letterboxed.
+
+**Holding it upright or in tabletop posture.** The picture moves to the top and PlayStation-style controls
+appear under it: d-pad, the four face buttons, L1, L2, R1, R2, both sticks, Options and the touch pad. With
+the default "Automatic" they appear only while no controller is connected ("Touch Controls" in the settings
+also offers "Always" and "Off"). "Button Icons" set to "DualShock 4" shows PlayStation buttons in the app's
+own prompts whatever controller is connected.
+
+The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
 Not yet checked on a real iPhone Duo; details for developers: [iOS app internals](../dev/ios-app-internals.md).

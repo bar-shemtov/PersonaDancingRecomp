@@ -30,6 +30,14 @@ running. Sources: Apple's tech talk "Prepare your app for iPhone Duo"
   to it from then on (`core/ps4_game_mouse.c`), so a fold, rotation or resize is no scratch, slide, drag or
   lost tap. A 180 degree rotation that leaves the image rectangle unchanged is not detected. A touch the
   system cancels lifts only that finger.
+- Upright (a view taller than wide) and in the tabletop posture the picture moves to the top or above the
+  fold and on-screen DualShock 4 style controls go under it (`ps4_view_controls_split`, needing 260 pt of
+  height; `modules/libScePad/ps4_touch_pad.h` for positions and fingers; `ps4_ios_touch_pad.m` for the view).
+  They feed the same pad state as a controller (`ps4_pad_set_touch`); a tap or stick flick shorter than the
+  time between two pad reads is still seen once. Automatic mode hides them while a controller is connected.
+  Touches on them never reach the game view, so two resting thumbs do not open the settings. Seen only in the
+  iPad simulator (upright, and with a made-up fold); presses went through the view's touch methods, not
+  real fingers. Latency and multi-finger play are unmeasured.
 - Apple documents that the inner display ignores the app's landscape-only orientation setting, so the game
   can appear in portrait there, letterboxed. The settings screen is a system sheet.
 - Checked in the iPhone Duo simulator (Xcode 27.1, iOS 27.1) with the settings preview
@@ -39,8 +47,7 @@ running. Sources: Apple's tech talk "Prepare your app for iPhone Duo"
   display (covered by `tests/runtime/view_area_test.py` only). Held fingers across layout changes and the
   moved pause button are covered by `tests/runtime/game_mouse_test.py` only. An Xcode 27.2 build was installed on a Duo. On-device rendering and folding remain unverified.
 
-Known gaps: in the tabletop posture the lower half takes no touch input, so play uses the targets on the
-upright half. A controller that disconnects during a song does not pause the game; input falls back to
+Known gaps: A controller that disconnects during a song does not pause the game; input falls back to
 touch and keyboard. The cost of relayout while the hinge moves has not been measured on hardware.
 
 ## Native screens
