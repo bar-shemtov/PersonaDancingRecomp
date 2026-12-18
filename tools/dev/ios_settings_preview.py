@@ -15,6 +15,8 @@ Behind the settings the preview shows the game view's image area as the iOS host
 (ps4_ios_view_area.h: the 16:9 image kept out of reserved regions such as a camera or the fold of a
 partially folded iPhone Duo) and logs it to stderr on every change. Launched with the argument
 -PreviewArea it does not open the settings at launch.
+With -PreviewControllerChange it posts a synthetic controller connect notification two seconds after
+launch, so the open settings screen's refresh shows in the log.
 """
 import argparse
 from pathlib import Path

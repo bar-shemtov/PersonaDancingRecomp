@@ -6,6 +6,7 @@
 // dark mode can be checked without a device. It does not check that a change reaches the game or
 // config.toml: that path is the shared host code (ps4_settings_apply), checked on a device.
 #import <UIKit/UIKit.h>
+#import <GameController/GameController.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -328,6 +329,12 @@ void ps4_ios_copy_folder(NSURL *source, NSString *target, BOOL merge, BOOL (^can
         once = YES;
         if (![NSProcessInfo.processInfo.arguments containsObject:@"-PreviewArea"])
             ps4_ios_settings_present("preview launch");
+        // -PreviewControllerChange: a synthetic controller connect notification while the screen is open
+        // (the simulator has no controller of its own); the screen logs it and rebuilds its page.
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"-PreviewControllerChange"])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidConnectNotification object:nil];
+            });
     }
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
