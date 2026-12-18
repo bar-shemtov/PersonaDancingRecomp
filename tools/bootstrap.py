@@ -46,6 +46,7 @@ REFS = ROOT / "references"
 TRANSLATOR_DIR = ROOT / "local/ps4recomp-full"
 OVERLAY = ROOT / "runtime/boot/p3d-boot.patch"
 MIN_SDK = (26, 0)  # Metal 4 (KosmicKrisp): macOS 26 and iOS 26 SDKs
+MIN_IOS_SDK = (27, 1)  # iOS builds: the same floor as ios_build.MIN_SDK
 MIN_PYTHON = (3, 11)
 MIN_CMAKE = (3, 24)  # runtime/gpu/CMakeLists.txt
 
@@ -326,6 +327,20 @@ def brew_versions(names):
     return found
 
 
+def check_sdk(sdk, floor, reason, needed):
+    """One Apple SDK against its floor. A missing or old SDK that nothing asked for is information only."""
+    out = run(["xcrun", "--sdk", sdk, "--show-sdk-version"])
+    sdk_version = version_tuple(out.stdout)
+    if out.returncode != 0 or sdk_version is None:
+        note(MISSING if needed else INFO, "xcode", f"{sdk} SDK", "not available",
+             "install a current Xcode (the iOS platform from Xcode > Settings > Components)")
+    elif sdk_version < floor:
+        note(MISSING if needed else INFO, "xcode", f"{sdk} SDK",
+             f"{out.stdout.strip()}; needs >= {floor[0]}.{floor[1]} ({reason})", "update Xcode")
+    else:
+        note(OK, "xcode", f"{sdk} SDK", out.stdout.strip())
+
+
 def check_toolchain(args):
     machine = platform.machine()
     note(OK if machine == "arm64" else MISSING, "host", "Apple Silicon (arm64)", machine,
@@ -349,17 +364,8 @@ def check_toolchain(args):
              f"{dev.stdout.strip()} ({text})",
              "full Xcode is needed for the iOS SDK, signing and the Metal toolchain; for macOS only, "
              "the Command Line Tools may be enough: xcode-select --install")
-    for sdk, needed in (("macosx", True), ("iphoneos", args.ios)):
-        out = run(["xcrun", "--sdk", sdk, "--show-sdk-version"])
-        sdk_version = version_tuple(out.stdout)
-        if out.returncode != 0 or sdk_version is None:
-            note(MISSING if needed else INFO, "xcode", f"{sdk} SDK", "not available",
-                 "install a current Xcode (the iOS platform from Xcode > Settings > Components)")
-        elif sdk_version < MIN_SDK:
-            note(MISSING, "xcode", f"{sdk} SDK", f"{out.stdout.strip()}; needs >= {MIN_SDK[0]}.{MIN_SDK[1]} (Metal 4)",
-                 "update Xcode")
-        else:
-            note(OK, "xcode", f"{sdk} SDK", out.stdout.strip())
+    check_sdk("macosx", MIN_SDK, "Metal 4", True)
+    check_sdk("iphoneos", MIN_IOS_SDK, "iPhone Duo; tools/ios_build.py refuses an older one", args.ios)
     tool("xcode", "clang", "install Xcode or the Command Line Tools", via_xcrun=True)
     for name in ("libtool", "lipo", "otool", "nm"):
         tool("xcode", name, "install Xcode or the Command Line Tools", version_args=None, via_xcrun=True)

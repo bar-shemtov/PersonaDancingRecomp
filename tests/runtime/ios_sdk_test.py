@@ -12,7 +12,21 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+import bootstrap  # noqa: E402
 import ios_build  # noqa: E402
+
+
+def bootstrap_status(version: str, needed: bool) -> str:
+    """What `bootstrap.py --check` reports for an iPhoneOS SDK of this version."""
+    notes = []
+    real_run, real_note = bootstrap.run, bootstrap.note
+    bootstrap.run = lambda command, **_: subprocess.CompletedProcess(command, 0, version + "\n", "")
+    bootstrap.note = lambda status, *_: notes.append(status)
+    try:
+        bootstrap.check_sdk("iphoneos", bootstrap.MIN_IOS_SDK, "test", needed)
+    finally:
+        bootstrap.run, bootstrap.note = real_run, real_note
+    return notes[0]
 
 
 def rejected(path: Path, needle: str) -> bool:
@@ -33,6 +47,13 @@ def main() -> int:
         nonlocal failures
         print(("PASS " if ok else "FAIL ") + name)
         failures += not ok
+
+    check("bootstrap and ios_build have the same iOS SDK floor",
+          bootstrap.MIN_IOS_SDK == ios_build.version_tuple(ios_build.MIN_SDK)[:2])
+    for version, ok in (("26.0", False), ("26.4", False), ("27.0", False), ("27.1", True), ("27.2", True), ("28.0", True)):
+        check(f"bootstrap --check --ios with SDK {version}: {'accepted' if ok else 'missing'}",
+              bootstrap_status(version, True) == (bootstrap.OK if ok else bootstrap.MISSING))
+    check("an old iOS SDK does not fail a macOS-only check", bootstrap_status("27.0", False) == bootstrap.INFO)
 
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
