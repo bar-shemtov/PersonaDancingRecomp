@@ -39,8 +39,9 @@ macOS and iPhoneOS, packages the app and checks it. The `publish` job (Ubuntu, t
 (concurrency group per ref). The repository variable `NIGHTLY_DISABLED=true` stops nightly and dry-run branch builds on
 pushes (tags and manual runs still build).
 
-`.github/workflows/ci.yml` runs on every push and pull request (and by hand): the tests that need no game
-files ([testing](testing.md#ci)).
+The [game-free CI checks](testing.md#ci) run on pull requests, pushes to `main` and
+manual dispatch. A push to a `ci/release-*` branch still triggers a separate packaging
+dry run, even before a pull request opens.
 
 ### Why the nightly is a prerelease and the README links to the `nightly` tag
 
