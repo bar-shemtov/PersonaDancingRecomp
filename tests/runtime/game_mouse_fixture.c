@@ -13,6 +13,7 @@
 #include "ps4_game_mouse.h"
 #include "ps4_p3d_menu_mouse.h"
 #include "menu_gesture.h"
+#include "ps4_view_area.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -2503,6 +2504,128 @@ static uint32_t play_pad(void) {
     return pad;
 }
 
+// Fingers that stay down while the image moves under them (iPhone Duo folded or opened, a rotation): no jump.
+static void finger_at(uintptr_t id, int phase, float vx, float vy, float vw, float vh) {
+    ps4_game_touch_event(id, phase, vx / vw, vy / vh, vw, vh);
+}
+static void pointer_at(int phase, float vx, float vy, float vw, float vh) {
+    ps4_game_mouse_host_touch(phase, vx / vw, vy / vh, vw, vh);
+}
+static void relayout_checks(void) {
+    char why[200];
+    Ps4GameTouchPoint t[PS4_GAME_TOUCH_MAX];
+    ps4_game_mouse_reset_for_test();
+    g_config.effective.game_mouse = 1;
+    work_setup();
+    advance_ms(1000);
+    ps4_game_mouse_set_image_area(0.f, 0.f, 1.f, 1.f);
+    play_pad();
+    // iPhone Duo open and flat (951x669 pt): a thumb holds Circle.
+    float nx, ny;
+    ps4_game_mouse_unmap(896.f, 270.f, 951.f, 669.f, &nx, &ny);
+    const float vx = nx * 951.f, vy = ny * 669.f;
+    finger_at(1, PS4_GAME_TOUCH_BEGAN, vx, vy, 951.f, 669.f);
+    uint32_t pad = play_pad();
+    // Tabletop: the image goes above the fold. The thumb has not moved on the glass.
+    ps4_game_mouse_set_image_area(0.f, 0.f, 1.f, 314.5f / 669.f);
+    finger_at(1, PS4_GAME_TOUCH_MOVED, vx, vy, 951.f, 669.f);
+    uint32_t pad2 = play_pad();
+    int scratch = g_scratch_option;
+    snprintf(why, sizeof(why), "0x%x then 0x%x, scratch %d", pad, pad2, scratch);
+    check("relayout: a held note stays held, no scratch and no slide", pad == 0x10 && pad2 == 0x10 && !scratch, why);
+    // Closed: another view size. UIKit reports the same contact somewhere else in the new view.
+    ps4_game_mouse_set_image_area(0.f, 82.f / 466.f, 1.f, 384.f / 466.f);
+    finger_at(1, PS4_GAME_TOUCH_MOVED, 610.f, 300.f, 678.f, 466.f);
+    pad2 = play_pad();
+    ps4_game_touch_snapshot(t);
+    int slot = -1;
+    for (int i = 0; i < PS4_GAME_TOUCH_MAX; i++)
+        if (t[i].down) slot = i;
+    snprintf(why, sizeof(why), "pad 0x%x, finger (%g, %g) travel %g", pad2, slot < 0 ? 0.f : (double)t[slot].x,
+             slot < 0 ? 0.f : (double)t[slot].y, slot < 0 ? 0.f : (double)t[slot].travel);
+    check("relayout: a view of another size keeps the finger's layout position",
+          pad2 == 0x10 && slot >= 0 && near(t[slot].x, 896.f) && near(t[slot].y, 270.f) && t[slot].travel < 0.5f &&
+              !g_scratch_option,
+          why);
+    // Movement after that counts again, from there: 678/960 pt per layout unit.
+    finger_at(1, PS4_GAME_TOUCH_MOVED, 610.f - 40.f * 678.f / 960.f, 300.f, 678.f, 466.f);
+    play_pad();
+    ps4_game_touch_snapshot(t);
+    snprintf(why, sizeof(why), "finger x %g, scratch %d", slot < 0 ? 0.f : (double)t[slot].x, g_scratch_option);
+    check("relayout: later movement is the finger's own (40 units, a swipe)",
+          slot >= 0 && fabsf(t[slot].x - 856.f) < 0.1f && g_scratch_option, why);
+    finger_at(1, PS4_GAME_TOUCH_ENDED, 610.f - 40.f * 678.f / 960.f, 300.f, 678.f, 466.f);
+    play_pad();
+    // A new finger maps through the new layout with no offset.
+    play_finger_in(2, PS4_GAME_TOUCH_BEGAN, 64.f, 270.f, 678.f, 466.f);
+    pad = play_pad();
+    snprintf(why, sizeof(why), "0x%x", pad);
+    check("relayout: a new finger uses the new layout (Left)", pad == 0x2, why);
+    play_finger_in(2, PS4_GAME_TOUCH_ENDED, 64.f, 270.f, 678.f, 466.f);
+    play_pad();
+
+    // The menu pointer: a finger resting through a relayout is still a tap where it went down.
+    static Ps4GameMouseSite site = PS4_GAME_MOUSE_SITE("relayout");
+    Ps4GameMouseFrame f;
+    ps4_game_mouse_reset_for_test();
+    ps4_game_mouse_set_image_area(0.f, 0.f, 1.f, 1.f);
+    ps4_game_mouse_poll(&site, &f);
+    ps4_game_mouse_unmap(300.f, 200.f, 951.f, 669.f, &nx, &ny);
+    pointer_at(PS4_GAME_TOUCH_BEGAN, nx * 951.f, ny * 669.f, 951.f, 669.f);
+    ps4_game_mouse_set_image_area(0.f, 0.f, 1.f, 314.5f / 669.f);
+    pointer_at(PS4_GAME_TOUCH_ENDED, nx * 951.f, ny * 669.f, 951.f, 669.f);
+    advance_ms(16);
+    ps4_game_mouse_poll(&site, &f);
+    snprintf(why, sizeof(why), "pressed %d at (%g, %g) drag %g %g", f.pressed, (double)f.press_x, (double)f.press_y,
+             (double)f.drag_dx, (double)f.drag_dy);
+    check("relayout: a resting finger is a tap where it went down, not a drag",
+          f.pressed && near(f.press_x, 300.f) && near(f.press_y, 200.f) && f.drag_dy == 0.f, why);
+
+    // The pause button beside the fold (book posture: the fold covers 456..496 of 951 pt).
+    const Ps4ViewRect image = {0.f, 67.f, 951.f, 951.f * 9.f / 16.f};
+    const Ps4ViewRect fold = {456.f, 0.f, 40.f, 669.f};
+    const Ps4ViewRegionKind kind = PS4_VIEW_REGION_DIVISION;
+    float from = 0.f, to = 0.f;
+    const int found = ps4_view_fold_span(image, &fold, &kind, 1, PS4GPU_PAUSE_HIT_Y1 / 540.f, &from, &to);
+    const float shift = ps4gpu_pause_button_shift_for_fold(from * 960.f, to * 960.f);
+    snprintf(why, sizeof(why), "found %d, %g..%g, shift %g", found, (double)from * 960, (double)to * 960, (double)shift);
+    check("fold: the pause button moves right of the book posture's fold",
+          found && shift > 0.f && near(PS4GPU_PAUSE_HIT_X0 + shift, to * 960.f), why);
+    const Ps4ViewRect level = {0.f, 455.5f, 669.f, 40.f}; // tabletop: a horizontal fold
+    check("fold: a horizontal fold, no fold and a fold beside the button move nothing",
+          !ps4_view_fold_span(image, &level, &kind, 1, 1.f, &from, &to) &&
+              !ps4_view_fold_span(image, &fold, &kind, 0, 1.f, &from, &to) &&
+              ps4gpu_pause_button_shift_for_fold(530.f, 570.f) == 0.f &&
+              ps4gpu_pause_button_shift_for_fold(390.f, 430.f) == 0.f &&
+              ps4gpu_pause_button_shift_for_fold(10.f, 5.f) == 0.f,
+          "");
+    check("fold: left when that is clearly shorter; nothing when neither side fits",
+          ps4gpu_pause_button_shift_for_fold(515.f, 555.f) == -15.f &&
+              ps4gpu_pause_button_shift_for_fold(0.f, 960.f) == 0.f,
+          "");
+    ps4_game_mouse_reset_for_test();
+    ps4_game_mouse_set_image_area(0.f, 0.f, 1.f, 1.f);
+    g_config.effective.pause_button = PS4_PAUSE_BUTTON_ON;
+    work_setup();
+    advance_ms(1000);
+    play_pad();
+    ps4_game_mouse_set_pause_shift(shift);
+    play_pad();
+    snprintf(why, sizeof(why), "old centre %d, new centre %d", p3d_pause_button_at(480.f, 20.f),
+             p3d_pause_button_at(480.f + shift, 20.f));
+    check("fold: the hit rectangle moves with the button",
+          !p3d_pause_button_at(PS4GPU_PAUSE_HIT_X0 + 1.f, 20.f) && p3d_pause_button_at(480.f + shift, 20.f), why);
+    play_finger(3, PS4_GAME_TOUCH_BEGAN, 480.f + shift, 20.f);
+    play_pad();
+    play_finger(3, PS4_GAME_TOUCH_ENDED, 480.f + shift, 20.f);
+    pad = play_pad();
+    snprintf(why, sizeof(why), "0x%x", pad);
+    check("fold: a tap on the moved button is OPTIONS", pad == 0x4000, why); // OPTIONS, the game's own bit
+    ps4_game_mouse_set_pause_shift(0.f);
+    g_config.effective.pause_button = PS4_PAUSE_BUTTON_AUTO;
+    advance_ms(1000);
+}
+
 // The hold used by the menu's L3+R3 chord (menu.cpp ps4gpu_menu_pad): fires once after 1 s held, a
 // release resets it (a short press does nothing), a cancel waits for a release.
 static void hold_checks(void) {
@@ -3107,6 +3230,7 @@ int main(void) {
     touch_step_checks();
     menus2_checks();
     play_checks();
+    relayout_checks();
     hold_checks();
     pause_button_checks();
     touch_draw_checks(); // its final case disables the song list's draw offset for the rest of the process
