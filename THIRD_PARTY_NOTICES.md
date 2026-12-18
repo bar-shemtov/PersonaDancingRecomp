@@ -39,10 +39,10 @@ How third-party code reaches you:
 | **half** (IEEE half-precision) | https://github.com/ROCm/half | `1ddada225144cac0de8f6b5c0dd9acffd99a2e68` | MIT, Copyright (c) 2012-2017 Christian Rau (`LICENSE.txt`) | Header-only, used by video_core | none |
 | **stb_image / stb_image_write** | shadPS4 `externals/stb` | as shadPS4 | MIT or public domain, Sean Barrett | Header-only | none |
 | **renderdoc_app.h** | shadPS4 `externals/renderdoc` | as shadPS4 | MIT, Copyright (c) 2019-2024 Baldur Karlsson | Header-only | none |
-| **{fmt}** | https://github.com/fmtlib/fmt | macOS: Homebrew `fmt` 12.2.0; iOS: tag 12.2.0, commit `1be298e1bd68957e4cd352e1f676f00e07dcfb57` | MIT with the binary-embedding exception (`LICENSE`) | Linked (dylib on macOS, static on iOS) | none |
+| **{fmt}** | https://github.com/fmtlib/fmt | macOS: Homebrew `fmt` 12.2.1; iOS: tag 12.2.1, commit `208219daff58f2a7438f6931cc2ddc358acf33ef` | MIT with the binary-embedding exception (`LICENSE`) | Linked (dylib on macOS, static on iOS) | none |
 | **xxHash** | https://github.com/Cyan4973/xxHash | macOS: Homebrew `xxhash` 0.8.4; iOS: v0.8.4, commit `c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0` | BSD-2-Clause for the library (`LICENSE`) | Linked | none |
 | **Abseil** | https://github.com/abseil/abseil-cpp | macOS: Homebrew `abseil` 20260817.0; iOS: commit `2065f4ded0558c6f89fee67c8e5228feb4eb960e` | Apache-2.0 (`LICENSE`) | Linked (hash tables) | none |
-| **Boost**, **robin-map**, **magic_enum** | Homebrew `boost` 1.92.0, `robin-map` 1.4.1, `magic_enum` 0.9.8 | as listed | BSL-1.0; MIT; MIT | Header-only | none |
+| **Boost**, **robin-map**, **magic_enum** | Homebrew `boost` 1.92.0, `robin-map` 1.4.1, `magic_enum` 0.10.0 | as listed | BSL-1.0; MIT; MIT | Header-only | none |
 | **FreeType** | macOS: Homebrew `freetype` 2.14.3; iOS: https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz | SHA-256 `36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f` | FreeType License (FTL) or GPL-2.0 | Linked for the runtime's `libSceFreeType` emulation. FTL requires the credit line below in the documentation of a binary distribution. | none |
 | **LibAtrac9** (shadps4-emu fork) | https://github.com/shadps4-emu/ext-LibAtrac9 | `946e05a9212976626a9f5e52f29c0a7202871f29` (PS4Recomp submodule) | MIT, Copyright (c) 2018 Alex Barney | ATRAC9 audio decoder, compiled to `libatrac9.a` | `libSceAjm` in the overlay uses it |
 | **minimp3** | https://github.com/lieff/minimp3 | `ea99364f61c14656440e8d77e9c233ccf3124633` (PS4Recomp submodule) | CC0-1.0 | Header-only MP3 decoder in the runtime include path | none |
@@ -58,7 +58,7 @@ FreeType credit (FTL, section 3 of the license): *Portions of this software are 
 | --- | --- | --- | --- | --- |
 | Go (`x/arch` vendored in PS4Recomp) | https://go.dev, `golang.org/x/arch` v0.31.0 | `references/PS4Recomp/vendor` | BSD-3-Clause, Copyright 2015 The Go Authors | x86 decoder inside the translator |
 | SPIRV-Cross | https://github.com/khronosgroup/spirv-cross | `aa217aeb6c9f0ace7a0ab233b28807edf45eb165` (PS4Recomp submodule) | Apache-2.0 (CC0/other texts in `LICENSES/`) | Referenced by the translator for the Metal-compute path; not linked in the default shadPS4 build |
-| glslang (Homebrew 16.6.0; shadPS4 pins `ba16404`) | https://github.com/KhronosGroup/glslang | Homebrew | BSD-3-Clause and others (Homebrew lists GPL-3.0-or-later components in the package, none of it linked) | `glslangValidator` compiles host shaders to SPIR-V |
+| glslang (Homebrew 16.7.0; shadPS4 pins `ba16404`) | https://github.com/KhronosGroup/glslang | Homebrew | BSD-3-Clause and others (Homebrew lists GPL-3.0-or-later components in the package, none of it linked) | `glslangValidator` compiles host shaders to SPIR-V |
 | LLVM 23.1.2, SPIRV-LLVM-Translator 23.1.2, Meson 1.12.1, CMake, Ninja, Python build modules mako 1.4.3 / packaging 26.3 / PyYAML 6.0.3 | Homebrew / PyPI | pinned in `tools/build_ps4gpu.py` | Apache-2.0 with LLVM exception; Apache-2.0; MIT; BSD/Apache | Building Mesa's code generators and KosmicKrisp |
 | wshobson/agents `binary-analysis-patterns` skill | https://github.com/wshobson/agents | `46891e7e60da0e52baf1050b7b6391b64e84c6d9` | MIT (`.opencode/skills/binary-analysis-patterns/LICENSE`) | Agent guidance text only, imported verbatim |
 

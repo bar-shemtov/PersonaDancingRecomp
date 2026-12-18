@@ -73,7 +73,7 @@ stay macOS programs. Differences from the macOS build:
 
 | Part | macOS | iPhoneOS |
 | --- | --- | --- |
-| fmt, xxHash, Abseil | Homebrew dylibs | static libraries built from the same versions' sources (`IOS_GIT_DEPS` in the tool: fmt `1be298e`, xxHash `c87183a`, abseil-cpp `2065f4d`), merged into `libps4gpu_bundle.a` |
+| fmt, xxHash, Abseil | Homebrew dylibs | static libraries built from the same versions' sources (`IOS_GIT_DEPS` in the tool: fmt `208219d`, xxHash `c87183a`, abseil-cpp `2065f4d`), merged into `libps4gpu_bundle.a` |
 | boost, robin-map, magic_enum | Homebrew headers | the same header directories, linked into `build/ps4gpu-ios/deps-prefix/include`; Homebrew's include directory is not on the include path |
 | Build-machine tools | built by CMake | `glslangValidator` from Homebrew, imgui's font converter built for the Mac by the tool |
 | KosmicKrisp | Mesa `b628375` | the same Mesa exported to `build/ios/kosmickrisp/mesa-b628375` plus `kosmickrisp/b628375-ios.patch` (two files), the same meson options, a generated cross file for `arm64-apple-ios26.0`; Mesa's build-machine compilers (`mesa_clc`, `vtn_bindgen2`, `kk_clc`) come from `--kosmickrisp-tools DIR` or are built first |

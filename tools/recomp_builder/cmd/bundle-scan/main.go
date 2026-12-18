@@ -47,7 +47,7 @@ var (
 	gamePaths = regexp.MustCompile(`local/p3d|local/p5d|intake-[0-9]|extracted/CUSA|generated/p3d|generated/ios|game-files/`)
 	// A user's home folder or the checkout in a shared package is an error (the libraries are built with
 	// -ffile-prefix-map, so none should remain); Homebrew's prefix names no user and is a warning.
-	privacy    = regexp.MustCompile(`/Users/[A-Za-z0-9._-]+|PersonaDancing-recomp/`)
+	privacy    = regexp.MustCompile(`/Users/[A-Za-z0-9._-]+|PersonaDancing(?:-recomp|Recomp)/`)
 	homebrew   = regexp.MustCompile(`/opt/homebrew`)
 	translated = regexp.MustCompile(`^_?(fn_0x[0-9a-f]+|recomp_register_guest_modules|ps4_guest_main|recomp_module_exports_[0-9]+|recomp_module_init_[0-9]+|recomp_dispatch)$`)
 	// Project source and notices, the same text as in the public repository; they name the game the

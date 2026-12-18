@@ -12,7 +12,7 @@ name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/release-*']  # release validation branches only build the dry-run artifact
     tags: ['v*']
   workflow_dispatch:
     inputs:

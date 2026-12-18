@@ -56,8 +56,8 @@ KOSMICKRISP = ("mesa-kosmickrisp", "https://github.com/shadexternals/mesa-kosmic
                "af7dd0a35c071cecbfff32662675641d19e8e4db")
 MESA = ("https://github.com/shadexternals/mesa.git", "b628375fb1fd99476bfbaaa0532deb6fe3a6870e")
 MESA_VERSION_TAG = b"git-b628375fb1"
-BREW_PINS = {"boost": "1.92.0", "fmt": "12.2.0", "xxhash": "0.8.4", "abseil": "20260817.0",
-             "robin-map": "1.4.1", "magic_enum": "0.9.8", "glslang": "16.6.0",
+BREW_PINS = {"boost": "1.92.0", "fmt": "12.2.1", "xxhash": "0.8.4", "abseil": "20260817.0",
+             "robin-map": "1.4.1", "magic_enum": "0.10.0", "glslang": "16.7.0",
              "vulkan-loader": "1.4.363.0"}
 MESA_BUILD_BREW = {"llvm": "23.1.2", "spirv-llvm-translator": "23.1.2", "meson": "1.12.1"}
 MESA_PY = {"mako": "1.4.3", "packaging": "26.3", "PyYAML": "6.0.3"}
@@ -72,7 +72,7 @@ IOS_STAGE = IOS_OUT / "stage"
 IOS_MIN_OS = "26.0"  # Metal 4 (KosmicKrisp)
 IOS_TARGET = f"arm64-apple-ios{IOS_MIN_OS}"
 IOS_GIT_DEPS = {
-    "fmt": ("https://github.com/fmtlib/fmt.git", "1be298e1bd68957e4cd352e1f676f00e07dcfb57"),  # 12.2.0
+    "fmt": ("https://github.com/fmtlib/fmt.git", "208219daff58f2a7438f6931cc2ddc358acf33ef"),  # 12.2.1
     "xxHash": ("https://github.com/Cyan4973/xxHash.git",
                "c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0"),  # v0.8.4
     "abseil-cpp": ("https://github.com/abseil/abseil-cpp.git",

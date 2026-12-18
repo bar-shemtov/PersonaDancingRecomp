@@ -28,6 +28,7 @@ also rejects game-like or IPA file names in the zip.
 | Trigger | Result |
 | --- | --- |
 | push to `main` | rolling prerelease `nightly`, titled `Nightly <date> <short sha>`: the previous nightly release and its tag are deleted and recreated at the pushed commit, so its assets are replaced. Zip: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>.zip` |
+| push to `ci/release-*` | dry run for packaging changes, with no publish step. Only the workflow artifact is produced. |
 | push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z.zip`, marked as the latest release (the tag must have this form) |
 | `workflow_dispatch` | on `main` with `publish` checked: the nightly. On any other ref, or without `publish`: a dry run; the files are only a workflow artifact (`release-files`, kept 14 days) |
 
@@ -35,7 +36,7 @@ The `build` job (macOS runner, `contents: read`) fetches the pinned sources, bui
 macOS and iPhoneOS, packages the app and checks it. The `publish` job (Ubuntu, the only job with
 `contents: write`) downloads that artifact and creates the release with `gh` and the workflow's
 `GITHUB_TOKEN`; no other secret is used. A newer push to the same ref cancels a running build
-(concurrency group per ref). The repository variable `NIGHTLY_DISABLED=true` stops the nightly on
+(concurrency group per ref). The repository variable `NIGHTLY_DISABLED=true` stops nightly and dry-run branch builds on
 pushes (tags and manual runs still build).
 
 `.github/workflows/ci.yml` runs on every push and pull request (and by hand): the tests that need no game
