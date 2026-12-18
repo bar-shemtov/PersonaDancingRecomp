@@ -26,6 +26,9 @@ PerfOverlay::Clock::time_point At(double ms) {
            std::chrono::duration_cast<PerfOverlay::Clock::duration>(Ms{ms});
 }
 
+constexpr uint8_t Lit = PS4_UI_WHITE & 255; // the blue byte (green is as bright for white)
+constexpr uint8_t Dark = PS4_UI_INK & 255;
+
 const uint8_t* Pixel(const std::vector<uint8_t>& pixels, uint32_t width, uint32_t x, uint32_t y) {
     return pixels.data() + (y * width + x) * 4;
 }
@@ -95,14 +98,14 @@ int main() {
         CHECK(opaque);
         // 'F' top row is 0x1F: the first glyph row is lit across 5 columns, column 6 is the gap.
         const uint32_t m = PerfOverlay::Margin(s);
-        CHECK(Pixel(bgra, w, m, m)[0] == 235 && Pixel(bgra, w, m + 4 * s + 1, m + 1)[1] == 235);
-        CHECK(Pixel(bgra, w, m + 5 * s, m)[0] == 16);
+        CHECK(Pixel(bgra, w, m, m)[0] == Lit && Pixel(bgra, w, m + 4 * s + 1, m + 1)[1] == Lit);
+        CHECK(Pixel(bgra, w, m + 5 * s, m)[0] == Dark);
         // 'F' second row 0x10: only the left column is lit.
-        CHECK(Pixel(bgra, w, m, m + s)[0] == 235 && Pixel(bgra, w, m + s, m + s)[0] == 16);
+        CHECK(Pixel(bgra, w, m, m + s)[0] == Lit && Pixel(bgra, w, m + s, m + s)[0] == Dark);
         // Corner background; channel order differs only in R/B, and these colors are gray.
-        CHECK(Pixel(bgra, w, 0, 0)[0] == 16 && Pixel(rgba, w, 0, 0)[2] == 16);
+        CHECK(Pixel(bgra, w, 0, 0)[0] == Dark && Pixel(rgba, w, 0, 0)[2] == Dark);
         // Last row of the panel is background (glyphs stay inside the margins).
-        CHECK(Pixel(bgra, w, w - 1, h - 1)[0] == 16);
+        CHECK(Pixel(bgra, w, w - 1, h - 1)[0] == Dark);
     }
     {
         // Scale for the display: unknown (macOS) keeps the unscaled 2 px glyphs; iPhone 3x gets 5 px,
@@ -125,9 +128,9 @@ int main() {
         std::vector<uint8_t> bgra(w * h * 4, 0xAA);
         overlay.Render(bgra.data(), true, s);
         const uint32_t m = PerfOverlay::Margin(s);
-        CHECK(Pixel(bgra, w, m, m)[0] == 235 && Pixel(bgra, w, m + s - 1, m + s - 1)[0] == 235);
-        CHECK(Pixel(bgra, w, m + 5 * s, m)[0] == 16);
-        CHECK(Pixel(bgra, w, w - 1, h - 1)[0] == 16);
+        CHECK(Pixel(bgra, w, m, m)[0] == Lit && Pixel(bgra, w, m + s - 1, m + s - 1)[0] == Lit);
+        CHECK(Pixel(bgra, w, m + 5 * s, m)[0] == Dark);
+        CHECK(Pixel(bgra, w, w - 1, h - 1)[0] == Dark);
     }
     if (g_fail) {
         std::printf("perf_overlay_test: %d failure(s)\n", g_fail);

@@ -24,6 +24,7 @@
 #include "imgui/renderer/imgui_impl_vulkan.h"
 #include "ps4gpu.h"
 #include "menu_gesture.h"
+#include "menu_theme.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 
 // NotoSans-Regular.ttf (SIL OFL 1.1) from the exported shadPS4 sources, compressed at build time
@@ -322,13 +323,10 @@ void InitImGui(const Vulkan::Instance& instance, vk::Format format, u32 frames_i
     }
     io.FontDefault = font;
 
-    ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
+    ps4gpu_theme::ApplyStyle(style);
     style.FontSizeBase = 26.0f;
     style.ScaleAllSizes(1.4f);
-    style.WindowRounding = 10.0f;
-    style.FrameRounding = 6.0f;
-    style.Colors[ImGuiCol_WindowBg].w = 0.94f;
     g_render.base_style = style;
 
     g_render.format = format;
@@ -471,7 +469,7 @@ void DrawRestartForLaunchSettings(const HostCopy& host, const Ps4GpuMenuSettings
         std::scoped_lock lk{g_mutex};
         restart = g_restart_handler;
     }
-    ImGui::TextColored(ImVec4(1.f, 0.85f, 0.3f, 1.f), "    Saved; takes effect when the game restarts (%s%s%s).",
+    ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_YELLOW), "    Saved; takes effect when the game restarts (%s%s%s).",
                        size_pending ? "render resolution" : "", size_pending && pro_pending ? ", " : "",
                        pro_pending ? "PS4 Pro mode" : "");
     if (!restart) {
@@ -914,14 +912,14 @@ void DrawControlsTab(HostCopy& host) {
     ImGui::TextDisabled("Cross / Enter / click: set.  Square / right-click: add another.  "
                         "Triangle / Backspace: unbind.");
     if (view.message[0]) {
-        ImGui::TextColored(view.message_error ? ImVec4(1.f, 0.45f, 0.4f, 1.f)
-                                              : ImVec4(0.55f, 0.9f, 0.55f, 1.f),
+        ImGui::TextColored(view.message_error ? ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE)
+                                              : ps4gpu_theme::Color(PS4_UI_MUTED),
                            "%s", view.message);
     } else {
         ImGui::TextDisabled("Changes apply at once and are saved to the settings file.");
     }
 
-    const ImVec4 conflict_color{1.f, 0.8f, 0.3f, 1.f};
+    const ImVec4 conflict_color = ps4gpu_theme::Color(PS4_UI_YELLOW);
     const float table_height =
         std::max(ImGui::GetFrameHeight() * 3.f,
                  ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.5f);
@@ -1080,7 +1078,7 @@ void DrawDlcTab(const HostCopy& host) {
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0.f);
     if (g_dlc_view.error[0]) {
-        ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1.f), "This run reads: %s (%s)", g_dlc_view.folder,
+        ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE), "This run reads: %s (%s)", g_dlc_view.folder,
                            g_dlc_view.error);
     } else {
         ImGui::Text("This run reads: %s", g_dlc_view.folder);
@@ -1166,18 +1164,21 @@ void DrawPauseButton(ImDrawList* dl, const ImageRect& r, bool pressed, float hol
     const float lr = lh * 0.5f * u, br = bw * 0.45f * u;
     const float edge = 1.6f * u, line = 1.1f * u;
     auto grow = [](ImVec2 p, float d) { return ImVec2(p.x + d, p.y + d); };
-    const ImU32 light = col(0xdc, 0xf4, 0xff), black = col(0x10, 0x10, 0x14), white = col(0xff, 0xff, 0xff);
+    auto themed = [&col](unsigned rgb) {
+        return col(static_cast<int>(rgb >> 16 & 255), static_cast<int>(rgb >> 8 & 255), static_cast<int>(rgb & 255));
+    };
+    const ImU32 light = themed(PS4_UI_WHITE), black = themed(PS4_UI_INK), white = themed(PS4_UI_WHITE);
     // Light edge around both shapes, then the button (behind the label), then the label.
     dl->AddRectFilled(grow(b0, -edge - line), grow(b1, edge + line), light, br + edge + line);
     dl->AddRectFilled(grow(l0, -edge), grow(l1, edge), light, lr + edge);
     dl->AddRectFilled(grow(b0, -line), grow(b1, line), black, br + line);
-    dl->AddRectFilled(b0, b1, pressed && hold < 0.f ? col(0x3c, 0xc8, 0xff) : white, br);
+    dl->AddRectFilled(b0, b1, pressed && hold < 0.f ? themed(PS4_UI_ORANGE) : white, br);
     dl->AddRectFilled(l0, l1, black, lr);
     if (hold >= 0.f) {
         // Long press: the label fills from the left; the menu opens when it is full.
         const float fx = l0.x + (l1.x - l0.x) * std::min(hold, 1.f);
         dl->PushClipRect(l0, ImVec2(fx, l1.y), true);
-        dl->AddRectFilled(l0, l1, col(0x2a, 0xb8, 0xf0), lr);
+        dl->AddRectFilled(l0, l1, themed(PS4_UI_SKY), lr);
         dl->PopClipRect();
     }
     ImFont* font = ImGui::GetFont();
@@ -1199,9 +1200,11 @@ void DrawHoldProgress(ImDrawList* dl, const ImageRect& r, float progress) {
     const float u = r.scale;
     const ImVec2 p0(r.x + 400.f * u, r.y + 8.f * u), p1(r.x + 560.f * u, r.y + 32.f * u);
     const float round = 12.f * u;
-    dl->AddRectFilled(p0, p1, IM_COL32(0x10, 0x10, 0x14, 0xd0), round);
+    dl->AddRectFilled(p0, p1, ps4gpu_theme::Color32(PS4_UI_INK, 0xd0), round);
     dl->PushClipRect(p0, ImVec2(p0.x + (p1.x - p0.x) * std::min(progress, 1.f), p1.y), true);
-    dl->AddRectFilled(p0, p1, IM_COL32(0x2a, 0xb8, 0xf0, 0xe0), round);
+    dl->AddRectFilled(p0, p1, ps4gpu_theme::Color32(PS4_UI_SKY, 0xe8), round);
+    // The amber edge shows the progress by shape as well as by the fill.
+    dl->AddRectFilled(ImVec2(p0.x, p1.y - 3.f * u), p1, ps4gpu_theme::Color32(PS4_UI_ORANGE));
     dl->PopClipRect();
     ImFont* font = ImGui::GetFont();
     const char* text = "Settings";
@@ -1232,14 +1235,25 @@ void BuildQuitPrompt(vk::Extent2D extent) {
     if (first) {
         ImGui::SetNextWindowFocus();
     }
-    ImGui::Begin("Quit the game?###ps4gpu_quit", nullptr,
+    // A light dialogue box with a blue title bar; the title is drawn by Begin, in white.
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ps4gpu_theme::Color(PS4_UI_PAPER));
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ps4gpu_theme::Color(PS4_UI_INK));
+    ImGui::PushStyleColor(ImGuiCol_Border, ps4gpu_theme::Color(PS4_UI_ROW));
+    ImGui::Begin("QUIT THE GAME?###ps4gpu_quit", nullptr,
                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
     if (first) {
         ImGui::SetKeyboardFocusHere(0); // the Quit button
         ImGui::SetNavCursorVisible(true);
     }
-    if (ImGui::Button("Quit")) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ps4gpu_theme::Color(PS4_UI_INK));
+    for (ImGuiCol slot : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive}) {
+        ImGui::PushStyleColor(slot, ps4gpu_theme::Color(PS4_UI_ORANGE)); // the primary answer
+    }
+    const ImVec2 answer(ImGui::GetFontSize() * 9.f, ImGui::GetFontSize() * 1.9f);
+    const bool quit_pressed = ImGui::Button("Quit", answer);
+    ImGui::PopStyleColor(3);
+    if (quit_pressed) {
         void (*quit)() = nullptr;
         {
             std::scoped_lock lk{g_mutex};
@@ -1251,12 +1265,20 @@ void BuildQuitPrompt(vk::Extent2D extent) {
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
+    for (ImGuiCol slot : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive}) {
+        ImGui::PushStyleColor(slot, ps4gpu_theme::Color(PS4_UI_WHITE));
+    }
+    const bool cancel_pressed = ImGui::Button("Cancel", answer);
+    ImGui::PopStyleColor(3);
+    if (cancel_pressed) {
         std::scoped_lock lk{g_mutex};
         SetQuitPromptLocked(false);
     }
-    ImGui::TextDisabled("Enter or Cross: quit.  Escape or Cancel: stay in the game.");
+    ImGui::PushStyleColor(ImGuiCol_Text, ps4gpu_theme::Color(PS4_UI_INK_SOFT));
+    ImGui::TextUnformatted("Enter or Cross: quit.  Escape or Cancel: stay in the game.");
+    ImGui::PopStyleColor(2); // this and the dialogue box's ink
     ImGui::End();
+    ImGui::PopStyleColor(3);
 }
 
 void BuildUi(vk::Extent2D extent) {
@@ -1273,24 +1295,25 @@ void BuildUi(vk::Extent2D extent) {
         g_render.focus_next = false;
     }
     const std::string title =
-        "Settings" + (host.title.empty() ? std::string() : " - " + host.title) + "###ps4gpu_menu";
+        "SETTINGS" + (host.title.empty() ? std::string() : " - " + host.title) + "###ps4gpu_menu";
     // The title bar's X (ImGui draws it, mouse and touch) closes the menu.
     bool window_open = true;
     ImGui::Begin(title.c_str(), &window_open,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoSavedSettings);
+    ps4gpu_theme::DrawBackdrop();
     // iOS: long help texts wrap at the window edge (macOS keeps its one-line texts).
     const bool touch_ui = PixelsPerPoint() > 0.f;
     if (touch_ui) {
         ImGui::PushTextWrapPos(0.f);
     }
     if (!host.attached) {
-        ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f),
+        ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_YELLOW),
                            "No host settings are attached; changes apply to this run only.");
     }
     if (!host.config_error.empty()) {
         ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored(ImVec4(1.f, 0.45f, 0.4f, 1.f),
+        ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE),
                            "Settings file error (it will not be overwritten): %s",
                            host.config_error.c_str());
         ImGui::PopTextWrapPos();
@@ -1316,7 +1339,7 @@ void BuildUi(vk::Extent2D extent) {
     if (request >= 0) {
         g_render.focus_first_item = true;
     }
-    static constexpr const char* PageNames[PageCount] = {"Display", "System", "Controls", "DLC"};
+    static constexpr const char* PageNames[PageCount] = {"DISPLAY", "SYSTEM", "CONTROLS", "DLC"};
     if (ImGui::BeginTabBar("pages")) {
         for (int i = 0; i < PageCount; ++i) {
             const ImGuiTabItemFlags flags = request == i ? ImGuiTabItemFlags_SetSelected : 0;
@@ -1352,8 +1375,8 @@ void BuildUi(vk::Extent2D extent) {
     ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - footer));
     ImGui::Separator();
     if (!g_render.status.empty()) {
-        ImGui::TextColored(g_render.status_error ? ImVec4(1.f, 0.45f, 0.4f, 1.f)
-                                                 : ImVec4(0.55f, 0.9f, 0.55f, 1.f),
+        ImGui::TextColored(g_render.status_error ? ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE)
+                                                 : ps4gpu_theme::Color(PS4_UI_MUTED),
                            "%s", g_render.status.c_str());
     } else {
         ImGui::TextDisabled("Settings file: %s",

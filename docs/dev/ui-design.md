@@ -12,8 +12,8 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 |---|---|---|
 | iOS settings, setup, dialogs, launch errors | UIKit (`ps4_ui_kit.m` in the runtime overlay) | yes |
 | iOS on-screen controls | UIKit (`ps4_ios_touch_pad.m`) | yes |
-| In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`runtime/gpu/ps4gpu/menu.cpp`) | not yet |
-| Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | not yet |
+| In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`menu.cpp`, `menu_theme.h` in `runtime/gpu/ps4gpu`) | yes |
+| Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | yes (`INK` panel, white text) |
 | macOS launcher | SwiftUI (`apps/macos-launcher`) | not yet |
 | macOS alerts and file panels, iOS file pickers and menus | system | stay native |
 
@@ -76,6 +76,9 @@ pairs in use and that this table matches the header.
   own colour; L1, L2, R1, R2 as named pills. Drawn in code, without logos.
 - **On-screen controls**: those pictures under the game picture, on the backdrop without a mosaic. A press
   shrinks the button and lights an amber glow; the d-pad lights the pressed arm; a stick's cap moves.
+- **In-game menu** (Dear ImGui): a `DEEP` window with a capital title, the ringed disc off its trailing
+  edge and one column of triangles in the leading padding; `SKY` marks the open page with an amber line, and
+  an amber outline marks the focused control. The quit question is a dialogue box with an amber Quit.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.
