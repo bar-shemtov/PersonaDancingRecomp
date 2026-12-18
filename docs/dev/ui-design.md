@@ -14,7 +14,7 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 | iOS on-screen controls | UIKit (`ps4_ios_touch_pad.m`) | yes |
 | In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`menu.cpp`, `menu_theme.h` in `runtime/gpu/ps4gpu`) | yes |
 | Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | yes (`INK` panel, white text) |
-| macOS launcher | SwiftUI (`apps/macos-launcher`) | not yet |
+| macOS launcher | SwiftUI (`apps/macos-launcher`, shapes in `LauncherTheme.swift`) | yes |
 | macOS alerts and file panels, iOS file pickers and menus | system | stay native |
 
 A Linux (or other) front end takes the same tokens and follows the rules below.
@@ -79,6 +79,10 @@ pairs in use and that this table matches the header.
 - **In-game menu** (Dear ImGui): a `DEEP` window with a capital title, the ringed disc off its trailing
   edge and one column of triangles in the leading padding; `SKY` marks the open page with an amber line, and
   an amber outline marks the focused control. The quit question is a dialogue box with an amber Quit.
+- **macOS launcher**: one dialogue box per step on the backdrop, its name tag naming the step. Buttons are
+  amber (the Return key's action) or white with blue text; keyboard focus is the system's focus ring.
+  `tools/dev/launcher_preview.py --output generated/macos/launcher-preview` renders every step to PNG
+  files without showing a window, building or running anything.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.
