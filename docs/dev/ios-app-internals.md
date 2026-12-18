@@ -54,8 +54,8 @@ touch and keyboard. The cost of relayout while the hinge moves has not been meas
 
 Settings, setup, dialogs and launch errors follow [UI design](ui-design.md); the shared parts are in
 `ps4_ui_kit.m` (backdrop, buttons, rows, dialogue box, prompt bar, controller presses). Game and save
-dialogs use `PS4UIDialog` instead of `UIAlertController`, so a controller can answer them. The in-game menu,
-pause button and performance overlay do not follow the design yet.
+dialogs use `PS4UIDialog` instead of `UIAlertController`, so a controller can answer them. The in-game menu, pause button
+and performance overlay take the same colours through `runtime/gpu/ps4gpu`.
 
 `tools/dev/ios_settings_preview.py` builds these screens without game files; launch arguments open each
 one (see `apps/ios/settings_preview/preview_main.m`). `-PreviewDialogCovered` presses a virtual
