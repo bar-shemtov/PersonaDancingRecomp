@@ -41,6 +41,8 @@ BREW = Path("/opt/homebrew")
 SHADPS4 = ("shadPS4", "https://github.com/shadps4-emu/shadPS4.git",
            "c9018ee9635ee631520c96188c98660c78c1ee53")
 GIT_DEPS = {
+    # 0.10 rejects intentionally bounded opcode name ranges in this shadPS4 revision.
+    "magic_enum": ("https://github.com/Neargye/magic_enum.git", "1384769c66bd16ec9bb1353f45fe8ec8ccc12dbd"),
     "sirit": ("https://github.com/shadps4-emu/sirit.git", "fc2b42d5e57ee2f638676c0c02f7fd71934b596a"),
     "SPIRV-Headers": ("https://github.com/KhronosGroup/SPIRV-Headers",
                       "2acb319af38d43be3ea76bfabf3998e5281d8d12"),
@@ -57,7 +59,7 @@ KOSMICKRISP = ("mesa-kosmickrisp", "https://github.com/shadexternals/mesa-kosmic
 MESA = ("https://github.com/shadexternals/mesa.git", "b628375fb1fd99476bfbaaa0532deb6fe3a6870e")
 MESA_VERSION_TAG = b"git-b628375fb1"
 BREW_PINS = {"boost": "1.92.0", "fmt": "12.2.1", "xxhash": "0.8.4", "abseil": "20260817.0",
-             "robin-map": "1.4.1", "magic_enum": "0.10.0", "glslang": "16.7.0",
+             "robin-map": "1.4.1", "glslang": "16.7.0",
              "vulkan-loader": "1.4.363.0"}
 MESA_BUILD_BREW = {"llvm": "23.1.2", "spirv-llvm-translator": "23.1.2", "meson": "1.12.1"}
 MESA_PY = {"mako": "1.4.3", "packaging": "26.3", "PyYAML": "6.0.3"}
@@ -78,7 +80,7 @@ IOS_GIT_DEPS = {
     "abseil-cpp": ("https://github.com/abseil/abseil-cpp.git",
                    "2065f4ded0558c6f89fee67c8e5228feb4eb960e"),  # 20260817.0
 }
-IOS_HEADER_ONLY = {"boost": "boost", "robin-map": "tsl", "magic_enum": "magic_enum"}  # brew -> include dir
+IOS_HEADER_ONLY = {"boost": "boost", "robin-map": "tsl"}  # brew -> include dir
 KK_IOS = ROOT / "build/ios/kosmickrisp"
 KK_IOS_PATCH = GPU / "kosmickrisp/b628375-ios.patch"
 KK_IOS_EXPORT = KK_IOS / f"mesa-{MESA[1][:7]}"
@@ -388,6 +390,7 @@ def build(args) -> int:
         "PS4GPU_SPIRV_HEADERS_DIR": sources["SPIRV-Headers"],
         "PS4GPU_VULKAN_HEADERS_DIR": sources["Vulkan-Headers"],
         "PS4GPU_VMA_DIR": sources["VulkanMemoryAllocator"], "PS4GPU_HALF_DIR": sources["half"],
+        "PS4GPU_MAGIC_ENUM_DIR": sources["magic_enum"],
         "PS4GPU_IMGUI_DIR": sources["imgui"],
         "PS4GPU_BREW_PREFIX": BREW, "CMAKE_BUILD_TYPE": args.build_type, **cmake_remap(),
     }
@@ -603,6 +606,7 @@ def build_ios(args) -> int:
         "PS4GPU_SPIRV_HEADERS_DIR": sources["SPIRV-Headers"],
         "PS4GPU_VULKAN_HEADERS_DIR": sources["Vulkan-Headers"],
         "PS4GPU_VMA_DIR": sources["VulkanMemoryAllocator"], "PS4GPU_HALF_DIR": sources["half"],
+        "PS4GPU_MAGIC_ENUM_DIR": sources["magic_enum"],
         "PS4GPU_IMGUI_DIR": sources["imgui"], "PS4GPU_BREW_PREFIX": BREW,
         "PS4GPU_DEPS_PREFIX": prefix, "PS4GPU_FONT_EMBED": font_embed,
         "CMAKE_BUILD_TYPE": args.build_type, **cmake_remap(),

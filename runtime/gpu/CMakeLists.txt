@@ -6,9 +6,9 @@
 # shadps4/c9018ee-ps4gpu.patch and passes every dependency location explicitly:
 #   PS4GPU_SHADPS4_DIR   patched shadPS4 export (src/, externals/{gcn,stb,renderdoc})
 #   PS4GPU_SIRIT_DIR, PS4GPU_SPIRV_HEADERS_DIR, PS4GPU_VULKAN_HEADERS_DIR, PS4GPU_VMA_DIR,
-#   PS4GPU_HALF_DIR, PS4GPU_IMGUI_DIR
+#   PS4GPU_HALF_DIR, PS4GPU_IMGUI_DIR, PS4GPU_MAGIC_ENUM_DIR
 #                        pinned git dependencies (PS4GPU_IMGUI_DIR: shadPS4's imgui fork 7e1b65d)
-#   PS4GPU_BREW_PREFIX   Homebrew prefix (boost, fmt, xxhash, abseil, robin-map, magic_enum,
+#   PS4GPU_BREW_PREFIX   Homebrew prefix (boost, fmt, xxhash, abseil, robin-map,
 #                        glslangValidator), versions verified by the tool
 # iPhoneOS (tools/build_ps4gpu.py build-ios, decision 0005; CMAKE_SYSTEM_NAME=iOS) adds:
 #   PS4GPU_DEPS_PREFIX   include/ with the headers of the libraries above for iOS (fmt, xxHash and
@@ -36,7 +36,7 @@ else()
 endif()
 
 foreach(var PS4GPU_SHADPS4_DIR PS4GPU_SIRIT_DIR PS4GPU_SPIRV_HEADERS_DIR PS4GPU_VULKAN_HEADERS_DIR
-            PS4GPU_VMA_DIR PS4GPU_HALF_DIR PS4GPU_IMGUI_DIR PS4GPU_BREW_PREFIX)
+            PS4GPU_VMA_DIR PS4GPU_HALF_DIR PS4GPU_IMGUI_DIR PS4GPU_MAGIC_ENUM_DIR PS4GPU_BREW_PREFIX)
     if(NOT DEFINED ${var} OR NOT IS_DIRECTORY "${${var}}")
         message(FATAL_ERROR "${var} must name an existing directory (use tools/build_ps4gpu.py)")
     endif()
@@ -83,6 +83,7 @@ add_library(ps4gpu_recompiler STATIC ${SR_SOURCES} ${COMMON_SOURCES})
 target_include_directories(ps4gpu_recompiler PUBLIC
     ${GPU}/shim ${GPU}/ps4gpu ${SRC} ${PS4GPU_SHADPS4_DIR} ${EXT}
     ${PS4GPU_VULKAN_HEADERS_DIR}/include
+    ${PS4GPU_MAGIC_ENUM_DIR}/include
     ${DEPS_INCLUDE})
 target_compile_definitions(ps4gpu_recompiler PUBLIC BOOST_ASIO_STANDALONE)
 target_link_libraries(ps4gpu_recompiler PUBLIC sirit ${FMT_LIBRARY})

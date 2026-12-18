@@ -202,7 +202,7 @@ LICENSE_FILES = [
     ("FreeType", ios_build.CACHE / "src/freetype-2.14.3/LICENSE.TXT"),
     ("FreeType", ios_build.CACHE / "src/freetype-2.14.3/docs/FTL.TXT"),
     ("Vulkan-loader", gpu.BREW / "opt/vulkan-loader/LICENSE.txt"),
-    ("robin-map", gpu.BREW / "opt/robin-map/LICENSE"), ("magic_enum", gpu.BREW / "opt/magic_enum/LICENSE"),
+    ("robin-map", gpu.BREW / "opt/robin-map/LICENSE"), ("magic_enum", ROOT / "references/magic_enum/LICENSE"),
     ("Boost", ROOT / "references/shadPS4/LICENSES/BSL-1.0.txt"),
 ]
 FREETYPE_CREDIT = ("Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). "

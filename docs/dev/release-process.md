@@ -81,7 +81,7 @@ for all external contributors", so no fork workflow runs before a maintainer has
 
 Third-party actions are pinned to full commit SHAs (version in a comment). Homebrew cannot install old
 versions, so the job installs the current packages and then checks the library pins (`BREW_PINS`: boost,
-fmt, xxHash, Abseil, robin-map, magic_enum, glslang, vulkan-loader) exactly: their headers and ABI enter
+fmt, xxHash, Abseil, robin-map, glslang, vulkan-loader) exactly: their headers and ABI enter
 libps4gpu (a Homebrew rebuild revision such as `1.92.0_1` of a pinned version matches), and a newer
 Homebrew stops the build with the package name until the pins are updated
 deliberately. The Mesa build tools (`MESA_BUILD_BREW`: llvm, spirv-llvm-translator, meson) may drift

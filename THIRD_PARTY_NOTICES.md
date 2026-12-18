@@ -42,7 +42,8 @@ How third-party code reaches you:
 | **{fmt}** | https://github.com/fmtlib/fmt | macOS: Homebrew `fmt` 12.2.1; iOS: tag 12.2.1, commit `208219daff58f2a7438f6931cc2ddc358acf33ef` | MIT with the binary-embedding exception (`LICENSE`) | Linked (dylib on macOS, static on iOS) | none |
 | **xxHash** | https://github.com/Cyan4973/xxHash | macOS: Homebrew `xxhash` 0.8.4; iOS: v0.8.4, commit `c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0` | BSD-2-Clause for the library (`LICENSE`) | Linked | none |
 | **Abseil** | https://github.com/abseil/abseil-cpp | macOS: Homebrew `abseil` 20260817.0; iOS: commit `2065f4ded0558c6f89fee67c8e5228feb4eb960e` | Apache-2.0 (`LICENSE`) | Linked (hash tables) | none |
-| **Boost**, **robin-map**, **magic_enum** | Homebrew `boost` 1.92.0, `robin-map` 1.4.1, `magic_enum` 0.10.0 | as listed | BSL-1.0; MIT; MIT | Header-only | none |
+| **Boost**, **robin-map** | Homebrew `boost` 1.92.0, `robin-map` 1.4.1 | as listed | BSL-1.0, MIT | Header-only | none |
+| **magic_enum** | https://github.com/Neargye/magic_enum | v0.9.8, `1384769c66bd16ec9bb1353f45fe8ec8ccc12dbd` | MIT | Header-only | none |
 | **FreeType** | macOS: Homebrew `freetype` 2.14.3; iOS: https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz | SHA-256 `36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f` | FreeType License (FTL) or GPL-2.0 | Linked for the runtime's `libSceFreeType` emulation. FTL requires the credit line below in the documentation of a binary distribution. | none |
 | **LibAtrac9** (shadps4-emu fork) | https://github.com/shadps4-emu/ext-LibAtrac9 | `946e05a9212976626a9f5e52f29c0a7202871f29` (PS4Recomp submodule) | MIT, Copyright (c) 2018 Alex Barney | ATRAC9 audio decoder, compiled to `libatrac9.a` | `libSceAjm` in the overlay uses it |
 | **minimp3** | https://github.com/lieff/minimp3 | `ea99364f61c14656440e8d77e9c233ccf3124633` (PS4Recomp submodule) | CC0-1.0 | Header-only MP3 decoder in the runtime include path | none |
@@ -129,7 +130,8 @@ Component and revision are in the tables above.
 | LibAtrac9, minimp3, SPIRV-Cross | `local/ps4recomp-full/3rdparty/{libatrac9/LICENSE, minimp3/LICENSE, spirv-cross/LICENSE}` |
 | fmt, xxHash, Abseil (iOS static builds) | `build/ps4gpu/deps/{fmt/LICENSE, xxHash/LICENSE, abseil-cpp/LICENSE}` after `build_ps4gpu.py build-ios` |
 | FreeType | `LICENSE.TXT`, `docs/FTL.TXT` in the FreeType 2.14.3 source tarball (`build/ios/src/`) |
-| Vulkan loader, Boost, robin-map, magic_enum, fmt, xxHash, Abseil (macOS) | the Homebrew formulas' license files (`brew --prefix <formula>`) |
+| magic_enum | `magic_enum/LICENSE` |
+| Vulkan loader, Boost, robin-map, fmt, xxHash, Abseil (macOS) | the Homebrew formulas' license files (`brew --prefix <formula>`) |
 | Project code | `LICENSE` (GPL-2.0-only, chosen by the owner on 2026-10-16) |
 
 ## 6. Reference retrieval records

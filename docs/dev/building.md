@@ -11,7 +11,7 @@ applied is in [translator overlay](translator-overlay.md); terms are in the [glo
 - Xcode 26 or newer with the macOS SDK; the iOS 27.1+ SDK for iOS builds (tested with Xcode 27.1 and 27.2).
   Run `sudo xcodebuild -license accept` once.
 - [Homebrew](https://brew.sh) in `/opt/homebrew` with: `cmake ninja meson llvm
-  spirv-llvm-translator glslang vulkan-loader boost fmt xxhash abseil robin-map magic_enum
+  spirv-llvm-translator glslang vulkan-loader boost fmt xxhash abseil robin-map
   freetype`. The GPU build checks the exact recorded versions (`tools/build_ps4gpu.py`
   `BREW_PINS`; a Homebrew revision such as `1.92.0_1` matches pin `1.92.0`);
   `--allow-brew-drift` accepts others and records them.
