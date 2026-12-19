@@ -11424,10 +11424,10 @@ index 0000000..ac79840
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_intro.c b/pkg/runtime/games/p3d/p3d_intro.c
 new file mode 100644
-index 0000000..72fca36
+index 0000000..a65642c
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_intro.c
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,100 @@
 +// P3D boot sequence (games/p3d/p3d_intro.h).
 +//
 +// Boot: the boot task (update 0x21d9a0; state at work+0) fades in, then in state 2 either runs the logo
@@ -11448,6 +11448,7 @@ index 0000000..72fca36
 +#include <stdlib.h>
 +#include <string.h>
 +
++#include "p3d_main_menu.h"
 +#include "ps4_config.h"
 +
 +#define P3D_BOOT_TO_TITLE 0x916ed8ULL
@@ -11510,9 +11511,11 @@ index 0000000..72fca36
 +    return route_step(ROUTE_TITLE, ROUTE_MAIN_MENU, "title: press");
 +}
 +
-+// Main menu (mainmenu task, state 8), before 0x153d9f `test al, al`: al = Cross pressed.
++// Main menu (mainmenu task, state 8), before 0x153d9f `test al, al`: al = Cross pressed, r12 = the main
++// menu object. Cross on the port's QUIT item is handled in p3d_main_menu.c.
 +void p3d_hook_main_menu_confirm(GuestContext *ctx) {
 +    if (route_step(ROUTE_MAIN_MENU, ROUTE_CONFIG, "main menu: CONFIG")) ctx->rax |= 1;
++    p3d_main_menu_confirm(ctx);
 +}
 +
 +// Main menu, before 0x153db9 `cmp eax, 0x5`: eax = the chosen item (4 = CONFIG, which opens the config
@@ -11547,6 +11550,263 @@ index 0000000..0322515
 +// P3D_DEV_START route at the title's "any button" test (called by ps4_hook_p3d_title_press, 0x218cd4):
 +// nonzero once, when the route presses.
 +int p3d_intro_route_title(void);
+diff --git a/pkg/runtime/games/p3d/p3d_main_menu.c b/pkg/runtime/games/p3d/p3d_main_menu.c
+new file mode 100644
+index 0000000..d6659c2
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_main_menu.c
+@@ -0,0 +1,220 @@
++// P3D main menu: QUIT as a seventh item (games/p3d/p3d_main_menu.h).
++//
++// The main menu (mainmenu/mainMenu_P3.c: create 0x153a30, update 0x153be0, draw 0x155a40) keeps its
++// items in a list widget (object + 0x20) whose selected row is the item: DANCING!, TUTORIAL, SOCIAL,
++// COLLECTION, CONFIG, SYSTEM. Their names are pictures of the game's main menu layout (parts 0x28 + row
++// for an unselected row, an animated picture for the selected one); the game has none for QUIT.
++//
++// - Create: one more row is added to the list after the game's six (0x200620, the call create makes for
++//   each row), so the game's own list code moves the cursor onto it, wraps and plays the cursor sound.
++// - Draw: two loops over the rows draw the column, one while it slides in (0x155fc0..0x1560b6, in the
++//   draw function) and one once it has settled or is dimmed behind a submenu (0x157f20, its loop
++//   0x158020..0x15808c, alpha in r8d). Each draws an unselected row's picture and only advances
++//   the selected row. For QUIT the hook sends the loop down the selected row's path, which draws nothing,
++//   and reports the row to ps4gpu, which draws the label over the game image (ps4gpu/game_labels.cpp).
++//   r13d (the selected row, read again after the loop) is put back from its stack copy.
++//   After the loop the selected row's animated picture is drawn by a switch over rows 0..5 (0x1560c7);
++//   its default path asserts for a row without a picture. For QUIT it takes SYSTEM's case, whose draw
++//   call (0x158b70) then gets alpha 0.
++// - Help: the help line is also a picture per item (helpstring/help.spr6); on QUIT the game's line is
++//   hidden (0x13da60) and ps4gpu draws the port's line, and it is shown again (0x13da30) on the next item.
++// - Cross: on QUIT the press is taken from the game (its item switch would treat row 6 like an unknown
++//   item) and the port's "Quit the game?" prompt opens; Circle still goes back to the title.
++#include "p3d_main_menu.h"
++
++#include <stdatomic.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_config_menu.h"
++#include "recomp_runtime.h"
++#if PS4_GPU_BACKEND_SHADPS4
++#include "ps4gpu.h"
++#endif
++
++void orig_fn_0x1558d0(GuestContext *ctx);
++
++#define LIST_ADD_ROW 0x200620ULL  // (list, 0): appends a row
++#define HELP_HIDE 0x13da60ULL     // help line task state 2
++#define HELP_SHOW 0x13da30ULL     // help line task state 3
++#define SOUND_PREPARE 0xcc3a0ULL  // called before every menu sound (0x153d6d)
++#define SOUND_PLAY 0x1f6270ULL    // (0, id)
++#define SOUND_CONFIRM 3u          // the sound of SYSTEM's Cross (0x154d5a)
++#define LIST_SELECTED 0x64u       // list + 0x10 (state) + 0x54 (selected row)
++#define ROW_PART_FIRST 0x28u      // layout part of row 0's picture (0x155fe7)
++#define FIRST_ROW_TOP 10.f        // layout y of row 0 (ps4_p3d_menu_mouse.c main_menu_hit)
++
++static atomic_int g_help_hidden;
++static _Atomic float g_row_x; // slide offset of the last unselected row the game drew
++
++static void fail(GuestContext *ctx, const char *what, uint64_t addr) {
++    fprintf(stderr, "FATAL: [p3d-main-menu] %s (0x%llx) at rip 0x%llx\n", what, (unsigned long long)addr,
++            (unsigned long long)ctx->rip);
++    abort();
++}
++
++static uint64_t guest_u64(GuestContext *ctx, uint64_t addr) {
++    if (addr + 8 > ctx->mem_size) fail(ctx, "pointer outside guest memory", addr);
++    return MEM_U64(addr);
++}
++
++static uint32_t guest_u32(GuestContext *ctx, uint64_t addr) {
++    if (addr + 4 > ctx->mem_size) fail(ctx, "value outside guest memory", addr);
++    return MEM_U32(addr);
++}
++
++// The selected row of a main menu list widget.
++static uint32_t list_selected(GuestContext *ctx, uint64_t list) {
++    if (!list) fail(ctx, "main menu without a list", list);
++    return guest_u32(ctx, list + LIST_SELECTED);
++}
++
++// Calls a guest function with up to two integer arguments from a hook. The caller-saved registers are
++// put back afterwards, so the game's code around the hook sees none of the call. The guest stack must be
++// 16-byte aligned here (recomp_call_guest pushes the return slot).
++typedef struct {
++    uint64_t rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11;
++} SavedRegs;
++
++static void call_guest2(GuestContext *ctx, uint64_t fn, uint64_t a, uint64_t b) {
++    if (ctx->rsp & 15) fail(ctx, "guest call with an unaligned stack", ctx->rsp);
++    const SavedRegs s = {ctx->rax, ctx->rcx, ctx->rdx, ctx->rsi, ctx->rdi, ctx->r8, ctx->r9, ctx->r10, ctx->r11};
++    const uint64_t rsp = ctx->rsp;
++    ctx->rdi = a;
++    ctx->rsi = b;
++    recomp_call_guest(ctx, fn);
++    if (ctx->rsp != rsp) fail(ctx, "guest call left the stack unbalanced", fn);
++    ctx->rax = s.rax, ctx->rcx = s.rcx, ctx->rdx = s.rdx, ctx->rsi = s.rsi, ctx->rdi = s.rdi;
++    ctx->r8 = s.r8, ctx->r9 = s.r9, ctx->r10 = s.r10, ctx->r11 = s.r11;
++}
++
++// Before 0x153b5d `mov rdi, qword ptr [rbx+0x140]`: rbx = the new menu object, whose list at +0x20 has
++// the six rows. The stack is aligned (five pushes after the return address).
++void p3d_hook_main_menu_add_quit(GuestContext *ctx) {
++    const uint64_t list = guest_u64(ctx, ctx->rbx + 0x20);
++    if (!list) fail(ctx, "main menu create without a list", ctx->rbx);
++    call_guest2(ctx, LIST_ADD_ROW, list, 0);
++    fprintf(stderr, "[p3d] main menu: QUIT added\n");
++}
++
++// Before 0x155fc0 `cmp r13d, r14d`: r14d = the row being drawn, r13d = the selected row, [rbp-0xd8] =
++// the row's y offset from row 0 (float), r12 = the list.
++void p3d_hook_main_menu_draw_row(GuestContext *ctx) {
++    if ((uint32_t)ctx->r14 != P3D_MAIN_MENU_QUIT) return;
++    const int selected = (uint32_t)ctx->r13 == P3D_MAIN_MENU_QUIT;
++    const uint64_t slot = ctx->rbp - 0xd8;
++    const uint32_t bits = guest_u32(ctx, slot);
++    float y;
++    memcpy(&y, &bits, sizeof y);
++#if PS4_GPU_BACKEND_SHADPS4
++    ps4gpu_set_main_menu_quit(selected, atomic_load(&g_row_x), FIRST_ROW_TOP + y, 255);
++#else
++    (void)selected;
++    (void)y;
++#endif
++    // The selected row's path draws nothing; it is taken for QUIT, which has no picture.
++    ctx->r13 = (ctx->r13 & ~0xffffffffULL) | P3D_MAIN_MENU_QUIT;
++}
++
++// Before 0x156087 `call 0x45f10` (an unselected row's picture): esi = its layout part, xmm0 = its slide
++// offset (layout units).
++void p3d_hook_main_menu_draw_part(GuestContext *ctx) {
++    const uint32_t part = (uint32_t)ctx->rsi;
++    if (part < ROW_PART_FIRST || part >= ROW_PART_FIRST + P3D_MAIN_MENU_QUIT) return;
++    float x;
++    memcpy(&x, &ctx->xmm[0], sizeof x);
++    atomic_store(&g_row_x, x);
++}
++
++// Before 0x15609c `mov rdi, r12` (both paths of a row end here): r13 = the selected row again, from its
++// copy at [rbp-0xf8] (0x155fac), in case p3d_hook_main_menu_draw_row changed it.
++void p3d_hook_main_menu_draw_next(GuestContext *ctx) {
++    ctx->r13 = guest_u64(ctx, ctx->rbp - 0xf8);
++}
++
++static atomic_int g_big_hidden; // set at 0x1560c7 for QUIT, used and cleared at 0x1562ff
++
++// Before 0x1560c7 `mov eax, r13d` (after the row loop): r13d = the selected row, the switch index.
++void p3d_hook_main_menu_draw_big(GuestContext *ctx) {
++    const int quit = (uint32_t)ctx->r13 == P3D_MAIN_MENU_QUIT;
++    atomic_store(&g_big_hidden, quit);
++    if (quit) ctx->r13 = (ctx->r13 & ~0xffffffffULL) | (P3D_MAIN_MENU_QUIT - 1);
++}
++
++// Before 0x1562ff `call 0x158b70` (the selected row's picture; edi = row, r8d = alpha 0..255).
++void p3d_hook_main_menu_draw_big_alpha(GuestContext *ctx) {
++    if (atomic_exchange(&g_big_hidden, 0)) ctx->r8 &= ~0xffULL;
++}
++
++// The settled column (0x157f20: rbx = the list, r13 = the layout, [rbp-0x30] = alpha in its low byte).
++static _Thread_local int t_saved;
++static _Thread_local uint64_t t_r15;
++
++// Before 0x158020 `cmp r15d, r12d`: r12d = the row, r15d = the selected row, [rbp-0x2c] = the row's y
++// offset from row 0 (float). r15 is restored at 0x158079.
++void p3d_hook_main_menu_rows_row(GuestContext *ctx) {
++    if ((uint32_t)ctx->r12 != P3D_MAIN_MENU_QUIT) return;
++    const int selected = (uint32_t)ctx->r15 == P3D_MAIN_MENU_QUIT;
++    const uint32_t bits = guest_u32(ctx, ctx->rbp - 0x2c);
++    const uint32_t alpha = guest_u32(ctx, ctx->rbp - 0x30) & 0xff;
++    float y;
++    memcpy(&y, &bits, sizeof y);
++#if PS4_GPU_BACKEND_SHADPS4
++    ps4gpu_set_main_menu_quit(selected, atomic_load(&g_row_x), FIRST_ROW_TOP + y, (int)alpha);
++#else
++    (void)selected;
++    (void)alpha;
++    (void)y;
++#endif
++    t_saved = 1;
++    t_r15 = ctx->r15;
++    ctx->r15 = (ctx->r15 & ~0xffffffffULL) | P3D_MAIN_MENU_QUIT;
++}
++
++// Before 0x158067 `call 0x45f10` (an unselected row's picture): esi = part, xmm0 = x (layout units).
++void p3d_hook_main_menu_rows_part(GuestContext *ctx) {
++    p3d_hook_main_menu_draw_part(ctx);
++}
++
++// Before 0x158079 `mov rdi, rbx` (both paths of a row end here).
++void p3d_hook_main_menu_rows_next(GuestContext *ctx) {
++    if (!t_saved) return;
++    t_saved = 0;
++    ctx->r15 = t_r15;
++}
++
++// Replaces 0x1558d0 (rdi = the list): sets the help line of the selected item (0x13da90(row + 1)). The
++// entry stack is the caller's call (rsp = 8 mod 16); guest calls below need one more slot for alignment.
++void p3d_main_menu_help(GuestContext *ctx) {
++    const uint32_t row = list_selected(ctx, ctx->rdi);
++    if (row == P3D_MAIN_MENU_QUIT) {
++        ctx->rsp -= 8;
++        call_guest2(ctx, HELP_HIDE, 0, 0);
++        ctx->rsp += 8;
++        atomic_store(&g_help_hidden, 1);
++        p3d_guest_return(ctx);
++        return;
++    }
++    if (atomic_exchange(&g_help_hidden, 0)) {
++        ctx->rsp -= 8;
++        call_guest2(ctx, HELP_SHOW, 0, 0);
++        ctx->rsp += 8;
++    }
++    orig_fn_0x1558d0(ctx);
++}
++
++void p3d_main_menu_confirm(GuestContext *ctx) {
++    if (!(ctx->rax & 0xff)) return;
++    const uint64_t list = guest_u64(ctx, ctx->r12 + 0x20);
++    if (list_selected(ctx, list) != P3D_MAIN_MENU_QUIT) return;
++    ctx->rax &= ~0xffULL; // not a press for the game
++#if PS4_GPU_BACKEND_SHADPS4
++    if (ps4gpu_menu_request_quit()) {
++        call_guest2(ctx, SOUND_PREPARE, 0, 0);
++        call_guest2(ctx, SOUND_PLAY, 0, SOUND_CONFIRM);
++        fprintf(stderr, "[p3d] main menu: QUIT\n");
++    }
++#endif
++}
++
+diff --git a/pkg/runtime/games/p3d/p3d_main_menu.h b/pkg/runtime/games/p3d/p3d_main_menu.h
+new file mode 100644
+index 0000000..cc4debf
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_main_menu.h
+@@ -0,0 +1,25 @@
++// P3D (CUSA12636 01.00) main menu: a seventh item, QUIT, after SYSTEM.
++#pragma once
++
++#include <stdint.h>
++
++#include "recomp_context.h"
++
++#define P3D_MAIN_MENU_QUIT 6 // list row of QUIT (DANCING! ... SYSTEM are rows 0..5)
++
++// Instruction hooks (runtime/boot/p3d-cusa12636-hooks.json).
++void p3d_hook_main_menu_add_quit(GuestContext *ctx);  // create 0x153a30, after the six rows (0x153b5d)
++void p3d_hook_main_menu_draw_row(GuestContext *ctx);  // draw loop, per row (0x155fc0)
++void p3d_hook_main_menu_draw_part(GuestContext *ctx); // draw loop, an unselected row's picture (0x156087)
++void p3d_hook_main_menu_draw_next(GuestContext *ctx); // draw loop, end of a row (0x15609c)
++void p3d_hook_main_menu_draw_big(GuestContext *ctx);  // after the loop: the selected row's picture (0x1560c7)
++void p3d_hook_main_menu_draw_big_alpha(GuestContext *ctx); // its draw call (0x1562ff)
++void p3d_hook_main_menu_rows_row(GuestContext *ctx);  // settled column 0x157f20, per row (0x158020)
++void p3d_hook_main_menu_rows_part(GuestContext *ctx); // its unselected row's picture (0x158067)
++void p3d_hook_main_menu_rows_next(GuestContext *ctx); // its end of a row (0x158079)
++// Replacement of 0x1558d0 (choose the help line of the selected item).
++void p3d_main_menu_help(GuestContext *ctx);
++
++// Called by p3d_hook_main_menu_confirm (0x153d9f, al = Cross pressed, r12 = the main menu object): on
++// QUIT, takes the press from the game and asks "Quit the game?".
++void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/kernel/aio/ps4_aio.c b/pkg/runtime/kernel/aio/ps4_aio.c
 index c30c8fe..b12e655 100644
 --- a/pkg/runtime/kernel/aio/ps4_aio.c
@@ -25636,10 +25896,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..986304c
+index 0000000..afd04e6
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2179 @@
+@@ -0,0 +1,2180 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -26785,13 +27045,14 @@ index 0000000..986304c
 +}
 +
 +// Main menu (mainmenu/mainMenu_P3.c update 0x153be0, state 8): DANCING!, TUTORIAL, SOCIAL,
-+// COLLECTION, CONFIG, SYSTEM in a column; the item under the cursor is drawn large. Measured from
++// COLLECTION, CONFIG, SYSTEM and the port's QUIT (games/p3d/p3d_main_menu.c) in a column; the item under
++// the cursor is drawn large. Measured from
 +// 1920x1080 frames with the cursor on item 0 and on item 5 (local/agent-checkpoints/game-mouse.md):
 +// rows start at y = 10 with a pitch of 46; the selected row is 93 high (the rows below it start 47
 +// lower) and wider.
 +static int main_menu_hit(const P3dListState *ls, float x, float y) {
 +    const int cur = p3d_list_cursor(ls);
-+    for (int i = 0; i < 6; i++) {
++    for (int i = 0; i < ls->count && i < 7; i++) {
 +        const float top = 10.f + 46.f * (float)i + (i > cur ? 47.f : 0.f);
 +        const float height = i == cur ? 93.f : 46.f, right = i == cur ? 540.f : 320.f;
 +        if (x >= 15.f && x < right && y >= top && y < top + height) return i;
@@ -26847,7 +27108,7 @@ index 0000000..986304c
 +#define PREVIEW 0, {0, 0, 0, 0}, 0, 0, 1, 1, 0, TOUCH0, NOBTN
 +#define PREVIEW_SWIPE_B 0, {0, 0, 0, 0}, 0, 0, 1, 1, 1, TOUCH0
 +static ListSite g_list_sites[] = {
-+    {0x153d69, "main menu", 6, 6, 6, main_menu_hit, 0, 0, 0, 0, 0, SITE("main menu"), PLAIN},
++    {0x153d69, "main menu", 6, 7, 7, main_menu_hit, 0, 0, 0, 0, 0, SITE("main menu"), PLAIN},
 +    // SYSTEM submenu of the main menu (DLC, CROSS-SAVE): rows 108 high in the circle on the left.
 +    {0x153e73, "system menu", 2, 2, 2, NULL, 60.f, 166.f, 440.f, 108.f, 108.f, SITE("system menu"), PLAIN},
 +    // Song list (music_select/musicSelectMain.c): 5 rows on the right, 78 apart, cursor row moves and

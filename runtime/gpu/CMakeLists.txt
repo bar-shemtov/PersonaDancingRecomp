@@ -181,7 +181,7 @@ endforeach()
 add_custom_target(ps4gpu_shaders DEPENDS ${PS4GPU_SHADER_HEADERS})
 
 add_library(ps4gpu STATIC ${GPU}/ps4gpu/ps4gpu.cpp ${GPU}/ps4gpu/presenter.cpp
-            ${GPU}/ps4gpu/menu.cpp ${GPU}/ps4gpu/display_passes.cpp)
+            ${GPU}/ps4gpu/menu.cpp ${GPU}/ps4gpu/game_labels.cpp ${GPU}/ps4gpu/display_passes.cpp)
 add_dependencies(ps4gpu ps4gpu_shaders)
 target_include_directories(ps4gpu PRIVATE ${PS4GPU_SHADER_DIR})
 target_link_libraries(ps4gpu PUBLIC ps4gpu_video ps4gpu_imgui)
