@@ -33,6 +33,9 @@ from full_boot_build import DEFAULT_HOOKS, intake, prepare_game
 from linux_preflight import c_compiler
 
 ROOT = Path(__file__).resolve().parents[1]
+# Inside the Linux AppImage (decision 0012) the tools sit next to a prebuilt kit: translator, Ninja,
+# libraries and headers (tools/package_linux_app.py). A checkout has none and builds them.
+KIT = ROOT / "kit"
 
 
 def data_root():
@@ -66,7 +69,19 @@ def apply_overlay(work, *filters):
                    cwd=work, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(work.parent)), check=True)
 
 
+def kit_record():
+    path = KIT / "kit.json"
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
 def build_translator(work):
+    kit = kit_record()
+    if kit:
+        shutil.copy2(KIT / "translator/ps4-recomp", work / "ps4-recomp")
+        shutil.copytree(KIT / "translator/pkg", work / "pkg")
+        print(f"kit {kit['source']}: PS4Recomp {kit['translator']['translator']}, overlay SHA256 "
+              f"{kit['translator']['overlay_sha256']}", flush=True)
+        return {**kit["translator"], "kit": kit["source"]}
     name, _, pin = bootstrap.PS4RECOMP
     repo = bootstrap.REFS / name
     if not (repo / ".git").exists():
@@ -148,6 +163,8 @@ def main():
         return
     if not args.output:
         parser.error("--output is required")
+    if kit_record():
+        os.environ["PATH"] = f"{KIT / 'bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}"
     compiler, detail = c_compiler()
     if not compiler:
         parser.error(detail)

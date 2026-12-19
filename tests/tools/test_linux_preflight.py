@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -102,6 +103,37 @@ class PreflightTest(unittest.TestCase):
     def test_gcc_serves_the_linux_cpu_target(self):
         self.tools -= {"clang", "clang++"}
         self.assert_only_fails()
+
+    def make_kit(self, translator=True):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        kit = Path(temporary.name) / "kit"
+        (kit / "translator").mkdir(parents=True)
+        (kit / "kit.json").write_text("{}")
+        if translator:
+            (kit / "translator/ps4-recomp").write_text("")
+            (kit / "translator/ps4-recomp").chmod(0o755)
+        return kit
+
+    def test_kit_replaces_go_ninja_and_openssl(self):
+        # The AppImage (decision 0012): only the C compiler comes from the system.
+        kit = self.make_kit()
+        self.tools -= {"go", "ninja"}
+        with mock.patch.object(preflight, "KIT", kit):
+            self.assert_only_fails()
+            output = self.run_stage("translator")[1]
+        self.assertIn("prebuilt in the AppImage", output)
+        probe = [command for command, source, _ in self.commands if source and "openssl/evp.h" in source][-1]
+        archive = probe.index(str(kit / "static/libcrypto.a"))
+        self.assertNotIn("-lcrypto", probe)
+        # The archive follows "-x none"; after "-x c" the compiler would read it as C source.
+        self.assertEqual(probe[probe.index("none") - 1], "-x")
+        self.assertLess(probe.index("none"), archive)
+
+    def test_kit_without_its_translator(self):
+        kit = self.make_kit(translator=False)
+        with mock.patch.object(preflight, "KIT", kit):
+            self.assert_only_fails("aot", "translator")
 
     def test_translator_needs_crypto_headers_and_library(self):
         for needle in ("openssl/evp.h", "-lcrypto"):

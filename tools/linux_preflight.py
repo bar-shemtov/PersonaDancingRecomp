@@ -15,6 +15,7 @@ temporary files. "ready" means the listed prerequisites were found. It does not 
 fixture passes, that a GPU or audio device works, or that the game builds or runs on Linux.
 """
 import argparse
+import ctypes.util
 import os
 from pathlib import Path
 import platform
@@ -98,7 +99,9 @@ def first_error(output):
 
 def compile_probe(compiler, language, standard, source, libraries=()):
     """(ok, detail): compile and link source with compiler (an argument list)."""
-    ok, output = run([*compiler, standard, "-pthread", "-x", language, "-", "-o", os.devnull, *libraries], source)
+    # "-x none" ends the source language, so archives among the libraries are linked, not compiled.
+    ok, output = run([*compiler, standard, "-pthread", "-x", language, "-", "-x", "none", "-o", os.devnull, *libraries],
+                     source)
     return ok, "compiles and links" if ok else first_error(output)
 
 
@@ -142,7 +145,18 @@ def check_fixtures(compiler, compiler_detail, page):
     yield ok, "C toolchain", f"{compiler_detail}: {detail}"
 
 
+KIT = Path(__file__).resolve().parents[1] / "kit"  # the AppImage's prebuilt kit (decision 0012)
+
+
+def kit_present():
+    return (KIT / "kit.json").is_file()
+
+
 def check_go():
+    if kit_present():
+        ok = os.access(KIT / "translator/ps4-recomp", os.X_OK)
+        yield ok, "Translator", "prebuilt in the AppImage" if ok else f"missing {KIT / 'translator/ps4-recomp'}"
+        return
     go = shutil.which("go")
     needed = ".".join(map(str, MIN_GO))
     if not go:
@@ -159,6 +173,15 @@ def check_go():
 
 
 def check_translator(compiler):
+    if kit_present():
+        ninja = str(KIT / "bin/ninja")
+        ok, output = run([ninja, "--version"])
+        yield ok, "Ninja", f"{output} (AppImage)" if ok else first_error(output)
+        if compiler:
+            ok, detail = compile_probe(compiler, "c", "-std=gnu11", CRYPTO_PROBE,
+                                       [f"-I{KIT / 'include'}", str(KIT / "static/libcrypto.a"), "-ldl", "-pthread"])
+            yield ok, "C library headers and linker", detail
+        return
     ninja = shutil.which("ninja")
     if not ninja:
         yield False, "Ninja", "not found"
@@ -199,6 +222,25 @@ def check_pipewire():
     return True, "PipeWire session", f"socket at {socket}; server and audio devices not contacted"
 
 
+def check_kit_graphics():
+    """The AppImage carries the GPU library and SDL3; the system needs only the Vulkan loader and a driver."""
+    yield True, "GPU library and SDL3", "prebuilt in the AppImage"
+    found = ctypes.util.find_library("vulkan")
+    yield found is not None, "Vulkan loader", (f"{found}; no driver or device queried" if found
+                                               else "libvulkan.so.1 not found (install your distribution's Vulkan loader)")
+
+
+def check_kit_audio():
+    """The AppImage's SDL3 plays through PulseAudio (PipeWire desktops run pipewire-pulse) or ALSA."""
+    directory = os.environ.get("PULSE_RUNTIME_PATH") or os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "pulse")
+    socket = Path(directory) / "native"
+    if os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("PULSE_RUNTIME_PATH"):
+        if socket.is_socket():
+            return True, "PulseAudio session", f"socket at {socket}; server and audio devices not contacted"
+        return False, "PulseAudio session", f"no socket at {socket} (SDL3 falls back to ALSA)"
+    return False, "PulseAudio session", "XDG_RUNTIME_DIR is not set (no user session)"
+
+
 def collect():
     """[(group, ok, label, detail)]; ok is None for a check that was not run."""
     system, machine, page, cpuinfo = host_facts()
@@ -212,6 +254,15 @@ def collect():
     if not native:
         return results + [(stage, None, "not checked", "needs a native Linux x86-64 host") for stage in STAGES]
     compiler, compiler_detail = c_compiler()
+    if kit_present():
+        checks = {
+            "fixtures": check_fixtures(compiler, compiler_detail, page),
+            "aot": check_go(),
+            "translator": check_translator(compiler),
+            "graphics": tuple(check_kit_graphics()),
+            "audio": (check_kit_audio(),),
+        }
+        return results + [(stage, *entry) for stage in STAGES for entry in checks[stage]]
     sdl = check_sdl3(compiler)
     checks = {
         "fixtures": check_fixtures(compiler, compiler_detail, page),

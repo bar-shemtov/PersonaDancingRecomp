@@ -38,7 +38,37 @@ modules/libSceUserService/ps4_user_service modules/libSceVideoRecording/ps4_vide
 """.split()
 
 
+def configure_kit(out, graph, sources):
+    """The AppImage's kit (decision 0012): static FFmpeg, OpenSSL and FreeType, libps4gpu.so and SDL3
+    copied next to the game (translated/lib, RPATH $ORIGIN/lib), headers and codec sources from the kit."""
+    kit = ROOT / "kit"
+    for name, _, _ in bootstrap.PS4RECOMP_3RDPARTY[:2]:
+        if not (out / name).exists():
+            shutil.copytree(kit / "codecs" / name, out / name)
+    sources += sorted(str(p.relative_to(out)) for p in (out / "libatrac9/C/src").glob("*.c"))
+    include = sorted(str(p.relative_to(out)) for p in (out / "runtime").rglob("*") if p.is_dir())
+    for name in ("linux_host.h", "linux_host.c", "pad.c", "dialogs.c", "audio.c", "settings_menu.c"):
+        shutil.copy2(ROOT / "runtime/linux" / name, out / "runtime/linux" / name)
+    for target, link in ((kit, "kit"), (ROOT / "runtime/gpu/ps4gpu", "gpu")):
+        if not (out / link).is_symlink():
+            (out / link).symlink_to(target, target_is_directory=True)
+    shutil.copytree(kit / "lib", out / "lib", dirs_exist_ok=True)
+    flags = " ".join("-I" + d for d in include) + " -Ilibatrac9/C/src -Iminimp3 -Ikit/include -Ikit/include/freetype2"
+    flags += " -Igpu -DPS4_LINUX_GAME -DPS4_GPU_BACKEND_SHADPS4=1"
+    static = " ".join(f"kit/static/{name}" for name in ("libavcodec.a", "libavutil.a", "libfreetype.a"))
+    link = f"{static} -Llib -l:libps4gpu.so -l:libSDL3.so.0 -lm -ldl -pthread -Wl,--disable-new-dtags,-rpath,'$$ORIGIN/lib'"
+    graph = graph.replace("build main.c.o: cc main.c\n", f"build main.c.o: cc main.c\n  cflags = $cflags {flags}\n")
+    edges = "".join(f"build {src}.o: cc {src}\n  cflags = $cflags {flags}\n" for src in sources)
+    objects = " ".join(src + ".o" for src in sources)
+    graph = graph.replace("build ps4_app: link ", edges + "build ps4_app: link " + objects + " ")
+    if "-lcrypto -o" not in graph:
+        raise ValueError("the translator's link line has no -lcrypto to replace")
+    (out / "build.ninja").write_text(graph.replace("-lcrypto -o", f"kit/static/libcrypto.a {link} -o"))
+
+
 def configure(out, graph):
+    if (ROOT / "kit/kit.json").is_file():
+        return configure_kit(out, graph, ["runtime/" + source + ".c" for source in SERVICES])
     gpu = ROOT / "build/linux/gpu/cmake"
     if not (gpu / "link.rsp").is_file():
         raise ValueError(f"Configure the Linux GPU library first (missing {gpu / 'link.rsp'})")
