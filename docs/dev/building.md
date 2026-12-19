@@ -1,6 +1,6 @@
 # Building from source
 
-Developer flow for macOS and iOS. If you only want to play, use the
+Developer flow for macOS and iOS. The experimental Linux build is described in the [Linux port](linux-port.md). If you only want to play, use the
 [macOS app](../user/macos-app.md) instead. Commands run from the repository root and every
 tool prints `--help`. Test commands are in [testing](testing.md); how the translator overlay is
 applied is in [translator overlay](translator-overlay.md); terms are in the [glossary](glossary.md).

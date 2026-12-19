@@ -18,9 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 GAME_LOCK = ROOT / "local/.game-instance.lock"
 # Shared test save (everything unlocked) when present, otherwise the player's saves.
 TEST_SAVES = ROOT / "local/p3d/saves/unlocked"
-PLAYER_SAVES = Path.home() / "Library/Application Support/PS4Recomp/saves"
+# The runtime's data root: Application Support on macOS, the XDG data directory on Linux.
+if sys.platform == "linux":
+    DATA_ROOT = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "PS4Recomp"
+else:
+    DATA_ROOT = Path.home() / "Library/Application Support/PS4Recomp"
+PLAYER_SAVES = DATA_ROOT / "saves"
 # Staged P3D DLC (content-ID-named entries); every probe lists it unless the caller overrides.
+# Otherwise the player's DLC folder is used when present.
 DLC_STAGING = ROOT / "local/p3d/dlc-1/addcont"
+PLAYER_DLC = DATA_ROOT / "CUSA12636/addcont"
 
 
 def acquire_game_lock():
@@ -77,8 +84,10 @@ def main() -> int:
             if source.is_dir():
                 shutil.copytree(source, saves, symlinks=True)
             environment["PS4_SAVEDATA_DIR"] = str(saves)
-        if not environment.get("PS4_ADDCONT_DIR") and DLC_STAGING.is_dir():
-            environment["PS4_ADDCONT_DIR"] = str(DLC_STAGING)
+        if not environment.get("PS4_ADDCONT_DIR"):
+            dlc = DLC_STAGING if DLC_STAGING.is_dir() else PLAYER_DLC
+            if dlc.is_dir():
+                environment["PS4_ADDCONT_DIR"] = str(dlc)
         if args.graphics_capture:
             capture = output / "graphics"
             capture.mkdir()

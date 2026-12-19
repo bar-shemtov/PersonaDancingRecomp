@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * ps4gpu: C interface to the vendored shadPS4 (c9018ee) GPU stack (Liverpool PM4 processor,
- * shader recompiler, Vulkan rasterizer, presenter) for the arm64 macOS runtime (decision 0004).
+ * shader recompiler, Vulkan rasterizer, presenter) for the translated runtime (decision 0004).
  *
  * Address contract: every address crossing this interface is a GUEST address. The library
  * translates through the configured window (guest_base + guest) and fails closed (abort with
@@ -34,15 +34,26 @@ typedef struct Ps4GpuFlipDone {
     int32_t buffer_index; /* VideoOut buffer slot, -1 = blank frame */
     int64_t flip_arg;
     int is_eop;           /* 1 when requested by a GPU (submit-and-flip) packet */
-    uint64_t present_ns;  /* CLOCK_UPTIME_RAW when presentation was queued */
+    uint64_t present_ns;  /* Host monotonic time at presentation (ns) */
 } Ps4GpuFlipDone;
+
+#ifdef __linux__
+struct SDL_Window;
+/* Snapshot the SDL3 Vulkan window's native handles on the main thread before
+ * starting the guest. The window must stay alive through ps4gpu_shutdown. */
+int ps4gpu_linux_prepare_window(struct SDL_Window *window);
+#endif
 
 typedef struct Ps4GpuConfig {
     uint8_t *guest_base;   /* host address of guest 0 */
-    uint8_t *backing_base; /* write-through alias of the same window (ps4gpu_create_backing_view) */
+    uint8_t *backing_base; /* write-through alias, LinuxGuestMemory.backing on Linux */
     uint64_t guest_size;   /* window size (0x80_0000_0000 in the runtime) */
+#ifdef __linux__
+    struct SDL_Window *linux_window; /* prepared SDL3 window or NULL for headless */
+#else
     void *metal_layer;     /* CAMetalLayer* of the game view, or NULL for headless */
-    uint32_t surface_width, surface_height; /* drawable size in pixels (metal_layer only) */
+#endif
+    uint32_t surface_width, surface_height; /* drawable size in pixels */
     int validation;        /* enable Vulkan validation layers when available */
     /* Guest address of 16 u64 VideoOut buffer labels (written 1 by a submit-and-flip packet,
      * reset to 0 when the next buffer is presented, as shadPS4), or 0 for none. */
@@ -52,9 +63,11 @@ typedef struct Ps4GpuConfig {
     void *user;
 } Ps4GpuConfig;
 
+#ifdef __APPLE__
 /* mach_vm_remap alias of [guest_base, guest_base + size): writes through it reach the guest
  * pages without faulting on pages the CPU-write tracker protected. 0 on success. */
 int ps4gpu_create_backing_view(uint8_t *guest_base, uint64_t size, uint8_t **backing_out);
+#endif
 
 int ps4gpu_init(const Ps4GpuConfig *cfg);
 void ps4gpu_shutdown(void);
@@ -212,7 +225,16 @@ typedef struct Ps4GpuMenuSettings {
     int pause_button;     /* [display] pauseButton: 0 = auto (touch screens), 1 = on, 2 = off; live */
     int touch_controls;   /* [display] touchControls (iOS): 0 = auto (no controller), 1 = on, 2 = off; live */
     int button_icons;     /* [display] buttonIcons (iOS): 0 = the controller's own, 1 = DualShock 4; live */
+    int skip_intro;       /* [system] skipIntro, next launch */
 } Ps4GpuMenuSettings;
+
+enum {
+    PS4GPU_MENU_PAGE_DISPLAY,
+    PS4GPU_MENU_PAGE_SYSTEM,
+    PS4GPU_MENU_PAGE_CONTROLS,
+    PS4GPU_MENU_PAGE_DLC,
+    PS4GPU_MENU_PAGE_COUNT
+};
 
 enum {
     PS4GPU_MENU_ENV_IS_PS4_PRO = 1u << 0,
@@ -335,6 +357,8 @@ typedef struct Ps4GpuMenuHost {
  * that no host settings are attached. */
 void ps4gpu_menu_configure(const Ps4GpuMenuHost *host);
 void ps4gpu_menu_set_open(int open);
+/* Open from the game's CONFIG screen. Returns zero if another modal owns input or the host is absent. */
+int ps4gpu_menu_open_page(int page);
 void ps4gpu_menu_toggle(void);
 /* Host, Escape key down (not a repeat). With the settings menu open it closes the menu; with the
  * quit prompt open it dismisses the prompt; otherwise it asks "Quit the game?" (Quit or Cancel).
@@ -357,6 +381,11 @@ void ps4gpu_menu_set_restart_handler(void (*restart)(void));
 /* Host, any thread: native full screen changed outside the menu (green button, Ctrl-Cmd-F). The Display page
  * shows the new state, so a later change from the menu starts from it. */
 void ps4gpu_menu_note_fullscreen(int on);
+/* Host, any thread: the menu's copy of the settings. Returns 0, or -1 before ps4gpu_menu_configure. */
+int ps4gpu_menu_settings(Ps4GpuMenuSettings *out);
+/* Host, any thread: settings changed outside the menu (the game's own settings screen). The menu shows them,
+ * so a later change from the menu starts from them. Ignored before ps4gpu_menu_configure. */
+void ps4gpu_menu_update_settings(const Ps4GpuMenuSettings *settings);
 /* 1 while the settings menu or the quit prompt owns the input (the game gets neutral pad input). */
 int ps4gpu_menu_is_open(void);
 

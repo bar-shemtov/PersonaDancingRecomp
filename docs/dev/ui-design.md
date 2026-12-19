@@ -15,9 +15,21 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 | In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`menu.cpp`, `menu_theme.h` in `runtime/gpu/ps4gpu`) | yes |
 | Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | yes (`INK` panel, white text) |
 | macOS launcher | SwiftUI (`apps/macos-launcher`, shapes in `LauncherTheme.swift`) | yes |
-| macOS alerts and file panels, iOS file pickers and menus | system | stay native |
+| Linux launcher | Dear ImGui with the SDL3 renderer (`apps/linux-launcher`, shapes in `launcher_theme.h`) | yes |
+| macOS alerts and file panels, iOS file pickers and menus, Linux folder dialogs (portal) | system | stay native |
 
-A Linux (or other) front end takes the same tokens and follows the rules below.
+## Setup and settings
+
+Desktop setup follows **Game → Extras → Build → Play**. On iPhone and iPad the
+third step is **Import** because the Mac has already built the code. Highlight
+the current step, validate the game before moving on and allow skipping extras.
+Show build progress by default and keep the full log behind Show Details.
+
+In CONFIG the game draws PORT with its own cursor, sounds and button legend.
+Use short labels. Reserve extra text for consequences such as replacing saves,
+restart requirements, conflicts and errors. Keep alternate binding gestures
+discoverable. The [function guide](p3d-functions.md) describes the handoff from
+an action row to the desktop or mobile settings page.
 
 ## Colour
 
@@ -83,6 +95,9 @@ pairs in use and that this table matches the header.
   amber (the Return key's action) or white with blue text; keyboard focus is the system's focus ring.
   `tools/dev/launcher_preview.py --output generated/macos/launcher-preview` renders every step to PNG
   files without showing a window, building or running anything.
+- **Linux launcher**: the same steps and boxes as the macOS launcher. Buttons are at least 48 pt high, the
+  amber one answers Return, and keyboard or controller focus is the amber outline of the in-game menu.
+  `persona-dancing-launcher --preview DIR` renders every step to PNG files the same way.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.

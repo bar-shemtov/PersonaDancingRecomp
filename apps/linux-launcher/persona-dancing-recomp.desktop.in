@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Template, not installed automatically (docs/dev/linux-port.md, Launcher). Replace @LAUNCHER@ with the
+# absolute path of build/linux-launcher/persona-dancing-launcher, then copy this file to
+# ~/.local/share/applications/persona-dancing-recomp.desktop.
+Type=Application
+Name=Persona Dancing Recomp
+Comment=Build and play your own copy of the game
+Exec=@LAUNCHER@
+Icon=applications-games
+Terminal=false
+Categories=Game;
+StartupWMClass=persona-dancing-recomp-launcher

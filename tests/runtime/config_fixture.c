@@ -157,6 +157,23 @@ static void parse_checks(void) {
     rc = ps4_config_parse("[system]\nisPS4Pro = true\n[display]\nrenderHeight = 1440\n", &s, err, sizeof(err));
     check("renderHeight with isPS4Pro: both kept", rc == 0 && s.is_ps4_pro == 1 && s.render_height == 1440, err);
 
+    check("skipIntro defaults to off", d.skip_intro == 0, "default is not off");
+    s = d;
+    rc = ps4_config_parse("[system]\nskipIntro = true\n", &s, err, sizeof(err));
+    check("skipIntro = true parses", rc == 0 && s.skip_intro == 1 && s.is_ps4_pro == 0, err);
+    s = d;
+    rc = ps4_config_parse("[display]\nskipIntro = true\n", &s, err, sizeof(err));
+    check("skipIntro in [display] is rejected", rc != 0 && strstr(err, "unknown key 'display.skipIntro'"), err);
+    s = d;
+    s.skip_intro = 1;
+    {
+        char text[8192];
+        Ps4Settings back = d;
+        rc = ps4_config_format(&s, text, sizeof(text));
+        check("skipIntro survives format and parse",
+              rc >= 0 && ps4_config_parse(text, &back, err, sizeof(err)) == 0 && back.skip_intro == 1, err);
+    }
+
     check("window defaults: fullscreen off, windowHeight 0 (default size)", d.fullscreen == 0 && d.window_height == 0,
           "default is not off/0");
     s = d;

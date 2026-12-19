@@ -1,0 +1,116 @@
+# P3D function guide
+
+Use this guide to pick a place to change behavior. The [hook index](p3d-hook-index.md)
+links each installed hook to its definition, rationale and direct fixture calls. For the
+original investigation and the language tables see [decision 0011](../decisions/0011-game-integration-layer.md).
+
+## Scope and evidence
+
+P3D US CUSA12636 01.00 only. Prepared ELF SHA-256
+`b3946a655dee4f8584c7621e038f667d85545bede4b1a825923ab4e5e4a684b4`.
+The [profile](../../runtime/boot/p3d-cusa12636-hooks.json) pins this image and the instruction
+at each site. Give another executable its own profile and repeat the analysis.
+
+The lookup windows below use hexadecimal guest virtual addresses. Each starts at a translated
+function entry and stops **before** the next emitted entry. They can include padding and
+unreached blocks. Names describe observed behavior. Offsets and register roles come from
+the local executable, generated C and runtime hooks. Treat a register as live only at
+the specified site. The probe at the end describes what ran.
+
+## Shared functions
+
+| Guest window | Role | Where to connect |
+| --- | --- | --- |
+| `21d9a0–21db60` | Boot task | State 2 tests the title route at `21da62` using byte `916ed8`. See `games/p3d/p3d_intro.c` for Skip intro. The developer CONFIG route also advances the title and main menu. |
+| `1f1720–1f18d0` | Update pad state | At `1f17e6`, combine injected buttons at device `rbx+1c` with this frame's `r13d` before the game clears the injection slot. |
+| `1f1ef0–1f1f00` | New press | `edx` uses game masks, e.g. Cross `80`, Circle `10`. Keep these separate from host controller codes and Orbis pad bits. |
+| `1f2070–1f2080` | Direction repeat | `edx` is the direction mask, e.g. Right 1, Left 2. Reuse the repeat test for scrolling. |
+| `2005e0–200620` | Update list container | At `2005f3`, `rbx` is the container, `eax` the state update result and `[rbp+8]` the caller return address. CONFIG returns to `13688a`, main menu to `153d69`. |
+| `2010e0–2015f0` | Update list state | Result 0 means no change, 1 next, 2 previous, 3 or 4 a page change. |
+| `200790–2007e0`, `200990–2009a0` | Selection | Get the selected iterator, then read the payload pointer at `[rdi+8]` in the second helper. |
+| `13ef90–13f0e0` | Add a button legend entry | Group, button and message arrive in `edi`, `esi`, `edx`. CONFIG's OK focus supplies the existing Cross/OK combination at `136560`. |
+
+For a new mouse or touch target, start in `modules/libScePad/ps4_p3d_menu_mouse.c`
+under the [patched runtime](translator-overlay.md). The same list update serves unrelated
+menus. Identify the caller in `g_list_sites` and check the list shape before applying any
+hit rectangle. Layout space is 960 × 540 inside the fitted game image.
+
+The state at `container+0x10` has wrap in bit 0 at `+0x00`, visible rows at `+0x44`,
+margin at `+0x48`, page at `+0x4c`, count at `+0x50`, selected row at `+0x54` and
+top at `+0x58`. The selected item is **top + row**. CONFIG can omit game rows, so an
+absolute list position cannot identify a setting. The pointer hook recognizes actions
+by counting back from the end. Keep the action block last.
+
+## CONFIG from entry to commit
+
+| Guest window | Behavior and dependencies |
+| --- | --- |
+| `134800–134870` | Open CONFIG from the main menu. |
+| `134870–134da0` | Create the menu and its list. The wrapper runs the original. Adjust allocation at `134896`, loop start at `134946` and descriptor lookup at `134a60`. Copy the 28 descriptors for the language selected by `906620` into guest memory before appending PORT. |
+| `10f300–10f3e0` | Initialize widget at `rdi`, with value `esi`, maximum `ecx` and kind `r9b`. The draw helper at `10f3e0–10fc00` omits the value for style zero. |
+| `1105a0–110630` | Set widget value. For a valid flag, clear the animation word at `+0` and set the current word at `+14`. Maximum and style are at `+18` and `+1c`. |
+| `136470–1380f0` | Update list, prompt and input. At `136b06`, `r12` is the item and `[rbp-30]` is the menu. By `136ecd`, `r12` is the menu and `r13` is the item. At `136f13`, `r14` is the selected descriptor. |
+| `13a0e0–13a930` | Draw visible list and help. At `13a5bf` hide only the stale help glyphs on PORT rows. Keep the game's layout, text release and OK help. |
+| `13ade0–13b250` | Draw one row. `edi` is selection, `rsi` the menu, `rdx` the item, `xmm0/1` the coordinates. The visible row switch is at `13ae7b`. Another switch at `138dcd` belongs to a separate animation path in `138cf0–139f60`. |
+| `1380f0–138190` | OK commits kinds 1 and 2. Action rows have no variable to write. |
+| `13b250–13b4f0`, `d1970–d1a80` | Default loop at `13b330` asks the second function for a default. `dil` is 0 for flags or 1 for values, `esi` is the variable ID. |
+| `1fa1d0–1fa1f0`, `1fa1f0–1fa240`, `1fa240–1fa290` | Flag get, set and clear respectively. `edi` is the variable ID. Check the game flag count at `7eacd8` before reserving `ff00 + port row index`. Forward game IDs to the original functions. |
+
+### Three different objects
+
+- **Descriptor** (`P3dConfigRow`, 24 bytes) holds ID at `+0`, kind at `+4`, max at
+  `+5`, variable at `+6`, guest label address at `+8` and help at `+10`. Kinds 0–4
+  are separator, flag, value, tab and header. Kind 5 is a port action.
+- **List payload** (32 bytes, built around `134ab3–134ad7`) holds iterator at `+0`,
+  flags at `+8`, descriptor address at `+10` and pending signed value at `+18`.
+- **Menu object** holds list at `+0`, sound at `+18`, current ID at `+58` and focus
+  at `+98` (1 means OK). Widget address is `menu + 0x420 + 36 * id` with a decimal
+  stride of 36 bytes. ID `0x20` overlaps the final field at `+0x8a4` of the original
+  `0x8a8` bytes. PORT starts at `0x21` and enlarges the allocation. The separator takes no ID.
+
+### Worked example — Custom controls
+
+1. In `games/p3d/p3d_config_menu.c`, find `kPortRows`. Each action carries a host
+   page number. Its label is copied to the guest page. Creation borrows header ID
+   `0x15` for an empty widget. Only the switch index changes, preserving the real ID.
+2. Draw through ID 9 for the regular selection highlight. At `136f13` supply button 9
+   and message 2 for group 2. At `137306` use ID 7's Cross path with switch bias 3.
+3. At `13741a` check `al` and the descriptor kind. Call `ps4_settings_menu_open_page`
+   on confirmation. Leave the result in place so the game's confirmation sound still runs.
+   Desktop queues the page for [the renderer](../../runtime/gpu/ps4gpu/menu.cpp).
+   iOS dispatches to the main thread and pushes the controls page.
+4. The existing input provider handles capture, conflict resolution and persistence.
+   On return, `136b06` mirrors any changed effective flag into its pending value and
+   widget. This keeps other pending edits intact until OK. A new boolean can follow
+   the FPS row. A new numeric row requires separate evidence for the value store.
+
+## Changing a hook safely
+
+- Inspect the caller, return path and live registers in the local disassembly and
+  generated `code_*.c`. Record bounds and dependencies. Add a profile entry with the
+  expected instruction and reason. The build rejects a mismatch.
+- Instruction hooks run **before** the named operation. Preserve inputs and flags the
+  next instruction needs. A replacement runs at entry and either calls the generated
+  `orig_fn_0x…` once or supplies guest results and consumes the guest return slot
+  (`p3d_guest_return` advances `rsp` by eight here). Never do both.
+- Check guest ranges before translating addresses through `ctx->mem_base`, including
+  nested pointers. Keep guest addresses in guest structures. Update the
+  [overlay and index](translator-overlay.md) together.
+- Run [the CONFIG fixture](../../tests/runtime/p3d_config_fixture.c) via
+  `python3 tests/runtime/p3d_config_test.py` and the relevant
+  [input tests](../../tests/runtime/game_mouse_test.py). Check unrecognized IDs,
+  fallback to original behavior, return-slot balance, pending edits and bounds.
+  Follow [the isolated probe rules](testing.md#isolated-game-probes) for a real run.
+  `P3D_DEV_START=config` is a development shortcut.
+
+## Verified scope
+
+On Linux x86-64, using the code published in `0fc7dda`, pinned PS4Recomp
+`63510f6384ba362af89491900f631172483b5eea`, Go 1.27.2 and GCC,
+`tools/linux_build.py --game … --output … --jobs 16` ran the translator with
+`-compile=false -linux-cpu … -opt 2 -hooks …`. Discovery reported 19,264 functions,
+1,246,514 instructions and zero cap hits. Compilation and linking succeeded.
+Scripted probes across the integration builds opened all four pages. The final run
+showed the Cross prompt, reassigned B from Circle to Cross and saved the binding
+and FPS choice in an isolated file. These checks cover one menu path. Full instruction
+semantics, physical input, song completion and Apple device behavior need separate checks.

@@ -16,7 +16,9 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
 #include <TargetConditionals.h>
+#endif
 
 #include <imgui.h>
 #include <imgui_internal.h> // SetKeyOwner: left/right step the render-resolution slider
@@ -83,6 +85,7 @@ std::vector<InputEvent> g_events;
 HostCopy g_host;
 uint32_t g_pad_last = 0;
 bool g_pad_suppress = false; // closed by the chord: game input stays neutral until release
+int g_requested_page = -1; // CONFIG -> present thread, protected by g_mutex
 bool g_clear_input = false;  // the menu (re)opened: drop stale ImGui key state
 
 // Present thread only.
@@ -270,6 +273,7 @@ void SetOpenLocked(bool open) {
         return;
     }
     g_open = open;
+    if (!open) g_requested_page = -1;
     g_events.clear();
     if (open) {
         g_clear_input = true;
@@ -561,10 +565,6 @@ void DrawRenderResolution(const HostCopy& host, Ps4GpuMenuSettings& next) {
         ImGui::Text("    This run: %dx%d (the game chose %dx%d).", host.render_width, host.render_height,
                     host.game_render_width, host.game_render_height);
     }
-    ImGui::TextDisabled("    The game renders at this size; the window shows it scaled (linear filter).");
-    ImGui::TextDisabled("    Independent of PS4 Pro mode. GPU work grows with the pixel count:");
-    ImGui::TextDisabled("    2160 is 4x the pixels of 1080, 1440 is 1.8x. The game sizes its render targets");
-    ImGui::TextDisabled("    once at boot, so a change needs a restart.");
     DrawRestartForLaunchSettings(host, next);
 }
 
@@ -604,7 +604,6 @@ void DrawWindowMode(const HostCopy& host, Ps4GpuMenuSettings& next) {
         ImGui::TextDisabled("    Largest that fits this screen: %dx%d. Larger sizes are off.",
                             host.window_max_height * 16 / 9, host.window_max_height);
     }
-    ImGui::TextDisabled("    Applies at once and is saved. Resizing the window by hand is not saved.");
 }
 
 // Left/right (d-pad or arrows) step an integer slider while it has the navigation cursor (as the
@@ -634,12 +633,12 @@ bool StepFocusedSlider(int& value, int min, int max) {
 // antiAliasing): how the game image is scaled into the window, texture filtering and anti-aliasing.
 void DrawGraphicsOptions(const HostCopy& host, Ps4GpuMenuSettings& next) {
     ImGui::Spacing();
-    ImGui::TextUnformatted("Scaling filter (game image to window)");
+    ImGui::TextUnformatted("Scaling filter");
     if (ImGui::RadioButton("Linear", next.scaling_filter == 0)) {
         next.scaling_filter = 0;
     }
     ImGui::SameLine();
-    if (ImGui::RadioButton("FSR 1 (AMD FidelityFX Super Resolution)", next.scaling_filter == 1)) {
+    if (ImGui::RadioButton("FSR 1", next.scaling_filter == 1)) {
         next.scaling_filter = 1;
     }
     ImGui::BeginDisabled(next.scaling_filter != 1);
@@ -667,10 +666,6 @@ void DrawGraphicsOptions(const HostCopy& host, Ps4GpuMenuSettings& next) {
         ImGui::Text("    This run: %dx%d rendered, %s to %dx%d.", host.render_width,
                     host.render_height, what, out_h * 16 / 9, out_h);
     }
-    ImGui::TextDisabled("    FSR 1 sharpens upscaling from a lower render resolution (for example 720p");
-    ImGui::TextDisabled("    on a phone, 1080p on a 1440p or 4K screen); above the window's size it");
-    ImGui::TextDisabled("    downscales with a smooth filter (supersampling). Linear is the cheapest.");
-
     ImGui::Spacing();
     ImGui::TextUnformatted("Anisotropic filtering");
     static constexpr int AnisoLevels[] = {0, 2, 4, 8, 16};
@@ -685,7 +680,6 @@ void DrawGraphicsOptions(const HostCopy& host, Ps4GpuMenuSettings& next) {
             next.anisotropy = level;
         }
     }
-    ImGui::TextDisabled("    Sharper textures at grazing angles (floors, stages). Game = the game's own.");
 
     ImGui::Spacing();
     ImGui::TextUnformatted("Anti-aliasing");
@@ -696,21 +690,18 @@ void DrawGraphicsOptions(const HostCopy& host, Ps4GpuMenuSettings& next) {
     if (ImGui::RadioButton("FXAA", next.anti_aliasing == 1)) {
         next.anti_aliasing = 1;
     }
-    ImGui::TextDisabled("    FXAA smooths jagged edges of the rendered image (and softens small text a little).");
-    ImGui::TextDisabled("    A higher render resolution than the window also removes jaggies (with FSR 1).");
-    ImGui::TextDisabled("    These options apply at once and are saved.");
 }
 
 void DrawDisplayTab(HostCopy& host) {
     Ps4GpuMenuSettings next = host.settings;
     bool fps = next.show_fps_counter != 0;
-    if (ImGui::Checkbox("Performance overlay (FPS, frame time)", &fps)) {
+    if (ImGui::Checkbox("FPS counter and frame time", &fps)) {
         next.show_fps_counter = fps;
     }
     FocusFirstItem();
     EnvNote(host, PS4GPU_MENU_ENV_SHOW_FPS_COUNTER);
 
-#if !TARGET_OS_IPHONE
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
     // iOS: the host never enables Apple's Metal HUD (it can lock up the GPU; decision 0009), so the
     // checkbox is left out there instead of doing nothing.
     bool hud = next.metal_hud != 0;
@@ -736,8 +727,6 @@ void DrawDisplayTab(HostCopy& host) {
     if (ImGui::RadioButton("Off##pause", next.pause_button == 2)) {
         next.pause_button = 2;
     }
-    ImGui::TextDisabled("    Top centre of the song screen: tap or click it to pause the game; hold it to open");
-    ImGui::TextDisabled("    this menu.");
 
     ImGui::Spacing();
     ImGui::TextUnformatted("Frame-rate cap");
@@ -757,15 +746,7 @@ void DrawDisplayTab(HostCopy& host) {
     if (ImGui::RadioButton("240 FPS", next.frame_rate_cap == 240)) {
         next.frame_rate_cap = 240;
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
-        ImGui::SetTooltip("240 needs a 240 Hz display and a frame time under 4.2 ms;\n"
-                          "built-in ProMotion displays show at most 120.");
-    }
-    ImGui::TextDisabled("    120 / 240 apply while a song is played: the song, notes, judgement and dancing");
-    ImGui::TextDisabled("    follow the music. Menus stay at 60 (their animations step once per frame).");
-    ImGui::TextDisabled("    Lower the render resolution if the song does not reach the cap.");
-    ImGui::TextDisabled("    30 presents at most one frame per two vblanks; the game steps once per frame,");
-    ImGui::TextDisabled("    so menus and movies run at half speed.");
+    ImGui::TextDisabled("120 and 240 FPS apply during songs only.");
 
     DrawWindowMode(host, next);
     DrawRenderResolution(host, next);
@@ -818,27 +799,26 @@ void DrawSaveFolder(const HostCopy& host) {
             g_save_stale = true;
         }
     }
-    ImGui::TextDisabled("    Empty = the default save folder. A leading ~ is your home folder; a relative path is");
-    ImGui::TextDisabled("    relative to config.toml. Type the path (keyboard). PS4_SAVEDATA_DIR overrides it for one run.");
+    ImGui::TextDisabled("    Leave blank for the default. Relative paths start beside config.toml.");
     if (g_save_view.env_fixed) {
         ImGui::TextDisabled("    PS4_SAVEDATA_DIR is set for this run: it overrides the saved folder.");
     }
-    ImGui::TextDisabled("    If the folder cannot be created or written, the save fails with a warning in the log.");
 }
 
 void DrawSystemTab(HostCopy& host) {
     Ps4GpuMenuSettings next = host.settings;
     g_render.dlc_text_active = false; // set again by DrawSaveFolder if its field is being edited
+    bool skip = next.skip_intro != 0;
+    if (ImGui::Checkbox("Skip intro", &skip)) next.skip_intro = skip;
+    FocusFirstItem();
     bool pro = next.is_ps4_pro != 0;
     if (ImGui::Checkbox("PS4 Pro (Neo) mode", &pro)) {
         next.is_ps4_pro = pro;
     }
     FocusFirstItem();
     EnvNote(host, PS4GPU_MENU_ENV_IS_PS4_PRO);
-    ImGui::TextDisabled("    Applies at next launch: the game asks sceKernelIsNeoMode while it boots.");
+    ImGui::TextDisabled("    Both take effect on the next launch.");
     ImGui::Text("    This run: %s.", host.ps4_pro_at_launch ? "PS4 Pro (Neo) mode" : "base PS4");
-    ImGui::TextDisabled("    The game then renders at 3840x2160 unless Display > Render resolution sets a size;");
-    ImGui::TextDisabled("    the mode also changes other hardware paths (GPU clock, memory, tiling).");
     DrawRestartForLaunchSettings(host, next);
     if (std::memcmp(&next, &host.settings, sizeof(next)) != 0) {
         Commit(host, next);
@@ -854,13 +834,10 @@ Ps4GpuControlsView g_controls_view;
 void DrawGameMouse(HostCopy& host) {
     Ps4GpuMenuSettings next = host.settings;
     bool mouse = next.game_mouse != 0;
-    if (ImGui::Checkbox("Mouse and touch in the game's own menus and songs", &mouse)) {
+    if (ImGui::Checkbox("Mouse and touch input", &mouse)) {
         next.game_mouse = mouse;
     }
     FocusFirstItem();
-    ImGui::TextDisabled("    Hover or tap selects, click confirms, right click goes back, wheel or drag scrolls;");
-    ImGui::TextDisabled("    during a song fingers on the drawn targets are the buttons and a swipe is a scratch.");
-    ImGui::TextDisabled("    Off: the game only reads the controller and the keyboard. Applies at once.");
     if (std::memcmp(&next, &host.settings, sizeof(next)) != 0) {
         Commit(host, next);
     }
@@ -915,8 +892,6 @@ void DrawControlsTab(HostCopy& host) {
         ImGui::TextColored(view.message_error ? ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE)
                                               : ps4gpu_theme::Color(PS4_UI_MUTED),
                            "%s", view.message);
-    } else {
-        ImGui::TextDisabled("Changes apply at once and are saved to the settings file.");
     }
 
     const ImVec4 conflict_color = ps4gpu_theme::Color(PS4_UI_YELLOW);
@@ -1070,8 +1045,7 @@ void DrawDlcTab(const HostCopy& host) {
             g_dlc_stale = true;
         }
     }
-    ImGui::TextDisabled("    Type the path (keyboard); a leading ~ is your home folder. Empty = the default folder.");
-    ImGui::TextDisabled("    The default folder is addcont next to config.toml (created at launch).");
+    ImGui::TextDisabled("    Leave blank for addcont beside config.toml.");
     if (g_dlc_view.env_fixed) {
         ImGui::TextDisabled("    PS4_ADDCONT_DIR is set for this run: it overrides the saved folder.");
     }
@@ -1088,7 +1062,6 @@ void DrawDlcTab(const HostCopy& host) {
     ImGui::PopTextWrapPos();
     ImGui::Text("Add-ons found: %d. Skipped folder entries: %d (one WARNING each in the log at launch).",
                 g_dlc_view.entry_count, g_dlc_view.skipped_count);
-    ImGui::TextDisabled("    Every valid add-on is listed to the game at launch; no flag is needed per launch.");
     ImGui::Spacing();
     if (ImGui::BeginChild("##dlc_entries", ImVec2(0.f, ImGui::GetTextLineHeightWithSpacing() * 9.f), true)) {
         if (g_dlc_view.shown == 0) {
@@ -1274,18 +1247,19 @@ void BuildQuitPrompt(vk::Extent2D extent) {
         std::scoped_lock lk{g_mutex};
         SetQuitPromptLocked(false);
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, ps4gpu_theme::Color(PS4_UI_INK_SOFT));
-    ImGui::TextUnformatted("Enter or Cross: quit.  Escape or Cancel: stay in the game.");
-    ImGui::PopStyleColor(2); // this and the dialogue box's ink
+    ImGui::PopStyleColor(); // dialogue box ink
     ImGui::End();
     ImGui::PopStyleColor(3);
 }
 
 void BuildUi(vk::Extent2D extent) {
     HostCopy host;
+    int request;
     {
         std::scoped_lock lk{g_mutex};
         host = g_host;
+        request = g_requested_page;
+        g_requested_page = -1;
     }
     const MenuLayout layout = ComputeLayout(extent); // FontScaleMain and the touch row height are set in BeginFrame
     ImGui::SetNextWindowPos(ImVec2(extent.width * 0.5f, layout.top), ImGuiCond_Always, ImVec2(0.5f, 0.f));
@@ -1319,8 +1293,7 @@ void BuildUi(vk::Extent2D extent) {
         ImGui::PopTextWrapPos();
     }
     // L1/R1 (Q/E on the keyboard) switch pages; the tab bar is also reachable with the d-pad.
-    constexpr int PageCount = 4;
-    int request = -1;
+    constexpr int PageCount = PS4GPU_MENU_PAGE_COUNT;
     // Circle (Back) with nothing left to cancel closes the menu. A popup that this press closed (it was
     // open last frame) and a field being edited keep the menu open; Escape stays with the host.
     const bool popup_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
@@ -1328,7 +1301,7 @@ void BuildUi(vk::Extent2D extent) {
                              !g_render.popup_open_last && !g_render.dlc_text_active &&
                              !ImGui::IsAnyItemActive();
     g_render.popup_open_last = popup_open;
-    if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || g_render.dlc_text_active) {
+    if (request >= 0 || popup_open || g_render.dlc_text_active) {
         // A Controls page question or capture is open, or the DLC folder is being typed: stay on the page.
     } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
         request = (g_render.page + PageCount - 1) % PageCount;
@@ -1347,8 +1320,12 @@ void BuildUi(vk::Extent2D extent) {
             const bool tab_open = ImGui::BeginTabItem(PageNames[i], nullptr, flags);
             ImGui::PopStyleVar();
             if (tab_open) {
-                if (g_render.page != i && request < 0) {
-                    g_render.focus_first_item = true; // selected with the d-pad or the mouse
+                if (g_render.page != i) {
+                    g_render.focus_first_item = true;
+                }
+                if (g_render.page != i || request == i) {
+                    ImGui::SetScrollY(0.f);
+                    std::fprintf(stderr, "[ps4gpu] settings page %s\n", PageNames[i]);
                 }
                 g_render.page = i;
                 ImGui::Spacing();
@@ -1387,8 +1364,7 @@ void BuildUi(vk::Extent2D extent) {
         SetOpenLocked(false);
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("F1, Esc, Circle or holding L3+R3: close.  L1/R1 or Q/E: change page.  "
-                        "The game gets no input while the menu is open.");
+    ImGui::TextDisabled("F1 / Circle   Close      Q / E or L1 / R1   Change page");
     if (touch_ui) {
         ImGui::PopTextWrapPos();
         if (popup_open) {
@@ -1565,6 +1541,14 @@ extern "C" void ps4gpu_menu_set_open(int open) {
     SetOpenLocked(open != 0);
 }
 
+extern "C" int ps4gpu_menu_open_page(int page) {
+    std::scoped_lock lk{g_mutex};
+    if (page < 0 || page >= PS4GPU_MENU_PAGE_COUNT || !g_host.attached || InputActive()) return 0;
+    g_requested_page = page;
+    SetOpenLocked(true);
+    return 1;
+}
+
 extern "C" void ps4gpu_menu_toggle(void) {
     std::scoped_lock lk{g_mutex};
     if (g_quit_prompt.load()) {
@@ -1622,6 +1606,18 @@ extern "C" void ps4gpu_menu_set_restart_handler(void (*restart)(void)) {
 extern "C" void ps4gpu_menu_note_fullscreen(int on) {
     std::scoped_lock lk{g_mutex};
     g_host.settings.fullscreen = on ? 1 : 0;
+}
+
+extern "C" int ps4gpu_menu_settings(Ps4GpuMenuSettings* out) {
+    std::scoped_lock lk{g_mutex};
+    if (!g_host.attached || !out) return -1;
+    *out = g_host.settings;
+    return 0;
+}
+
+extern "C" void ps4gpu_menu_update_settings(const Ps4GpuMenuSettings* settings) {
+    std::scoped_lock lk{g_mutex};
+    if (g_host.attached && settings) g_host.settings = *settings;
 }
 
 extern "C" int ps4gpu_menu_is_open(void) {

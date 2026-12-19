@@ -50,8 +50,9 @@ def main():
     scratch.mkdir()
 
     build = run(["clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{CORE}", "-o", str(fixture),
+                 *(["-D_GNU_SOURCE"] if sys.platform == "linux" else []),
                  str(TOOLS / "config_fixture.c"), str(CORE / "ps4_config.c"),
-                 str(CORE / "ps4_input_map.c")])
+                 str(CORE / "ps4_input_map.c"), "-lm"])
     if build.returncode != 0:
         sys.exit(f"fixture build failed:\n{build.stderr}")
 

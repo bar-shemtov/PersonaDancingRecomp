@@ -90,7 +90,8 @@ struct LauncherSettings: Codable {
 // MARK: - Model
 
 enum Phase: Equatable {
-    case setup          // choose folders
+    case setup          // validate the game folder
+    case extras         // optional folders
     case tools          // compiler missing
     case checking
     case building       // macOS build
@@ -120,6 +121,7 @@ final class LauncherModel: ObservableObject {
     @Published var stageMessage = ""
     @Published var percent: Double? = nil
     @Published var logText = ""
+    @Published var showDetails = false
     @Published var message = ""                  // last error or notice
     @Published var messageIsError = false
     @Published var toolsMessage = ""
@@ -148,6 +150,10 @@ final class LauncherModel: ObservableObject {
     // MARK: start
 
     func start() {
+        // Older launchers remembered these selections even after the game
+        // changed them. Only write folders explicitly chosen during this setup.
+        settings.dlcFolder = nil
+        settings.savesFolder = nil
         guard let folder = settings.gameFolder else { phase = .setup; return }
         refreshStatus(folder: folder, autoBuild: true)
     }
@@ -194,7 +200,7 @@ final class LauncherModel: ObservableObject {
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         settings[keyPath: which] = url.path
-        if which == \LauncherSettings.gameFolder { validateGame() }
+        if which == \LauncherSettings.gameFolder { message = ""; validateGame() }
     }
 
     func validateGame() {
@@ -203,36 +209,59 @@ final class LauncherModel: ObservableObject {
         gameCheck = "Checking…"
         var result = ""
         var valid = false
+        var checkedTitle = ""
         let check = BuilderRun(arguments: ["check-game", "--game", folder], onEvent: { event in
             if event["event"] as? String == "game" {
                 valid = true
-                result = "\(event["title"] as? String ?? "") (\(event["title_id"] as? String ?? ""), version \(event["app_ver"] as? String ?? "")): supported, decrypted."
+                checkedTitle = event["title"] as? String ?? ""
+                result = "\(event["title_id"] as? String ?? "")  /  Version \(event["app_ver"] as? String ?? "")"
             } else if event["event"] as? String == "error" {
                 result = event["message"] as? String ?? "Not usable."
             }
-        }, onExit: { [weak self] _ in
-            self?.gameCheck = result
-            self?.gameValid = valid
+        }, onExit: { [weak self] status in
+            guard let self, self.settings.gameFolder == folder else { return }
+            self.title = checkedTitle
+            self.gameCheck = result.isEmpty ? "The game check failed." : result
+            self.gameValid = valid && status == 0
         })
         launch(check)
     }
 
     func continueSetup() {
         guard let folder = settings.gameFolder, gameValid else { return }
-        settings.save()
+        message = ""
+        for case let path? in [settings.dlcFolder, settings.savesFolder] {
+            if path.utf8.count >= 1024 || path.utf8.contains(where: { $0 < 0x20 }) {
+                show("Choose a shorter folder path without control characters.", error: true)
+                return
+            }
+        }
         var args = ["set-folders", "--game", folder]
         if let dlc = settings.dlcFolder, !dlc.isEmpty { args += ["--dlc", dlc] }
         if let saves = settings.savesFolder, !saves.isEmpty { args += ["--saves", saves] }
-        if args.count == 3 { refreshStatus(folder: folder, autoBuild: true); return }
+        if args.count == 3 { finishSetup(folder); return }
+        phase = .checking
+        stageMessage = "Saving folders…"
         var failure = ""
         let set = BuilderRun(arguments: args, onEvent: { event in
             if event["event"] as? String == "error" { failure = event["message"] as? String ?? "" }
-        }, onExit: { [weak self] _ in
+        }, onExit: { [weak self] status in
             guard let self else { return }
-            if !failure.isEmpty { self.show("Could not write config.toml: \(failure)", error: true); return }
-            self.refreshStatus(folder: folder, autoBuild: true)
+            if status != 0 || !failure.isEmpty {
+                self.show(failure.isEmpty ? "Could not save the folders." : failure, error: true)
+                self.phase = .extras
+                return
+            }
+            self.finishSetup(folder)
         })
         launch(set)
+    }
+
+    private func finishSetup(_ folder: String) {
+        settings.dlcFolder = nil
+        settings.savesFolder = nil
+        settings.save()
+        refreshStatus(folder: folder, autoBuild: true)
     }
 
     // MARK: build
@@ -270,6 +299,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func startBuild(arguments: [String], phase newPhase: Phase, done: @escaping ([String: Any]) -> Void) {
+        showDetails = false
         phase = newPhase
         stage = ""
         stageMessage = "Starting…"
@@ -290,7 +320,7 @@ final class LauncherModel: ObservableObject {
                 }
             case "progress":
                 self.percent = (event["percent"] as? Double) ?? Double(event["percent"] as? Int ?? 0)
-                self.stageMessage = "Compiling \(event["done"] ?? 0) of \(event["total"] ?? 0): \(event["file"] as? String ?? "")"
+                self.stageMessage = "Compiling \(event["done"] ?? 0) of \(event["total"] ?? 0)"
             case "done": finished = event
             case "error": failure = event
             default: break
@@ -368,6 +398,8 @@ final class LauncherModel: ObservableObject {
 
     func play() {
         guard let folder = settings.gameFolder, !executable.isEmpty else { return }
+        showDetails = false
+        logText = ""
         let logs = titleFolder.appendingPathComponent("logs")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         let logFile = logs.appendingPathComponent("game.log")
@@ -511,6 +543,7 @@ struct LauncherScreen: View {
             DialogueBox(title: boxTitle) {
                 switch model.phase {
                 case .setup: setup
+                case .extras: extras
                 case .tools: tools
                 case .checking: ProgressView(model.stageMessage).frame(maxWidth: .infinity)
                 case .building, .buildingIOS: building
@@ -524,7 +557,10 @@ struct LauncherScreen: View {
                         .font(.callout).foregroundStyle(model.messageIsError ? Color.danger : Color.inkSoft)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
-                if !model.logText.isEmpty && model.phase != .building && model.phase != .buildingIOS { logView }
+                if model.phase == .ready && model.messageIsError && !model.logText.isEmpty {
+                    detailsButton
+                    if model.showDetails { logView }
+                }
             }
             Spacer(minLength: 0)
         }
@@ -537,23 +573,33 @@ struct LauncherScreen: View {
 
     var boxTitle: String {
         switch model.phase {
-        case .setup: "Set up your game"
+        case .setup: "Game folder"
+        case .extras: "DLC & saves"
         case .tools: "Developer tools needed"
         case .checking: "Checking"
-        case .building: "Building for this Mac"
+        case .building: "Building"
         case .buildingIOS: "Building your iPhone/iPad app"
         case .ready: model.executable.isEmpty ? "Not built yet" : "Ready to play"
         case .running: "Starting"
         }
     }
 
+    var currentStep: Int {
+        switch model.phase {
+        case .setup: 0
+        case .extras: 1
+        case .ready: model.executable.isEmpty ? 2 : 3
+        case .running: 3
+        default: 2
+        }
+    }
+
     var header: some View {
-        VStack(alignment: .leading, spacing: PS4_UI_SPACE_XS) {
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_M) {
             Text(model.title.isEmpty ? "Persona Dancing Recomp" : model.title).textCase(.uppercase)
                 .font(.title.weight(.black)).titleStyle()
                 .accessibilityAddTraits(.isHeader)
-            Text("Builds and runs your own copy of the game on this Mac. This app contains no game code or assets.")
-                .font(.callout).foregroundStyle(Color.mutedOnBlue).fixedSize(horizontal: false, vertical: true)
+            SetupProgress(current: currentStep)
             if LauncherModel.translocated {
                 Label("macOS runs this app from a temporary copy (App Translocation). Quit, move the app to Applications with Finder and open it there, or run xattr -dr com.apple.quarantine on the app in Terminal.",
                       systemImage: "exclamationmark.triangle")
@@ -564,33 +610,55 @@ struct LauncherScreen: View {
     }
 
     var setup: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            FolderRow(label: "Game folder", detail: "The decrypted game folder: it contains eboot.bin and sce_sys/param.sfo.",
-                      path: model.settings.gameFolder,
-                      choose: { model.choose(\.gameFolder, prompt: "Choose the decrypted game folder (with eboot.bin and sce_sys).") },
-                      clear: nil)
-            if !model.gameCheck.isEmpty {
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_M) {
+            Text("Choose your decrypted game folder containing eboot.bin and sce_sys/param.sfo.")
+            if let path = model.settings.gameFolder {
+                Text(path).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+            }
+            if model.gameCheck == "Checking…" {
+                Text(model.gameCheck).foregroundStyle(Color.inkSoft)
+            } else if !model.gameCheck.isEmpty {
                 Label(model.gameCheck, systemImage: model.gameValid ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(model.gameValid ? Color.row : Color.amberText).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            FolderRow(label: "DLC folder (optional)", detail: "A folder with one sub-folder per add-on. Without it the default folder next to the settings is used.",
-                      path: model.settings.dlcFolder,
+            Text("The first build needs Apple’s Command Line Tools, about 2 GB of free space and a few minutes.")
+                .font(.footnote).foregroundStyle(Color.inkSoft).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if model.gameValid {
+                    Button("Change Folder…", action: chooseGame).buttonStyle(.theme)
+                    Spacer()
+                    Button("Continue") { model.phase = .extras }
+                        .buttonStyle(.themePrimary).keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Choose Game Folder…", action: chooseGame)
+                        .buttonStyle(.themePrimary).keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+    }
+
+    private func chooseGame() {
+        model.choose(\.gameFolder, prompt: "Choose the decrypted game folder containing eboot.bin and sce_sys.")
+    }
+
+    var extras: some View {
+        VStack(alignment: .leading, spacing: PS4_UI_SPACE_M) {
+            Text("Optional. Leave either folder blank to keep the in-game setting.")
+            FolderRow(label: "DLC folder", detail: "One folder per add-on", path: model.settings.dlcFolder,
                       choose: { model.choose(\.dlcFolder, prompt: "Choose the folder that contains your DLC folders.") },
                       clear: { model.settings.dlcFolder = nil })
-            FolderRow(label: "Save folder (optional)", detail: "An existing save-data folder to keep using. Without it saves go to ~/Library/Application Support/PS4Recomp/saves.",
-                      path: model.settings.savesFolder,
+            FolderRow(label: "Save folder", detail: "Existing save data", path: model.settings.savesFolder,
                       choose: { model.choose(\.savesFolder, prompt: "Choose your existing save-data folder.") },
                       clear: { model.settings.savesFolder = nil })
             HStack {
+                Button("Back") { model.message = ""; model.phase = .setup }
+                    .buttonStyle(.theme).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Continue") { model.continueSetup() }.buttonStyle(.themePrimary)
-                    .keyboardShortcut(.defaultAction).disabled(!model.gameValid)
+                Button(model.executable.isEmpty ? "Build Game" : "Save Changes") { model.continueSetup() }
+                    .buttonStyle(.themePrimary).keyboardShortcut(.defaultAction)
             }
-            Text("The first start translates and compiles the game on this Mac. It needs Apple's Command Line Tools, about 2 GB of free disk space and a few minutes.")
-                .font(.footnote).foregroundStyle(Color.inkSoft).fixedSize(horizontal: false, vertical: true)
         }
-        .onAppear { if model.settings.gameFolder != nil && !model.gameValid { model.validateGame() } }
     }
 
     var tools: some View {
@@ -605,15 +673,22 @@ struct LauncherScreen: View {
 
     var building: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !model.rebuildReason.isEmpty && model.phase == .building { Text(model.rebuildReason).font(.callout).foregroundStyle(Color.inkSoft) }
             if let percent = model.percent {
                 ProgressView(value: percent, total: 100) { Text(model.stageMessage).lineLimit(1).truncationMode(.middle) }
             } else {
                 ProgressView { Text(model.stageMessage) }.progressViewStyle(.linear)
             }
-            logView
-            HStack { Spacer(); Button("Cancel") { model.cancel() }.buttonStyle(.theme) }
+            HStack {
+                detailsButton
+                Spacer()
+                Button("Cancel") { model.cancel() }.buttonStyle(.theme).keyboardShortcut(.cancelAction)
+            }
+            if model.showDetails { logView }
         }
+    }
+
+    var detailsButton: some View {
+        Button(model.showDetails ? "Hide Details" : "Show Details") { model.showDetails.toggle() }.buttonStyle(.theme)
     }
 
     var logView: some View {
@@ -639,8 +714,6 @@ struct LauncherScreen: View {
             } else {
                 Button { model.play() } label: { Label("Play", systemImage: "play.fill").frame(minWidth: 120).padding(.vertical, PS4_UI_SPACE_XS) }
                     .buttonStyle(.themePrimary).keyboardShortcut(.defaultAction)
-                Text("In the game: F1 or L3+R3 opens the settings (display, controls, DLC and save folders).")
-                    .font(.footnote).foregroundStyle(Color.inkSoft)
             }
             Divider()
             ViewThatFits(in: .horizontal) {
@@ -654,16 +727,22 @@ struct LauncherScreen: View {
     }
 
     @ViewBuilder var fileButtons: some View {
-        Button("Build iPhone/iPad App…") { model.buildIOS() }.buttonStyle(.theme).disabled(model.executable.isEmpty)
-        Button("Change Folders…") { model.gameCheck = ""; model.phase = .setup }.buttonStyle(.theme)
-        Button("Rebuild") { model.build() }.buttonStyle(.theme)
+        if !model.executable.isEmpty {
+            Button("Build iPhone/iPad App…") { model.buildIOS() }.buttonStyle(.theme)
+        }
+        Button("Change Folders…") {
+            model.message = ""
+            model.phase = .setup
+            model.validateGame()
+        }.buttonStyle(.theme)
+        if !model.executable.isEmpty { Button("Rebuild") { model.build() }.buttonStyle(.theme) }
         Button("Show Files") { model.reveal(model.titleFolder.appendingPathComponent("config.toml")) }.buttonStyle(.theme)
     }
 
     var running: some View {
         HStack(spacing: PS4_UI_SPACE_M) {
             ProgressView().controlSize(.small)
-            Text("Starting the game… This window closes once the game is running. Quit the game with Cmd-Q in its window.")
+            Text("Starting the game…")
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button("Stop Game") { model.stopGame() }.buttonStyle(.theme)

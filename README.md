@@ -115,11 +115,15 @@ Contributors: see [CONTRIBUTING.md](CONTRIBUTING.md). New agents can start with 
 
 ## Settings and controls
 
-The in-game settings menu opens with F1 on macOS, with L3+R3 held for one second on a controller,
-and with a long press on the pause button (or two fingers held still for one second) on touch
-devices. Settings are stored in `~/Library/Application Support/PS4Recomp/CUSA12636/config.toml`.
-Keys, controls, environment overrides and known limits are in
-[settings and controls](docs/user/settings-and-controls.md).
+Open **CONFIG → PORT** for quick settings, Display, System and saves, DLC and
+Custom controls. Choose **OK** to save quick settings. The other pages save
+independently. Shortcuts include F1 on macOS and Linux, holding L3+R3 for one
+second, and a long press on the pause button or a two-finger hold on touch devices.
+See [settings and controls](docs/user/settings-and-controls.md) for bindings and file locations.
+
+For development, the [P3D function guide](docs/dev/p3d-functions.md) traces CONFIG,
+pad input and list navigation. The [hook index](docs/dev/p3d-hook-index.md) links
+guest addresses to the corresponding runtime code and tests.
 
 ## Credits
 

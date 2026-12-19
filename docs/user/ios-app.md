@@ -30,21 +30,20 @@ the port itself: [decision 0005](../decisions/0005-ios-port.md) and [decision 00
 1. Copy the decrypted game folder (the one with `eboot.bin` and `sce_sys`) to the device, for example
    with Finder (device > Files), AirDrop to Files, or a USB drive. Optional: your DLC folder and your save
    folder from the Mac (`~/Library/Application Support/PS4Recomp/saves`).
-2. Open the app. Without a game folder it shows the setup screen:
-   - "Choose Game Folder…" opens the folder picker. The app checks the folder (eboot.bin, param.sfo, the
-     title the app was built for). Then choose "Use in Place" (nothing is copied; the folder must stay
-     where it is) or "Copy into the App" (copied into the app's own folder with a progress bar; needs the
-     space twice while the source exists; Cancel removes a half-copied folder).
-   - "Choose DLC Folder…" (optional): one sub-folder per add-on. "Copy into the App" puts it into the
-     app's `addcont` folder and applies at once; a folder used in place applies from the next start.
-   - "Import Saves…" (optional): copied into the app's `saves` folder.
-   - "Start" starts the game.
+2. Open the app and follow the four steps if it asks for a game folder.
+   - **Game** checks the folder and title. For an external folder, choose **Use in Place** to
+     keep it where it is or **Copy into the App** to make a second copy. Allow room for both.
+   - **Extras** accepts optional DLC and save folders. Back up saves first. Matching saves
+     will be replaced. Choose **Import** or **Continue Without Extras**.
+   - **Import** shows progress. Cancelling removes an unfinished game copy. Files already
+     imported into existing DLC and save folders can remain.
+   - Choose **Play** once the folders are ready.
 3. Later starts go straight to the game. If a folder used in place was moved or deleted, the setup screen
    comes back and says so.
 
 Copying the game folder into the app's folder with the Files app (the old way) still works: the app uses
 the first folder there that contains `eboot.bin` and `sce_sys/param.sfo`. Settings are in the app's
-`config.toml` (in the game: the on-screen menu button or L3+R3), logs in `logs/ps4-recomp.log`, both
+`config.toml` (in the game: CONFIG → PORT or hold L3+R3), logs in `logs/ps4-recomp.log`, both
 visible in the Files app under the app's name.
 
 ## iPhone Duo (foldable)
