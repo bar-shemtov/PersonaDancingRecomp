@@ -7,7 +7,7 @@ tracked patch, the overlay, instead of tracking a fork.
 | File | Role |
 | --- | --- |
 | `runtime/boot/p3d-boot.patch` | every change to upstream `pkg/` (translator and runtime), GPL-2.0-only as a whole (see the patch header); whitespace is significant (`.gitattributes` marks it `-whitespace`) |
-| `runtime/boot/p3d-cusa12636-hooks.json` | the executable profile: title id, executable hash, per-function hooks with the expected instruction text that gates each hook |
+| `runtime/boot/p3d-cusa12636-hooks.json`, `runtime/boot/p5d-cusa12380-hooks.json` | the executable profiles (selected by title in `tools/game_profiles.py`): executable hash, per-function hooks with the expected instruction text that gates each hook |
 | `local/ps4recomp-full/` | ignored working copy: pinned upstream plus the overlay; edit here |
 
 ## Workflow
