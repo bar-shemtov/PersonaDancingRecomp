@@ -31,6 +31,7 @@ class PreflightTest(unittest.TestCase):
         self.go = "go version go1.27.1 linux/amd64"
         self.failing = {}  # text found in a command line or probe source -> diagnostic
         self.socket = True
+        self.vulkan = "libvulkan.so.1"  # what ctypes.util.find_library reports (kit mode)
         self.commands = []
         self.environment = {"XDG_RUNTIME_DIR": "/run/user/1000"}
 
@@ -53,6 +54,7 @@ class PreflightTest(unittest.TestCase):
                 mock.patch.object(preflight.shutil, "which",
                                   lambda name: f"/bin/{name}" if name in self.tools else None), \
                 mock.patch.object(preflight.Path, "is_socket", lambda path: self.socket), \
+                mock.patch.object(preflight.ctypes.util, "find_library", lambda name: self.vulkan), \
                 mock.patch.dict(preflight.os.environ, self.environment, clear=True), \
                 redirect_stdout(output):
             code = preflight.main(["--stage", stage])
@@ -129,6 +131,15 @@ class PreflightTest(unittest.TestCase):
         # The archive follows "-x none"; after "-x c" the compiler would read it as C source.
         self.assertEqual(probe[probe.index("none") - 1], "-x")
         self.assertLess(probe.index("none"), archive)
+
+    def test_kit_needs_vulkan_loader_and_sound_session(self):
+        kit = self.make_kit()
+        with mock.patch.object(preflight, "KIT", kit):
+            self.vulkan = None
+            self.assert_only_fails("graphics")
+            self.vulkan, self.socket = "libvulkan.so.1", False
+            self.assert_only_fails("audio")
+            self.assertIn("pulse/native", self.run_stage("audio")[1])
 
     def test_kit_without_its_translator(self):
         kit = self.make_kit(translator=False)
@@ -208,6 +219,7 @@ class PreflightTest(unittest.TestCase):
         self.socket = False
         self.assert_only_fails("audio")
         self.socket = True
+        self.vulkan = "libvulkan.so.1"  # what ctypes.util.find_library reports (kit mode)
         del self.environment["XDG_RUNTIME_DIR"]
         self.assert_only_fails("audio")
 
