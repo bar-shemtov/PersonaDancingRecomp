@@ -39,6 +39,11 @@ GROUPS = (
     ("Display and frame timing",
      "Render size selection and the main loop's frame time.",
      lambda f, r: f in ("ps4_hook_p3d_render_size", "ps4_hook_p3d_frame_dt")),
+    ("Main menu QUIT item",
+     "A seventh main menu row drawn from crops of the game's own pictures and letters.",
+     lambda f, r: f.startswith(("p3d_main_menu_", "p3d_hook_sprite_")) or (
+         f.startswith("p3d_hook_main_menu_")
+         and f not in ("p3d_hook_main_menu_confirm", "p3d_hook_main_menu_item"))),
     ("Boot sequence and development routes",
      "Intro skip and the `P3D_DEV_START` main menu route.",
      lambda f, r: f.startswith(("p3d_hook_boot_", "p3d_hook_main_menu_"))),

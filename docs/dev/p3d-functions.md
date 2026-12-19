@@ -84,6 +84,28 @@ by counting back from the end. Keep the action block last.
    widget. This keeps other pending edits intact until OK. A new boolean can follow
    the FPS row. A new numeric row requires separate evidence for the value store.
 
+## Main menu and its pictures
+
+`games/p3d/p3d_main_menu.c` adds QUIT as a seventh row and draws it from the game's own
+pictures. All sprites here come from one 2048 × 1024 layout texture; one texel is half a
+layout unit.
+
+| Guest window | Behavior and dependencies |
+| --- | --- |
+| `153a30–153be0` | Create. Six rows are added to the list at `object+0x20` with `200620(list, 0)`; a seventh is added at `153b5d`. |
+| `155a40–157f20` | Draw while the column slides in. The row loop at `155fc0–1560b6` asks for the width of part `28 + row` at `155ff1` and draws it at `156087`. After the loop, a switch at `1560c7` (rows 0–5) sums the selected row's letter widths into `xmm1`; other rows jump to `15622b` with `xmm1` as it is. |
+| `157f20–158b70` | Draw the settled column, also dimmed behind SYSTEM and CONFIG. Alpha is the low byte of `[rbp-30]`, the picture draw is at `158067`, and it tail-calls `158b70`. |
+| `158b70–158f10` | Selected row's letters. Per row it builds tables of letter parts, settled x and spread x, plus a y, and calls `158f10(stripes, layout, counter, parts, settled, spread, xmm0 x, xmm1 y, [rsp] count, [rsp+8] alpha)`. That function draws every outline part, then every face (`part + 14`), then the stripes masked by the letters. |
+| `45f10`, `45bd0–45e20` | Draw a layout part: `edi` RGBA colour (alpha in the low byte), `esi` part, `rdx` layout, `ecx` flags, `xmm0/1` x/y, `xmm2` depth (not a scale). Flag `4` mirrors left to right and `2` top to bottom (texture corner order, table `4511a0`). A part outside the layout asserts (`app_spr.c:563`). |
+| `45de6` | The quad call (`204780`). `rsi` points at the normalized texture rectangle and `rbx` at the part record (texel rectangle at `+28`). Rewriting the rectangle draws part of a picture; its size follows the rectangle, and a negative size only moves the quad. |
+| `458c0` | Width of a part in layout units (`rdi` layout, `esi` part). |
+| `1558d0` | Help line of the selected item, `13da90(row + 1)`. `13da60` hides it and `13da30` shows it again. |
+
+Letter parts: `1`–`8` D A N C I (N) G !, `9` T, `a` U, `b` O, `c` R, `d` L, `12` S, `13` Y,
+`e`/`10` E/M. Unselected pictures: `28 + row`, i.e. `29` TUTORIAL, `2c` CONFIG and `2d` SYSTEM.
+The pause menu (`167bd0`) and the notify windows (`160ce0`, `161c20`) are no Yes/No question
+for the main menu: the pause menu does not draw there, and the notify windows only offer OK.
+
 ## Changing a hook safely
 
 - Inspect the caller, return path and live registers in the local disassembly and
