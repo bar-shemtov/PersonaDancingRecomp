@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 
+import game_profiles
 import ps4_intake as intake
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,8 +47,8 @@ SOURCE = ROOT / "local/ps4recomp-full"
 TRANSLATOR = ROOT / "build/ps4-recomp-boot"
 ELF = ROOT / "local/p3d/intake-1/elf-v4/eboot.elf"
 APP_DIR = ROOT / "local/p3d/intake-1/extracted/CUSA12636"
-DEFAULT_HOOKS = ROOT / "runtime/boot/p3d-cusa12636-hooks.json"
-TITLE_ID = intake.EXPECTED_TITLES["P3D"]
+# The default layout above is P3D's; a --game folder picks its profile from param.sfo (game_profiles).
+DEFAULT_HOOKS = game_profiles.for_key("p3d").hooks
 PROVENANCE_PATHS = ("pkg/disasm/jumptable.go", "pkg/lifter/alu.go", "pkg/emitter/hooks.go",
                     "pkg/runtime/modules/libSceVideoOut/ps4_render_size.c",
                     "pkg/runtime/core/recomp_runtime.c", "pkg/runtime/core/recomp_context.h",
@@ -60,22 +61,23 @@ def go_environment() -> dict:
     return dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOSUMDB="off", GOWORK="off")
 
 
-def prepare_game(game: Path, destination: Path, hooks: Path) -> tuple[Path, dict]:
+def prepare_game(game: Path, destination: Path, hooks: Path | None = None) -> tuple[Path, dict]:
     """The prepared executable of an extracted, decrypted game folder, written to destination.
 
     The same reconstruction as `ps4_intake.py prepare` and the app's `recomp-builder prepare-elf`
     (a Go port of ps4_intake.plaintext_image, checked by tests/runtime/recomp_builder_test.py):
     an ELF is kept, a SELF with plaintext segments is rebuilt as an ELF, an encrypted or compressed
     segment is refused. Only eboot.bin is prepared; the translator reads the game's modules from the
-    folder itself. The result must be the executable the hooks file is pinned to."""
+    folder itself. The title in param.sfo selects the game profile (tools/game_profiles.py); hooks
+    defaults to that profile's file. The result must be the executable the hooks file is pinned to."""
     game = game.resolve()
     for name in ("eboot.bin", "sce_sys/param.sfo"):
         if not (game / name).is_file():
             raise ValueError(f"{game} is not an extracted game folder: {name} is missing "
                              "(choose the folder that contains eboot.bin and sce_sys)")
     sfo = intake.parse_sfo((game / "sce_sys/param.sfo").read_bytes())
-    if sfo.get("TITLE_ID") != TITLE_ID:
-        raise ValueError(f"{game} is {sfo.get('TITLE_ID')!r}, not {TITLE_ID}")
+    profile = game_profiles.for_title(sfo.get("TITLE_ID"))
+    hooks = hooks or profile.hooks
     eboot = game / "eboot.bin"
     if eboot.stat().st_size > intake.MAX_ELF:
         raise ValueError(f"{eboot} exceeds the input budget")
@@ -88,11 +90,12 @@ def prepare_game(game: Path, destination: Path, hooks: Path) -> tuple[Path, dict
     pinned = json.loads(hooks.read_text()).get("executable_sha256")
     if pinned and digest != pinned:
         raise ValueError(f"the prepared executable ({digest[:16]}..., APP_VER {sfo.get('APP_VER')!r}) is not "
-                         f"the one {hooks.name} supports ({pinned[:16]}...): only version 01.00 is supported")
+                         f"the one {hooks.name} supports ({pinned[:16]}...): only {profile.name} 01.00 is supported")
     destination.mkdir(parents=True, exist_ok=True)
     elf = destination / "eboot.elf"
     elf.write_bytes(image)
-    record = {"game_folder": str(game), "title_id": sfo.get("TITLE_ID"), "app_ver": sfo.get("APP_VER"),
+    record = {"game_folder": str(game), "game": profile.key, "hooks": str(hooks),
+              "title_id": sfo.get("TITLE_ID"), "app_ver": sfo.get("APP_VER"),
               "eboot_sha256": intake.sha256(eboot), "elf": str(elf), "elf_sha256": digest,
               "method": "ps4_intake.plaintext_image (same as recomp-builder prepare-elf)"}
     (destination / "preparation.json").write_text(json.dumps(record, indent=2) + "\n")
@@ -160,9 +163,10 @@ def main() -> int:
     parser.add_argument("--runtime-opt", choices=("0", "1", "2"),
                         help="optimization of the runtime sources (build lines under runtime/) only")
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--hooks", type=Path, default=DEFAULT_HOOKS,
+    parser.add_argument("--hooks", type=Path,
                         help="executable-profile instruction hooks passed to the translator (-hooks); the "
-                             "translator checks the ELF SHA-256 and every hooked instruction")
+                             "translator checks the ELF SHA-256 and every hooked instruction. Default: the "
+                             "profile of the game folder's title (tools/game_profiles.py)")
     parser.add_argument("--gpu-backend", choices=("metal-compute", "shadps4"), default="shadps4",
                         help="GPU consumer: shadPS4's video core (default, decision 0004; needs "
                              "`tools/build_ps4gpu.py build` first), or the decision-0003 Metal compute path")
@@ -176,17 +180,18 @@ def main() -> int:
                              "(or pass --gpu-backend metal-compute)")
         environment = go_environment()
         output.mkdir(parents=True)
-        elf, app_dir, prepared = ELF, APP_DIR, None
+        elf, app_dir, prepared, hooks = ELF, APP_DIR, None, args.hooks or DEFAULT_HOOKS
         if args.game:
             app_dir = args.game.resolve()
             elf, prepared = prepare_game(app_dir, output / "input", args.hooks)
-        command = translate(output, args.opt, args.hooks, environment, elf, app_dir)
+            hooks = Path(prepared["hooks"])
+        command = translate(output, args.opt, hooks, environment, elf, app_dir)
         ninja = output / "build.ninja"
         ninja.write_text(tune_ninja(ninja.read_text(), args.opt, args.runtime_opt))
         if args.gpu_backend == "shadps4":
             execute([sys.executable, str(ROOT / "tools/build_ps4gpu.py"), "wire", str(output)],
                     ROOT, output / "gpu-backend-wire.log", environment)
-        manifest = provenance(command, args.opt, args.runtime_opt, args.gpu_backend, args.hooks)
+        manifest = provenance(command, args.opt, args.runtime_opt, args.gpu_backend, hooks)
         manifest["app_dir"] = str(app_dir)
         if prepared:
             manifest["prepared_input"] = prepared

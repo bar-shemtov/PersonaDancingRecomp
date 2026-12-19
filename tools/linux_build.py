@@ -3,6 +3,7 @@
 
   python3 tools/linux_build.py --smoke --output build/linux/smoke
   python3 tools/linux_build.py --game /path/to/CUSA12636 --output generated/p3d/linux
+  python3 tools/linux_build.py --game /path/to/CUSA12380 --output generated/p5d/linux
   python3 tools/linux_build.py --game /path/to/CUSA12636 --check
 
 Use a fresh output directory and an explicit local Go toolchain. Requires the pinned
@@ -29,7 +30,7 @@ import tempfile
 
 import bootstrap
 import linux_runtime
-from full_boot_build import DEFAULT_HOOKS, intake, prepare_game
+from full_boot_build import intake, prepare_game
 from linux_preflight import c_compiler
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,9 +52,9 @@ def stage(name, message):
 def check_game(game):
     """One JSON line describing a usable game folder; ValueError otherwise. Writes only a temporary file."""
     with tempfile.TemporaryDirectory() as temporary:
-        _, record = prepare_game(game, Path(temporary), DEFAULT_HOOKS)
+        _, record = prepare_game(game, Path(temporary))
     sfo = intake.parse_sfo((game / "sce_sys/param.sfo").read_bytes())
-    print(json.dumps({"title": sfo.get("TITLE", ""), "title_id": record["title_id"],
+    print(json.dumps({"title": sfo.get("TITLE", ""), "game": record["game"], "title_id": record["title_id"],
                       "app_ver": record["app_ver"], "elf_sha256": record["elf_sha256"]}), flush=True)
 
 
@@ -176,10 +177,11 @@ def main():
         parser.error("keep the output outside the game folder")
     try:
         work.mkdir(parents=True, exist_ok=False)
-        profile = DEFAULT_HOOKS if game else None
+        profile = None
         if game:
             stage("prepare", "Preparing the executable")
-            guest, _ = prepare_game(game, work / "input", profile)
+            guest, prepared = prepare_game(game, work / "input")
+            profile = Path(prepared["hooks"])
         else:
             guest = assemble(work, compiler, "start_guest")
         stage("translator", "Building the translator")
