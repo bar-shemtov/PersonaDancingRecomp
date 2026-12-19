@@ -224,7 +224,7 @@ typedef struct Ps4GpuMenuSettings {
     int anti_aliasing;    /* 0 = off, 1 = FXAA */
     int pause_button;     /* [display] pauseButton: 0 = auto (touch screens), 1 = on, 2 = off; live */
     int touch_controls;   /* [display] touchControls (iOS): 0 = auto (no controller), 1 = on, 2 = off; live */
-    int button_icons;     /* [display] buttonIcons (iOS): 0 = the controller's own, 1 = DualShock 4; live */
+    int button_icons;     /* [display] buttonIcons: 0 = the controller's own, 1 = DualShock 4, 2 = Xbox; live */
     int skip_intro;       /* [system] skipIntro, next launch */
 } Ps4GpuMenuSettings;
 
@@ -305,6 +305,8 @@ typedef struct Ps4GpuControlsView {
     char question_text[256];
     char message[256];        /* result of the last command */
     int message_error;
+    int playstation_labels;   /* 1: the controller column uses PlayStation names (also the menu's prompts
+                                 when [display] buttonIcons is auto); 0: Xbox-style names */
 } Ps4GpuControlsView;
 
 enum {
@@ -315,6 +317,23 @@ enum {
     PS4GPU_CONTROLS_CHOOSE,      /* arg = choice index */
     PS4GPU_CONTROLS_RESOLVE,     /* arg 1: move the input here (unbind it elsewhere); 0: keep both */
 };
+
+/* Host action rows (iOS: folder pickers, save import, licenses): extra rows the host adds to a page, at the
+ * end of it, under their section label. The menu shows a snapshot each frame and calls action(index) when one
+ * is chosen; the host does the work (for example on its main thread) and reports in status. */
+#define PS4GPU_MENU_MAX_ACTIONS 8
+typedef struct Ps4GpuMenuActions {
+    int count;
+    struct {
+        int page;            /* PS4GPU_MENU_PAGE_* */
+        char section[48];    /* section label, e.g. "Saves" */
+        char label[64];      /* e.g. "Import saves" */
+        char value[192];     /* shown at the row's end, e.g. the chosen folder ("" = none) */
+        int disabled;        /* shown dimmed, does nothing (e.g. an import is running) */
+    } items[PS4GPU_MENU_MAX_ACTIONS];
+    char status[256];        /* result of the last action, shown on the help line ("" = none) */
+    int status_error;
+} Ps4GpuMenuActions;
 
 typedef struct Ps4GpuMenuHost {
     Ps4GpuMenuSettings settings; /* values in effect now */
@@ -351,6 +370,12 @@ typedef struct Ps4GpuMenuHost {
     void (*save_view)(Ps4GpuSaveView *view, void *user);
     int (*save_set_folder)(const char *folder, char *error, size_t error_size, void *user);
     void *save_user;
+    /* Action rows (present thread; may be NULL: none). Hosts that offer folder actions here may leave the
+     * typed folder fields out with no_typed_folders = 1 (iOS has no hardware keyboard to rely on). */
+    void (*actions_view)(Ps4GpuMenuActions *view, void *user);
+    void (*action)(int index, void *user);
+    void *actions_user;
+    int no_typed_folders; /* 1: hide the typed save and DLC folder fields */
 } Ps4GpuMenuHost;
 
 /* Copies the host description (strings included). Without it the menu still opens and shows

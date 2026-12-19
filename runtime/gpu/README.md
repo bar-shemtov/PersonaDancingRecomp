@@ -137,7 +137,7 @@ and the menu does not overwrite it. Tests: `python3 tests/runtime/config_test.py
 | `[display] antiAliasing` | 0 | live; 0 = off, 1 = FXAA on the game frame at its render size, before scaling |
 | `[display] pauseButton` | `"auto"` | live (Display page "Pause button during songs"); `"auto"` = on for touch screens (iOS), off on macOS; `"on"`, `"off"`. The pause button of the song screen (below) |
 | `[display] touchControls` | `"auto"` | live, iOS (Display page "Touch Controls"); `"auto"` = on-screen DualShock 4 style controls under the picture when the device is upright or in tabletop posture and no controller is connected, `"on"` = also with a controller, `"off"` |
-| `[display] buttonIcons` | `"auto"` | live, iOS (Display page "Button Icons"); `"auto"` = the connected controller's button pictures in the app's own screens, `"ds4"` = DualShock 4 (also the names on the Controls page) |
+| `[display] buttonIcons` | `"auto"` | live (Display page "Button icons"); `"auto"` = the controller's own labels (PlayStation for a DualSense or DualShock 4, else Xbox) in the menu prompts, the Controls page and the iOS screens, `"ds4"` = always PlayStation, `"xbox"` = always Xbox (on iOS the touch controls then keep the controller's own pictures) |
 | `[display] metalHud` | false | live when on at launch; turning it on after an off launch needs a restart |
 | `[display] frameRateCap` | 60 | live; 30 = at most one flip per two vblanks, the guest vblank stays 60 Hz, and the frame-locked game then runs at half speed (the menu label says so: "30 (game runs at half speed)"). 120 and 240 run the present clock at that rate only while a song is played (`ps4gpu_high_rate_frame` from the note-input hook, 250 ms hold), 60 Hz elsewhere; decision 0006 |
 | `[saves] folder` | `""` (`~/Library/Application Support/PS4Recomp/saves`) | next launch. The save-data root: the game's saves are kept under `<root>/<Title> [TITLE_ID]/user_*/savedata/`. Relative paths resolve against config.toml's folder, `~` is the home folder, `PS4_SAVEDATA_DIR` replaces it for one run. Existing saves are never moved, copied or deleted: a new root starts empty. If the folder cannot be created or written, the save mount fails with one `[ps4-recomp] WARNING` line naming the folder and its source; there is no fallback to another folder. The System page shows the root this run uses, its source, and a field to change it (Save or Enter) |
@@ -377,7 +377,14 @@ label 12 x 830.5..889.5] ...`: button, id, label id and layout x extent, the coo
 the current screen, which is how a new menu's input code is found. Test: `python3 tests/runtime/game_mouse_test.py`
 (mapping, script, hooks on synthetic guest memory).
 
-`PS4_MENU_FAKE_DEVICE=phone|tablet` (development only) makes the macOS settings menu use the iOS phone or tablet touch layout at 1 point per pixel, so a 960x540 window shows the phone proportions; unset, the menu is unchanged.
+`PS4_MENU_FAKE_DEVICE=phone|tablet` (development only) makes the settings menu on macOS or Linux use the iOS phone or tablet touch layout (a 390 or 820 point tall screen filling the drawable) with touch prompts; unset, the menu is unchanged.
+
+`PS4_MENU_SCRIPT` (development only) replays menu input through the host entry points (`ps4gpu_menu_mouse`, `_wheel`,
+`_key`, `_escape`), for probes on a window system that takes no synthetic input. Steps are separated by `;`, times
+are milliseconds after the menu or the quit prompt first took input, points are in a 1280x720 frame scaled to the
+drawable: `move@T:X,Y`, `click@T:X,Y`, `rclick@T:X,Y`, `tap@T:X,Y` (a finger), `drag@T:X0,Y0:X1,Y1:MS` (a finger),
+`wheel@T:N`, `leave@T`, `key@T:NAME` (`up`, `down`, `left`, `right`, `enter`, `space`, `escape`, `tab`, `backspace`,
+`q`, `e`). The log shows each step (`[ps4gpu] menu script t=...`); a malformed script exits 2.
 
 iOS shows a native UIKit settings screen instead of this ImGui menu (`ps4_ios_settings.m` in the boot overlay; the
 ImGui menu stays on macOS). The same triggers open it (pause-button long press, two fingers held, F1, L3+R3 held:

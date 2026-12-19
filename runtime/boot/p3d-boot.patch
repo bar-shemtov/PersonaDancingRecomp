@@ -6546,7 +6546,7 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..cf51945
+index 0000000..dce178f
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
 @@ -0,0 +1,1029 @@
@@ -6609,8 +6609,8 @@ index 0000000..cf51945
 +     "pauseButton must be \"auto\", \"on\" or \"off\""},
 +    {"touchControls", offsetof(Ps4Settings, touch_controls), {"auto", "on", "off"}, 3,
 +     "touchControls must be \"auto\", \"on\" or \"off\""},
-+    {"buttonIcons", offsetof(Ps4Settings, button_icons), {"auto", "ds4"}, 2,
-+     "buttonIcons must be \"auto\" or \"ds4\""},
++    {"buttonIcons", offsetof(Ps4Settings, button_icons), {"auto", "ds4", "xbox"}, 3,
++     "buttonIcons must be \"auto\", \"ds4\" or \"xbox\""},
 +};
 +#define CHOICE_COUNT (sizeof(kChoices) / sizeof(kChoices[0]))
 +
@@ -7581,7 +7581,7 @@ index 0000000..cf51945
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..92626b8
+index 0000000..3cca05d
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
 @@ -0,0 +1,205 @@
@@ -7678,14 +7678,14 @@ index 0000000..92626b8
 +    int anti_aliasing;    // 0 = off (default), 1 = FXAA
 +    int pause_button;     // PS4_PAUSE_BUTTON_AUTO (default), _ON or _OFF ([display] pauseButton, live)
 +    int touch_controls;   // PS4_TOUCH_CONTROLS_* ([display] touchControls, iOS, live)
-+    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, iOS, live)
++    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, live)
 +    int skip_intro;       // 0/1: [system] skipIntro, skip the logos and the opening movie (next launch)
 +} Ps4Settings;
 +
 +// ps4_ios_touch_pad.h: automatic shows the on-screen controls when no game controller is connected.
 +enum { PS4_TOUCH_CONTROLS_AUTO = 0, PS4_TOUCH_CONTROLS_ON = 1, PS4_TOUCH_CONTROLS_OFF = 2 };
 +// ps4_ui_kit.h: the button pictures of the app's own screens.
-+enum { PS4_BUTTON_ICONS_AUTO = 0, PS4_BUTTON_ICONS_DS4 = 1 };
++enum { PS4_BUTTON_ICONS_AUTO = 0, PS4_BUTTON_ICONS_DS4 = 1, PS4_BUTTON_ICONS_XBOX = 2 };
 +
 +enum {
 +    PS4_PAUSE_BUTTON_AUTO = 0, // on for touch screens: the iOS host, off on macOS
@@ -28500,7 +28500,7 @@ index d619e49..cfa0cd6 100644
  // Guest ABI shims
  void shim_scePadInit(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_pad.m b/pkg/runtime/modules/libScePad/ps4_pad.m
-index 77d7fa9..858c06a 100644
+index 77d7fa9..e90bd37 100644
 --- a/pkg/runtime/modules/libScePad/ps4_pad.m
 +++ b/pkg/runtime/modules/libScePad/ps4_pad.m
 @@ -1,5 +1,12 @@
@@ -28694,7 +28694,7 @@ index 77d7fa9..858c06a 100644
  int32_t scePadInit(void) {
    pthread_mutex_lock(&g_pad_mutex);
    if (!g_pad_inited) {
-@@ -101,199 +250,343 @@ int32_t scePadClose(int32_t handle) {
+@@ -101,199 +250,344 @@ int32_t scePadClose(int32_t handle) {
    return -EINVAL;
  }
  
@@ -28928,11 +28928,12 @@ index 77d7fa9..858c06a 100644
 +  int playstation_labels; // the selected controller is a DualSense / DualShock 4
 +} g_cap = {.action = -1};
 +
-+// PlayStation button names: the controller in use (else the saved one) is a DualShock or DualSense, or
-+// [display] buttonIcons asks for DualShock 4.
++// PlayStation button names: [display] buttonIcons asks for DualShock 4, or it is automatic and the controller
++// in use (else the saved one) is a DualShock or DualSense.
 +static int pad_playstation_labels(GCController *c) {
-+  return ps4_config_get()->effective.button_icons == PS4_BUTTON_ICONS_DS4 ||
-+         pad_category_playstation(c ? c.productCategory : @(g_input.controller_category));
++  const int icons = ps4_config_get()->effective.button_icons;
++  if (icons != PS4_BUTTON_ICONS_AUTO) return icons == PS4_BUTTON_ICONS_DS4;
++  return pad_category_playstation(c ? c.productCategory : @(g_input.controller_category));
 +}
  
 -  // Update analog left stick axes based on directional keys
@@ -29203,7 +29204,7 @@ index 77d7fa9..858c06a 100644
  int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    if (!data)
      return -EINVAL;
-@@ -314,86 +607,91 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
+@@ -314,86 +608,91 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    }
  
    memset(data, 0, sizeof(OrbisPadData));
@@ -29371,7 +29372,7 @@ index 77d7fa9..858c06a 100644
    }
  
    data->buttons = buttons;
-@@ -420,6 +718,150 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
+@@ -420,6 +719,151 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
    return 1;
  }
  
@@ -29431,6 +29432,7 @@ index 77d7fa9..858c06a 100644
 +  }
 +  snprintf(v->pad_column, sizeof(v->pad_column), "Controller (%s labels)",
 +           g_cap.playstation_labels ? "PlayStation" : "Xbox / MFi");
++  v->playstation_labels = g_cap.playstation_labels;
 +  v->row_count = PS4_ACT_COUNT;
 +  for (int a = 0; a < PS4_ACT_COUNT; a++) {
 +    snprintf(v->rows[a].label, sizeof(v->rows[a].label), "%s", ps4_input_action_label(a));

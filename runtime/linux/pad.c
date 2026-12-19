@@ -503,9 +503,12 @@ void ps4_pad_release_keys(void) {
     pthread_mutex_unlock(&mutex);
 }
 
+// PlayStation button names: [display] buttonIcons asks for them, or it is automatic and the controller in use
+// (else the saved one) is a DualSense or DualShock 4.
 static bool playstation_labels(const char *category_name) {
-    return ps4_config_get()->effective.button_icons == PS4_BUTTON_ICONS_DS4 ||
-           !strcmp(category_name, "DualSense") || !strcmp(category_name, "DualShock 4");
+    const int icons = ps4_config_get()->effective.button_icons;
+    if (icons != PS4_BUTTON_ICONS_AUTO) return icons == PS4_BUTTON_ICONS_DS4;
+    return !strcmp(category_name, "DualSense") || !strcmp(category_name, "DualShock 4");
 }
 
 void ps4_pad_controls_view(void *view_ptr, void *user) {
@@ -549,6 +552,7 @@ void ps4_pad_controls_view(void *view_ptr, void *user) {
     SDL_free(ids);
     snprintf(v->pad_column, sizeof(v->pad_column), "Controller (%s labels)",
              cap.playstation_labels ? "PlayStation" : "Xbox");
+    v->playstation_labels = cap.playstation_labels;
     v->row_count = PS4_ACT_COUNT;
     for (int a = 0; a < PS4_ACT_COUNT; a++) {
         snprintf(v->rows[a].label, sizeof(v->rows[a].label), "%s", ps4_input_action_label(a));
