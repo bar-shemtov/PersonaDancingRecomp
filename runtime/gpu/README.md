@@ -182,7 +182,8 @@ The menu opens and closes with F1 or by holding L3+R3 for a second (Esc and Circ
 screen it opens by a long press on the song screen's pause button or by two fingers held still (below). With the menu closed, Esc
 asks "Quit the game?" (Quit or Cancel, shown in the same ImGui layer): Enter, Cross or a click on Quit quits
 (exit 130 as for a window close), Escape or Cancel returns to the game; Escape again dismisses it too. Cmd-Q
-and the window close button still quit at once. While the menu or the prompt is open the game receives neutral
+and the window close button still quit at once. The game's own QUIT item on the main menu asks in the game's
+style instead and quits through the same host handler (`ps4gpu_menu_quit_now`). While the menu or the prompt is open the game receives neutral
 pad input and no key events, and F1 and L3+R3 do nothing while the prompt is up. (The metal-compute backend has
 no menu: Esc quits at once there.) Navigation:
 d-pad/arrows, Cross/Return/Space, L1/R1 or Q/E for pages, and the mouse. Menu navigation and the L3+R3 chord use

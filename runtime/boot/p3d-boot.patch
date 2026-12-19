@@ -11552,10 +11552,10 @@ index 0000000..0322515
 +int p3d_intro_route_title(void);
 diff --git a/pkg/runtime/games/p3d/p3d_main_menu.c b/pkg/runtime/games/p3d/p3d_main_menu.c
 new file mode 100644
-index 0000000..475f449
+index 0000000..831d03e
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_main_menu.c
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,489 @@
 +// P3D main menu: QUIT as a seventh item (games/p3d/p3d_main_menu.h).
 +//
 +// The main menu (mainmenu/mainMenu_P3.c: create 0x153a30, update 0x153be0, draw 0x155a40) keeps its
@@ -11581,7 +11581,12 @@ index 0000000..475f449
 +// - Help: the help line is a picture per item (helpstring/help.spr6); on QUIT the game's line is hidden
 +//   (0x13da60), and shown again (0x13da30) on the next item.
 +// - Cross: on QUIT the press is taken from the game (its item switch would treat row 6 like an unknown
-+//   item) and the quit prompt opens; Circle still goes back to the title.
++//   item) and the game's own two-choice circle opens, the one of SYSTEM > CROSS-SAVE (a "SELECT" circle
++//   with Save and Load in the game's font, update states 12..15, draw 0x158430). In quit mode its rows
++//   say "Quit game" and the game's own "Back" (pause menu label 7, in the game's language), Cross on
++//   "Quit game" runs the host's quit handler (ps4gpu_menu_quit_now), and "Back" or Circle close the
++//   circle back to the main menu instead of the SYSTEM submenu. Circle on the main menu itself still
++//   goes back to the title.
 +
 +#include "p3d_main_menu.h"
 +
@@ -11589,6 +11594,7 @@ index 0000000..475f449
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <sys/mman.h>
 +
 +#include "p3d_config_menu.h"
 +#include "recomp_runtime.h"
@@ -11598,6 +11604,7 @@ index 0000000..475f449
 +
 +void orig_fn_0x1558d0(GuestContext *ctx);
 +void orig_fn_0x158b70(GuestContext *ctx);
++void orig_fn_0x1580c0(GuestContext *ctx);
 +
 +#define LIST_ADD_ROW 0x200620ULL  // (list, 0): appends a row
 +#define HELP_HIDE 0x13da60ULL     // help line task state 2
@@ -11605,6 +11612,9 @@ index 0000000..475f449
 +#define SOUND_PREPARE 0xcc3a0ULL  // called before every menu sound (0x153d6d)
 +#define SOUND_PLAY 0x1f6270ULL    // (0, id)
 +#define SOUND_CONFIRM 3u          // the sound of SYSTEM's Cross (0x154d5a)
++#define SOUND_DECIDE 1u           // the Save/Load choice's Cross (0x153f82)
++#define SOUND_CANCEL 2u           // the Save/Load choice's Circle (0x154324)
++#define BACK_PROMPT 0x4fa90ULL    // (1): what SYSTEM's Cross calls on the way out of the menu (0x154d6e)
 +#define SPRITE_DRAW 0x45f10ULL    // (edi colour, esi part, rdx layout, ecx flags, xmm0 x, xmm1 y, xmm2 scale)
 +#define PART_WIDTH 0x458c0ULL     // (rdi layout, esi part) -> xmm0 width in layout units
 +#define LETTERS_DRAW 0x158f10ULL  // see p3d_main_menu_letters
@@ -11904,26 +11914,143 @@ index 0000000..475f449
 +    orig_fn_0x1558d0(ctx);
 +}
 +
++// Quit mode of the game's Save/Load choice (main menu object fields, mainMenu_P3.c update 0x153be0).
++#define MM_STATE 0x00u       // update state
++#define MM_FLAGS 0x18u       // low 3 bits: the circle animation (3 opens, 5 closes); 0x8 opened, 0x10 closed
++#define MM_CURSOR_Y 0x148u   // float: the choice's highlight y, eased to row * 40 (0xfe1d0 in 0x158430)
++#define MM_CHOICE 0x150u     // byte: the choice's row (0 Save, 1 Load), toggled by Up/Down (0x154ed4)
++#define STATE_MAIN_MENU 8u
++#define STATE_CHOICE_ANIM 12u // the circle opening or closing; then 13/14 (resources) or 15
++#define STATE_CHOICE 15u
++#define CHOICE_ROW_HEIGHT 40.f
++#define LANGUAGE 0x906620ULL  // u32: 0 English, 1 French, 2 Italian, 3 German, 4 Spanish
++#define LABELS 0x5c9250ULL    // pause menu labels: 38 string pointers per language (0x167bd0)
++#define LABEL_COUNT 38u
++#define LABEL_BACK 7u
++
++static const char *const kQuitText[] = {"Quit game", "Quitter le jeu", "Esci dal gioco", "Spiel beenden",
++                                        "Salir del juego"};
++#define LANGUAGES (sizeof kQuitText / sizeof kQuitText[0])
++
++static atomic_uint_fast64_t g_quit_menu; // the main menu object while its choice asks "Quit game"/"Back"
++static uint8_t g_saved_choice;           // the Save/Load row and highlight, given back afterwards
++static uint32_t g_saved_cursor_y;
++static uint64_t g_quit_text[LANGUAGES];  // guest copies of kQuitText
++
++static uint32_t language(GuestContext *ctx) {
++    const uint32_t lang = guest_u32(ctx, LANGUAGE);
++    return lang < LANGUAGES ? lang : 0;
++}
++
++static uint64_t quit_text(GuestContext *ctx) {
++    if (!g_quit_text[0]) {
++        const uint64_t page = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d quit choice");
++        if (page > ctx->mem_size - 4096) fail(ctx, "no guest page for the quit choice", page);
++        uint64_t at = page;
++        for (size_t i = 0; i < LANGUAGES; i++) {
++            const size_t n = strlen(kQuitText[i]) + 1;
++            memcpy(ctx->mem_base + at, kQuitText[i], n);
++            g_quit_text[i] = at;
++            at += n;
++        }
++    }
++    return g_quit_text[language(ctx)];
++}
++
++static uint64_t back_text(GuestContext *ctx) {
++    const uint64_t text = guest_u64(ctx, LABELS + 8 * ((uint64_t)language(ctx) * LABEL_COUNT + LABEL_BACK));
++    if (!text || text >= ctx->mem_size) fail(ctx, "pause menu label Back outside guest memory", text);
++    return text;
++}
++
++static void play(GuestContext *ctx, uint32_t sound) {
++    call_guest2(ctx, SOUND_PREPARE, 0, 0);
++    call_guest2(ctx, SOUND_PLAY, 0, sound);
++}
++
++static void close_choice(GuestContext *ctx, uint64_t menu) {
++    guest_put32(ctx, menu + MM_FLAGS, (guest_u32(ctx, menu + MM_FLAGS) & ~7u) | 5u);
++    guest_put32(ctx, menu + MM_STATE, STATE_CHOICE_ANIM);
++}
++
 +void p3d_main_menu_confirm(GuestContext *ctx) {
 +    if (!(ctx->rax & 0xff)) return;
-+    const uint64_t list = guest_u64(ctx, ctx->r12 + 0x20);
++    const uint64_t menu = ctx->r12;
++    const uint64_t list = guest_u64(ctx, menu + 0x20);
 +    if (list_selected(ctx, list) != P3D_MAIN_MENU_QUIT) return;
 +    ctx->rax &= ~0xffULL; // not a press for the game
 +#if PS4_GPU_BACKEND_SHADPS4
-+    if (ps4gpu_menu_request_quit()) {
-+        call_guest2(ctx, SOUND_PREPARE, 0, 0);
-+        call_guest2(ctx, SOUND_PLAY, 0, SOUND_CONFIRM);
-+        fprintf(stderr, "[p3d] main menu: QUIT\n");
-+    }
++    if (menu + MM_CHOICE + 1 > ctx->mem_size) fail(ctx, "main menu outside guest memory", menu);
++    quit_text(ctx);
++    back_text(ctx);
++    // As SYSTEM's Cross (0x154d41), then as CROSS-SAVE's (0x154edf): the circle opens on "Back".
++    play(ctx, SOUND_CONFIRM);
++    guest_put32(ctx, menu + MM_FLAGS, (guest_u32(ctx, menu + MM_FLAGS) & 0xbfffffe4u) | 3u);
++    call_guest2(ctx, BACK_PROMPT, 1, 0);
++    g_saved_choice = ctx->mem_base[menu + MM_CHOICE];
++    g_saved_cursor_y = guest_u32(ctx, menu + MM_CURSOR_Y);
++    ctx->mem_base[menu + MM_CHOICE] = 1;
++    guest_put32(ctx, menu + MM_CURSOR_Y, bits_f32(CHOICE_ROW_HEIGHT));
++    guest_put32(ctx, menu + MM_STATE, STATE_CHOICE_ANIM);
++    atomic_store(&g_quit_menu, menu);
++    fprintf(stderr, "[p3d] main menu: QUIT, asking\n");
 +#endif
 +}
 +
++// The choice's text (0x158430 calls 0x2dbd0 for each row twice, normal then highlighted; rdx = text).
++void p3d_hook_main_menu_choice_top(GuestContext *ctx) {
++    if (atomic_load(&g_quit_menu)) ctx->rdx = quit_text(ctx);
++}
++
++void p3d_hook_main_menu_choice_bottom(GuestContext *ctx) {
++    if (atomic_load(&g_quit_menu)) ctx->rdx = back_text(ctx);
++}
++
++// State 15, before 0x153f73 `test al, al`: al = Cross pressed, r12 = the main menu.
++void p3d_hook_main_menu_choice_cross(GuestContext *ctx) {
++    const uint64_t menu = atomic_load(&g_quit_menu);
++    if (menu != ctx->r12 || !(ctx->rax & 0xff)) return;
++    ctx->rax &= ~0xffULL; // neither save nor load
++    if (ctx->mem_base[menu + MM_CHOICE] == 0) {
++        play(ctx, SOUND_DECIDE);
++        fprintf(stderr, "[p3d] main menu: Quit game\n");
++#if PS4_GPU_BACKEND_SHADPS4
++        if (ps4gpu_menu_quit_now()) return;
++#endif
++        fprintf(stderr, "[p3d] main menu: no host quit handler; back to the main menu\n");
++    }
++    play(ctx, SOUND_CANCEL);
++    close_choice(ctx, menu);
++}
++
++// State 12, the circle closed, before 0x153eee `mov [r12+0x18], eax` (the state already says 11, the
++// SYSTEM submenu): in quit mode the main menu comes back instead, as after SYSTEM's Circle (0x154350).
++void p3d_hook_main_menu_choice_closed(GuestContext *ctx) {
++    const uint64_t menu = atomic_load(&g_quit_menu);
++    if (menu != ctx->r12) return;
++    ctx->rax = (ctx->rax & 0xffffffff00000000ULL) | (((uint32_t)ctx->rax & 0xbfffffffu) | 0x40000000u);
++    guest_put32(ctx, menu + MM_STATE, STATE_MAIN_MENU);
++    ctx->mem_base[menu + MM_CHOICE] = g_saved_choice;
++    guest_put32(ctx, menu + MM_CURSOR_Y, g_saved_cursor_y);
++    atomic_store(&g_quit_menu, 0);
++    fprintf(stderr, "[p3d] main menu: QUIT, back\n");
++}
++
++// Replaces 0x1580c0, the SYSTEM submenu's list, which state 12 draws shrinking away as the choice opens:
++// in quit mode there was no SYSTEM submenu.
++void p3d_main_menu_system_list(GuestContext *ctx) {
++    if (atomic_load(&g_quit_menu)) {
++        p3d_guest_return(ctx);
++        return;
++    }
++    orig_fn_0x1580c0(ctx);
++}
 diff --git a/pkg/runtime/games/p3d/p3d_main_menu.h b/pkg/runtime/games/p3d/p3d_main_menu.h
 new file mode 100644
-index 0000000..31efe27
+index 0000000..ac271c4
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_main_menu.h
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,32 @@
 +// P3D (CUSA12636 01.00) main menu: a seventh item, QUIT, after SYSTEM.
 +#pragma once
 +
@@ -11942,12 +12069,19 @@ index 0000000..31efe27
 +void p3d_hook_main_menu_rows_part(GuestContext *ctx); // settled column 0x157f20: the same (0x158067)
 +void p3d_hook_sprite_part(GuestContext *ctx);         // sprite part draw 0x45bd0: the part (0x45c0d)
 +void p3d_hook_sprite_quad(GuestContext *ctx);         // its quad (0x45de6): crops for QUIT
-+// Replacements: 0x1558d0 (the help line of the selected item), 0x158b70 (the selected row's letters).
++// Quit choice (the SYSTEM > CROSS-SAVE Save/Load circle in quit mode).
++void p3d_hook_main_menu_choice_top(GuestContext *ctx);    // its first row's text (0x158626, 0x158714)
++void p3d_hook_main_menu_choice_bottom(GuestContext *ctx); // its second row's text (0x158696, 0x158788)
++void p3d_hook_main_menu_choice_cross(GuestContext *ctx);  // state 15: Cross (0x153f73)
++void p3d_hook_main_menu_choice_closed(GuestContext *ctx); // state 12: the circle closed (0x153eee)
++// Replacements: 0x1558d0 (the help line of the selected item), 0x158b70 (the selected row's letters),
++// 0x1580c0 (the SYSTEM submenu's list, not drawn in quit mode).
 +void p3d_main_menu_help(GuestContext *ctx);
 +void p3d_main_menu_letters(GuestContext *ctx);
++void p3d_main_menu_system_list(GuestContext *ctx);
 +
 +// Called by p3d_hook_main_menu_confirm (0x153d9f, al = Cross pressed, r12 = the main menu object): on
-+// QUIT, takes the press from the game and asks "Quit the game?".
++// QUIT, takes the press from the game and opens the quit choice.
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/kernel/aio/ps4_aio.c b/pkg/runtime/kernel/aio/ps4_aio.c
 index c30c8fe..b12e655 100644

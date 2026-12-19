@@ -358,7 +358,7 @@
       "address": "0x153d9f",
       "function": "p3d_hook_main_menu_confirm",
       "expect": "test al, al",
-      "reason": "main menu (task state 8): al = Cross pressed; the P3D_DEV_START=config development route confirms here (pkg/runtime/games/p3d/p3d_intro.c); Cross on the port's QUIT item opens \"Quit the game?\" instead (pkg/runtime/games/p3d/p3d_main_menu.c)"
+      "reason": "main menu (task state 8): al = Cross pressed; the P3D_DEV_START=config development route confirms here (pkg/runtime/games/p3d/p3d_intro.c); Cross on the port's QUIT item opens the game's own quit choice instead (pkg/runtime/games/p3d/p3d_main_menu.c)"
     },
     {
       "address": "0x153db9",
@@ -415,6 +415,49 @@
       "function": "p3d_main_menu_letters",
       "expect": "push rbp",
       "reason": "main menu: the selected row's letters (edi = row; per-row tables of letter parts, settled and spread x, y for 0x158f10, which draws outlines, white faces and the stripes masked by them); row 6 (QUIT) gets a table of the game's letters O, R's leg (cropped) as Q, U, I, T (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x153eee",
+      "function": "p3d_hook_main_menu_choice_closed",
+      "expect": "mov dword ptr [r12+0x18], eax",
+      "reason": "main menu QUIT: state 12 (the Save/Load circle closed, the state already set to 11, the SYSTEM submenu); in quit mode the main menu comes back instead (pkg/runtime/games/p3d/p3d_main_menu.h)"
+    },
+    {
+      "address": "0x153f73",
+      "function": "p3d_hook_main_menu_choice_cross",
+      "expect": "test al, al",
+      "reason": "main menu QUIT: state 15 (the Save/Load choice), al = Cross pressed; in quit mode Cross quits through the host or closes the circle instead of saving or loading"
+    },
+    {
+      "address": "0x158626",
+      "function": "p3d_hook_main_menu_choice_top",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the Save/Load choice draw 0x158430, first row's text (rdx); in quit mode \"Quit game\""
+    },
+    {
+      "address": "0x158714",
+      "function": "p3d_hook_main_menu_choice_top",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the same row drawn highlighted"
+    },
+    {
+      "address": "0x158696",
+      "function": "p3d_hook_main_menu_choice_bottom",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the Save/Load choice draw 0x158430, second row's text (rdx); in quit mode the game's pause menu label Back"
+    },
+    {
+      "address": "0x158788",
+      "function": "p3d_hook_main_menu_choice_bottom",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the same row drawn highlighted"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1580c0",
+      "function": "p3d_main_menu_system_list",
+      "expect": "push rbp",
+      "reason": "main menu QUIT: the SYSTEM submenu's list draw, which state 12 draws shrinking away while the Save/Load circle opens; not drawn in quit mode"
     },
     {
       "address": "0x45c0d",

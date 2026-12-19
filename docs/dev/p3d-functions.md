@@ -100,11 +100,17 @@ layout unit.
 | `45de6` | The quad call (`204780`). `rsi` points at the normalized texture rectangle and `rbx` at the part record (texel rectangle at `+28`). Rewriting the rectangle draws part of a picture; its size follows the rectangle, and a negative size only moves the quad. |
 | `458c0` | Width of a part in layout units (`rdi` layout, `esi` part). |
 | `1558d0` | Help line of the selected item, `13da90(row + 1)`. `13da60` hides it and `13da30` shows it again. |
+| `153be0` states 10–15 | SYSTEM and its CROSS-SAVE choice. The low three bits of `[object+18]` run the circle animation: `3` opens it and sets `8` when done, `5` closes it and sets `10`. State 10 opens SYSTEM's circle and state 11 is its list (`object+140`). On CROSS-SAVE, state 12 shrinks that list (`1580c0`) and opens a small "SELECT" circle. States 13–14 load resource `39` once and set flag `1a`. State 15 is the choice: Up/Down toggles byte `[object+150]` (`154ed4`), Cross plays sound 1 and saves (`13c200`) or loads (`13c250`), and Circle closes it back to state 11 through state 12 (`153eee`). |
+| `158430` | Draws the choice: `[object+148]` is the highlight y, eased to row × 40. The rows' text is drawn in the game's font by `2dbd0(edi colour, rdx text, xmm0 x, xmm1 y)`, first normally (`158626`, `158696`) and then masked by the highlight (`158714`, `158788`). The text is "Save" and "Load" for the language in `906620` (0 English … 4 Spanish). |
 
 Letter parts: `1`–`8` D A N C I (N) G !, `9` T, `a` U, `b` O, `c` R, `d` L, `12` S, `13` Y,
 `e`/`10` E/M. Unselected pictures: `28 + row`, i.e. `29` TUTORIAL, `2c` CONFIG and `2d` SYSTEM.
-The pause menu (`167bd0`) and the notify windows (`160ce0`, `161c20`) are no Yes/No question
-for the main menu: the pause menu does not draw there, and the notify windows only offer OK.
+QUIT's confirmation reuses that choice in a quit mode. Its rows read "Quit game" and the
+game's own "Back" (pause menu label 7 of the table at `5c9250`, 38 labels per language).
+"Back" is selected first. Cross on "Quit game" calls the host's quit handler
+(`ps4gpu_menu_quit_now`), and "Back" or Circle close the circle back to the main menu (state
+8). The pause menu (`167bd0`) and the notify windows (`160ce0`, `161c20`) are not usable
+there: the pause menu does not draw on the main menu, and the notify windows only offer OK.
 
 ## Changing a hook safely
 
