@@ -18,6 +18,8 @@ import tempfile
 PAIRS = [
     # on the blue backdrop, rows, buttons and title bars
     *((text, ground) for text in ("WHITE", "MUTED") for ground in ("DEEP", "SKY", "DISC", "ROW")),
+    # the settings menu: white on its list disc; help and prompts on its bottom bar
+    ("WHITE", "PANEL"), *((text, "NIGHT") for text in ("WHITE", "MUTED", "YELLOW", "DANGER_ON_BLUE")),
     ("YELLOW", "ROW"), ("YELLOW", "DEEP"), ("YELLOW", "SKY"), ("DANGER_ON_BLUE", "ROW"), ("DANGER_ON_BLUE", "DEEP"),
     # on the white selected band, dialogue boxes and pills
     *((text, ground) for text in ("ROW", "INK", "INK_SOFT", "DANGER", "AMBER_TEXT") for ground in ("WHITE", "PAPER")),
