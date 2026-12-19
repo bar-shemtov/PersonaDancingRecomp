@@ -210,7 +210,11 @@ public:
         for (const auto& [key, value] : env) {
             if (!value.empty()) environment.push_back(key + "=" + value);
         }
+        // The child changes directory through /bin/sh: posix_spawn_file_actions_addchdir_np needs
+        // glibc 2.29, and the AppImage is built against glibc 2.28.
+        static const std::string shell = "/bin/sh", script = "cd \"$0\" && exec \"$@\"", dash_c = "-c";
         std::vector<char*> argv, envp;
+        for (const std::string* a : {&shell, &dash_c, &script, &cwd}) argv.push_back(const_cast<char*>(a->c_str()));
         for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
         argv.push_back(nullptr);
         for (const auto& e : environment) envp.push_back(const_cast<char*>(e.c_str()));
@@ -229,7 +233,6 @@ public:
         posix_spawnattr_t attributes;
         posix_spawn_file_actions_init(&actions);
         posix_spawnattr_init(&attributes);
-        posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
         posix_spawn_file_actions_adddup2(&actions, null_in, 0);
         posix_spawn_file_actions_adddup2(&actions, out, 1);
         posix_spawn_file_actions_adddup2(&actions, out, 2);
@@ -239,7 +242,7 @@ public:
         sigaddset(&defaults, SIGPIPE);
         posix_spawnattr_setsigdefault(&attributes, &defaults);
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF);
-        const int status = posix_spawnp(&pid_, argv[0], &actions, &attributes, argv.data(), envp.data());
+        const int status = posix_spawn(&pid_, shell.c_str(), &actions, &attributes, argv.data(), envp.data());
         posix_spawn_file_actions_destroy(&actions);
         posix_spawnattr_destroy(&attributes);
         close(null_in);
@@ -389,8 +392,23 @@ public:
         }
     }
 
+    // Inside the AppImage (decision 0012) the tools run with its own Python, and the source revision is the
+    // one the kit was built from (kit/kit.json); in a checkout, python3 from PATH and git describe.
+    std::string Python() const {
+        std::error_code error;
+        const fs::path bundled = repo / "kit/python/bin/python3";
+        return !repo.empty() && fs::is_regular_file(bundled, error) ? bundled.string() : "python3";
+    }
+
     std::string SourceRevision() const {
         if (repo.empty()) return "";
+        if (std::ifstream kit(repo / "kit/kit.json"); kit) {
+            const std::string text((std::istreambuf_iterator<char>(kit)), std::istreambuf_iterator<char>());
+            const std::string key = "\"source\": \"";
+            const size_t start = text.find(key);
+            const size_t end = start == std::string::npos ? start : text.find('"', start + key.size());
+            return end == std::string::npos ? "" : text.substr(start + key.size(), end - start - key.size());
+        }
         const std::string command = "git -C '" + repo.string() + "' describe --always --dirty --abbrev=12 2>/dev/null";
         std::string out;
         if (FILE* pipe = popen(command.c_str(), "r")) {
@@ -442,7 +460,7 @@ public:
         buildStarted_ = Now();
         std::string error;
         child_ = std::make_unique<Child>();
-        if (!child_->Start({"python3", "tools/linux_preflight.py", "--stage", "translator"}, repo.string(), ToolEnv(), "",
+        if (!child_->Start({Python(), "tools/linux_preflight.py", "--stage", "translator"}, repo.string(), ToolEnv(), "",
                            &error)) {
             Show("python3 could not be started: " + error, true);
             phase = Phase::Ready;
@@ -559,6 +577,11 @@ private:
         std::map<std::string, std::string> env;
         const fs::path go = repo / "build/linux/go/bin";
         std::error_code error;
+        if (const fs::path kit = repo / "kit/bin"; fs::is_directory(kit, error)) {
+            const char* path = getenv("PATH");
+            env["PATH"] = kit.string() + ":" + (path ? path : "/usr/bin:/bin");
+            return env;
+        }
         if (fs::is_directory(go, error)) {
             const char* path = getenv("PATH");
             env["PATH"] = go.string() + ":" + (path ? path : "/usr/bin:/bin");
@@ -591,7 +614,7 @@ private:
         checkOutput_.clear();
         checkDone_ = std::move(done);
         std::string error;
-        if (!check_->Start({"python3", "tools/linux_build.py", "--check", "--game", settings.gameFolder}, repo.string(),
+        if (!check_->Start({Python(), "tools/linux_build.py", "--check", "--game", settings.gameFolder}, repo.string(),
                            ToolEnv(), "", &error)) {
             check_.reset();
             gameCheck = "python3 could not be started: " + error;
@@ -757,7 +780,7 @@ private:
         std::string failure;
         child_ = std::make_unique<Child>();
         pendingLine_.clear();
-        if (!child_->Start({"python3", "-u", "tools/linux_build.py", "--game", settings.gameFolder, "--output", staging.string(),
+        if (!child_->Start({Python(), "-u", "tools/linux_build.py", "--game", settings.gameFolder, "--output", staging.string(),
                             "--jobs", std::to_string(jobs)},
                            repo.string(), ToolEnv(), "", &failure)) {
             child_.reset();

@@ -201,6 +201,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/link.rsp" CONTENT "${link_flags}-lstdc++ -lm -ldl -pthread\n")
     target_link_libraries(ps4gpu_seam_test PRIVATE ps4gpu)
+    # The Linux AppImage kit (tools/package_linux_app.py, decision 0012): one libps4gpu.so with fmt, xxHash,
+    # Abseil and the C++ runtime inside, exporting only the C API (ps4gpu_*), so the player's C compiler
+    # links the game without C++ development files. Needs CMAKE_POSITION_INDEPENDENT_CODE=ON and static
+    # dependency libraries in PS4GPU_DEPS_PREFIX/lib.
+    option(PS4GPU_SHARED "Also build libps4gpu.so (target ps4gpu_shared)" OFF)
+    if(PS4GPU_SHARED)
+        file(GLOB ABSL_ARCHIVES ${PS4GPU_DEPS_PREFIX}/lib/libabsl_*.a)
+        # The version script alone hides everything else (fmt, Abseil, libstdc++); --exclude-libs would
+        # also hide the ps4gpu_* functions, which come from an archive too.
+        file(WRITE ${CMAKE_BINARY_DIR}/ps4gpu_shared.map "{ global: ps4gpu_*; local: *; };\n")
+        file(WRITE ${CMAKE_BINARY_DIR}/ps4gpu_shared.c "/* libps4gpu.so: the code is in the archives below. */\n")
+        add_library(ps4gpu_shared SHARED ${CMAKE_BINARY_DIR}/ps4gpu_shared.c)
+        set_target_properties(ps4gpu_shared PROPERTIES OUTPUT_NAME ps4gpu LINKER_LANGUAGE CXX
+                              LINK_DEPENDS ${CMAKE_BINARY_DIR}/ps4gpu_shared.map)
+        add_dependencies(ps4gpu_shared ps4gpu ps4gpu_imgui ps4gpu_video ps4gpu_recompiler sirit)
+        target_link_libraries(ps4gpu_shared PRIVATE
+            -Wl,--whole-archive $<TARGET_FILE:ps4gpu> -Wl,--no-whole-archive
+            $<TARGET_FILE:ps4gpu_imgui> $<TARGET_FILE:ps4gpu_video> $<TARGET_FILE:ps4gpu_recompiler>
+            $<TARGET_FILE:sirit> ${FMT_LIBRARY} -Wl,--start-group ${HASH_LIBRARIES} ${ABSL_ARCHIVES} -Wl,--end-group
+            ${SDL_LIBRARY} -static-libstdc++ -static-libgcc -Wl,--no-undefined
+            -Wl,--version-script=${CMAKE_BINARY_DIR}/ps4gpu_shared.map -Wl,--gc-sections -lm -ldl -pthread)
+    endif()
     return()
 elseif(PS4GPU_IOS)
     return()

@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -30,6 +31,7 @@ class PreflightTest(unittest.TestCase):
         self.go = "go version go1.27.1 linux/amd64"
         self.failing = {}  # text found in a command line or probe source -> diagnostic
         self.socket = True
+        self.vulkan = "libvulkan.so.1"  # what ctypes.util.find_library reports (kit mode)
         self.commands = []
         self.environment = {"XDG_RUNTIME_DIR": "/run/user/1000"}
 
@@ -52,6 +54,7 @@ class PreflightTest(unittest.TestCase):
                 mock.patch.object(preflight.shutil, "which",
                                   lambda name: f"/bin/{name}" if name in self.tools else None), \
                 mock.patch.object(preflight.Path, "is_socket", lambda path: self.socket), \
+                mock.patch.object(preflight.ctypes.util, "find_library", lambda name: self.vulkan), \
                 mock.patch.dict(preflight.os.environ, self.environment, clear=True), \
                 redirect_stdout(output):
             code = preflight.main(["--stage", stage])
@@ -102,6 +105,46 @@ class PreflightTest(unittest.TestCase):
     def test_gcc_serves_the_linux_cpu_target(self):
         self.tools -= {"clang", "clang++"}
         self.assert_only_fails()
+
+    def make_kit(self, translator=True):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        kit = Path(temporary.name) / "kit"
+        (kit / "translator").mkdir(parents=True)
+        (kit / "kit.json").write_text("{}")
+        if translator:
+            (kit / "translator/ps4-recomp").write_text("")
+            (kit / "translator/ps4-recomp").chmod(0o755)
+        return kit
+
+    def test_kit_replaces_go_ninja_and_openssl(self):
+        # The AppImage (decision 0012): only the C compiler comes from the system.
+        kit = self.make_kit()
+        self.tools -= {"go", "ninja"}
+        with mock.patch.object(preflight, "KIT", kit):
+            self.assert_only_fails()
+            output = self.run_stage("translator")[1]
+        self.assertIn("prebuilt in the AppImage", output)
+        probe = [command for command, source, _ in self.commands if source and "openssl/evp.h" in source][-1]
+        archive = probe.index(str(kit / "static/libcrypto.a"))
+        self.assertNotIn("-lcrypto", probe)
+        # The archive follows "-x none"; after "-x c" the compiler would read it as C source.
+        self.assertEqual(probe[probe.index("none") - 1], "-x")
+        self.assertLess(probe.index("none"), archive)
+
+    def test_kit_needs_vulkan_loader_and_sound_session(self):
+        kit = self.make_kit()
+        with mock.patch.object(preflight, "KIT", kit):
+            self.vulkan = None
+            self.assert_only_fails("graphics")
+            self.vulkan, self.socket = "libvulkan.so.1", False
+            self.assert_only_fails("audio")
+            self.assertIn("pulse/native", self.run_stage("audio")[1])
+
+    def test_kit_without_its_translator(self):
+        kit = self.make_kit(translator=False)
+        with mock.patch.object(preflight, "KIT", kit):
+            self.assert_only_fails("aot", "translator")
 
     def test_translator_needs_crypto_headers_and_library(self):
         for needle in ("openssl/evp.h", "-lcrypto"):
@@ -176,6 +219,7 @@ class PreflightTest(unittest.TestCase):
         self.socket = False
         self.assert_only_fails("audio")
         self.socket = True
+        self.vulkan = "libvulkan.so.1"  # what ctypes.util.find_library reports (kit mode)
         del self.environment["XDG_RUNTIME_DIR"]
         self.assert_only_fails("audio")
 

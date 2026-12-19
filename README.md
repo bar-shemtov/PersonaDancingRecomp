@@ -20,6 +20,12 @@ Release status: GitHub Actions rebuilds the game-free app from every change to `
 it has not been built yet: build the app yourself ([packaging](docs/dev/building.md#package-the-macos-app)).
 Details: [macOS app](docs/user/macos-app.md), [release process](docs/dev/release-process.md).
 
+## Quick start (Linux x86-64, experimental)
+
+1. Install a C compiler once (`sudo apt install build-essential`, `sudo dnf install gcc glibc-devel` or `sudo pacman -S --needed base-devel`).
+2. Download the `…-x86_64.AppImage` asset of the [nightly release](https://github.com/bar-shemtov/PersonaDancingRecomp/releases/tag/nightly), `chmod +x` it and run it.
+3. Choose the folder of your own decrypted game; the launcher builds the game and starts it. Details: [Linux AppImage](docs/user/linux-app.md).
+
 ## Legal note: you need your own copy of the game
 
 **This repository contains no game code, assets, keys or DLC, and a shared build never will.**
@@ -60,6 +66,7 @@ release status above):
 - [macOS app](docs/user/macos-app.md): a game-free app that builds the game on first launch from
   your own files and can build your personal iOS package.
 - [iOS app](docs/user/ios-app.md): installing the personal IPA on your iPad or iPhone.
+- [Linux AppImage](docs/user/linux-app.md): the same launcher for Linux x86-64 (experimental).
 
 Problems with the app or the game files: [troubleshooting](docs/user/troubleshooting.md). What the
 app needs from your copy of the game: [your game files](docs/user/game-files.md).
@@ -159,9 +166,10 @@ section 4.
   [0007 upscaling and graphics options](docs/decisions/0007-upscaling-and-graphics-options.md),
   [0008 iOS without the memory entitlement](docs/decisions/0008-ios-without-memory-entitlement.md),
   [0009 iPhone GPU lockup](docs/decisions/0009-iphone-gpu-lockup.md),
-  [0010 distribution without game code](docs/decisions/0010-distribution-without-game-code.md)
+  [0010 distribution without game code](docs/decisions/0010-distribution-without-game-code.md),
+  [0012 Linux AppImage](docs/decisions/0012-linux-appimage.md)
 - Review records: [docs/reviews/](docs/reviews/README.md) (historical records 0001–0025)
-- User: [macOS app](docs/user/macos-app.md), [iOS app](docs/user/ios-app.md),
+- User: [macOS app](docs/user/macos-app.md), [iOS app](docs/user/ios-app.md), [Linux AppImage](docs/user/linux-app.md),
   [your game files](docs/user/game-files.md), [settings and controls](docs/user/settings-and-controls.md),
   [troubleshooting](docs/user/troubleshooting.md)
 - Developer: [glossary](docs/dev/glossary.md), [building](docs/dev/building.md), [architecture](docs/dev/architecture.md),

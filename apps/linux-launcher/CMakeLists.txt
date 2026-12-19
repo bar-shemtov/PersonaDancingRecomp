@@ -53,6 +53,9 @@ add_library(launcher-config STATIC ${CORE}/ps4_config.c ${CORE}/ps4_input_map.c)
 target_compile_options(launcher-config PRIVATE -ffunction-sections)
 target_link_options(launcher-config INTERFACE -Wl,--gc-sections)
 target_include_directories(launcher-config PUBLIC ${CORE})
+# pthread_once and friends live in a separate libpthread before glibc 2.34 (the AppImage builds on 2.28).
+find_package(Threads REQUIRED)
+target_link_libraries(launcher-config PUBLIC Threads::Threads)
 target_link_libraries(persona-dancing-launcher PRIVATE launcher-config)
 
 include(CTest)

@@ -1,13 +1,14 @@
-# Builds the game-free macOS launcher app (decision 0010) and publishes it (docs/dev/release-process.md).
+# Builds the game-free macOS launcher app (decision 0010) and the game-free Linux AppImage (decision 0012) and
+# publishes them (docs/dev/release-process.md).
 #
 #   push to main         rolling prerelease "nightly" (tag moved to the pushed commit, assets replaced)
 #   push of a tag v*     versioned release vX.Y.Z, marked as the latest release
 #   workflow_dispatch    on main with publish=true: the nightly; on any other ref, or without publish:
 #                        a dry run whose files are only a workflow artifact
 #
-# The release contains only the launcher app zip (no game code, data, title or artwork; no IPA), the
-# license and notice files, the packaging and bundle-scan records, and SHA-256 checksums. The runner
-# has no game files at all; bundle-scan must pass.
+# The release contains only the launcher app zip and the Linux AppImage (no game code, data, title or artwork;
+# no IPA), the license and notice files, the packaging and bundle-scan records, and SHA-256 checksums. The
+# runners have no game files at all; bundle-scan must pass.
 name: Release
 
 on:
@@ -20,6 +21,11 @@ on:
         description: 'On main: publish the nightly prerelease. Other refs never publish (dry run, workflow artifact only).'
         type: boolean
         default: false
+      platforms:
+        description: 'Platforms to build. Publishing needs both.'
+        type: choice
+        options: [both, macos, linux]
+        default: both
 
 permissions: {}
 
@@ -40,7 +46,9 @@ jobs:
     name: Build the game-free macOS app
     # The repository variable NIGHTLY_DISABLED=true stops the nightly on pushes (macOS minutes are billed
     # at a multiplier on private repositories); tags and manual runs still build.
-    if: github.event_name != 'push' || github.ref_type == 'tag' || vars.NIGHTLY_DISABLED != 'true'
+    if: >-
+      (github.event_name != 'push' || github.ref_type == 'tag' || vars.NIGHTLY_DISABLED != 'true') &&
+      (github.event_name != 'workflow_dispatch' || inputs.platforms != 'linux')
     # The macOS image with Xcode 27.1 (preview label in October 2026); a self-hosted runner can be chosen
     # with the repository variable MACOS_RUNNER, for example ["self-hosted","macOS","ARM64"].
     runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"xcode-27"') }}
@@ -219,7 +227,7 @@ jobs:
             echo "on your Mac from your own decrypted game files and can build your personal iPhone/iPad app."
             echo "Guide: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/user/macos-app.md"
             echo
-            echo "Check the download: \`shasum -a 256 -c SHA256SUMS.txt\` (in the folder with the downloaded files)."
+            echo "Check the download: \`shasum -a 256 -c --ignore-missing SHA256SUMS.txt\` (in the folder with the downloaded files)."
             echo "Licenses: \`LICENSE\` (GPL-2.0-only) and \`THIRD_PARTY_NOTICES.md\`; corresponding source: this repository at"
             echo "the commit above with the third-party sources pinned there. \`package.json\` records the revisions and"
             echo "hashes, \`bundle-scan.json\` the no-game-content scan (run without game files)."
@@ -236,9 +244,117 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  linux:
+    name: Build the game-free Linux AppImage
+    if: >-
+      (github.event_name != 'push' || github.ref_type == 'tag' || vars.NIGHTLY_DISABLED != 'true') &&
+      (github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos')
+    runs-on: ubuntu-latest
+    # glibc 2.28 and GCC 14: the AppImage runs on older distributions too (decision 0012). Keep the digest
+    # equal to IMAGE in tools/package_linux_app.py.
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      PY: /opt/python/cp312-cp312/bin/python3
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # git describe for the kit's source revision
+
+      - name: No game files on this runner
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          for path in game-files generated local/p3d/intake-*; do
+            if [ -e "$path" ]; then echo "::error::$path exists; a release is built without any game files"; exit 1; fi
+          done
+
+      - name: Release names
+        id: names
+        run: |
+          short=${GITHUB_SHA::7}
+          date=$(date -u +%Y-%m-%d)
+          base=$($PY -c 'import plistlib; print(plistlib.load(open("apps/macos-launcher/Info.plist","rb"))["CFBundleShortVersionString"])')
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}; label=""
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            version=$base; label="nightly-${date//-/}-$short"
+          else
+            version=$base; label="dev-${date//-/}-$short"
+          fi
+          {
+            echo "version=$version"; echo "label=$label"
+            echo "appimage=PersonaDancingRecomp-$version${label:+-$label}-x86_64.AppImage"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Cache downloads and pinned sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/linux-app/downloads
+            build/linux-app/work/git
+            build/ps4gpu/deps
+            references
+          key: linux-app-sources-${{ hashFiles('tools/package_linux_app.py', 'tools/build_ps4gpu.py', 'tools/bootstrap.py') }}
+
+      - name: Build image packages
+        run: $PY tools/package_linux_app.py deps
+
+      - name: Fetch the pinned translator sources
+        run: $PY tools/bootstrap.py --sources-only
+
+      - name: Build the kit and the AppImage
+        env:
+          VERSION: ${{ steps.names.outputs.version }}
+          LABEL: ${{ steps.names.outputs.label }}
+        run: $PY tools/package_linux_app.py appimage --version "$VERSION" ${LABEL:+--label "$LABEL"} --jobs "$(nproc)"
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-logs-${{ github.run_id }}
+          path: build/linux-app/work/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Check the AppImage
+        env:
+          APPIMAGE: ${{ steps.names.outputs.appimage }}
+        run: $PY tools/package_linux_app.py check "build/linux-app/$APPIMAGE"
+
+      - name: Assemble the Linux release files
+        env:
+          APPIMAGE: ${{ steps.names.outputs.appimage }}
+        run: |
+          mkdir -p build/release-linux/files
+          cp "build/linux-app/$APPIMAGE" build/release-linux/files/
+          cp build/linux-app/package.json build/release-linux/files/linux-package.json
+          {
+            echo
+            echo "Linux (x86-64): download \`$APPIMAGE\`, make it executable (\`chmod +x\`) and run it. It needs a C compiler"
+            echo "(\`gcc\`; for example \`sudo apt install build-essential\`, \`sudo dnf install gcc\` or \`sudo pacman -S base-devel\`) and"
+            echo "a Vulkan driver. Like the Mac app it contains no game code, data, title or artwork and builds the game from"
+            echo "your own decrypted game files. Guide: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/user/linux-app.md"
+            echo "\`linux-package.json\` records the pinned sources and hashes; the AppImage was built in"
+            echo "\`manylinux_2_28\` (glibc 2.28)."
+          } > build/release-linux/notes.md
+
+      - name: Upload the Linux release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files-linux
+          path: build/release-linux
+          retention-days: 14
+          if-no-files-found: error
+
   publish:
     name: Publish the release
-    needs: build
+    needs: [build, linux]
     if: >-
       (github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)) ||
       (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
@@ -252,6 +368,19 @@ jobs:
         with:
           name: release-files
           path: release
+
+      - name: Download the Linux release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files-linux
+          path: release-linux
+
+      - name: Add the Linux files
+        run: |
+          set -euo pipefail
+          cp release-linux/files/* release/files/
+          cat release-linux/notes.md >> release/notes.md
+          (cd release/files && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Publish
         env:
