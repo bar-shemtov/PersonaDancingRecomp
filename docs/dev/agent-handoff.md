@@ -40,7 +40,7 @@ Older commit IDs, paths and Actions runs can predate the current history.
 | Linux x86-64 | A local `-O2` build on Nobara 44 (AMD RADV, Wayland, PipeWire) reached the first story dialogue with scripted input on 2026-12-19. A song, a physical controller, audible output and saves are untested. See the [Linux port](linux-port.md). |
 | Device evidence | An Xcode 27.2 build was installed on an iPhone Duo in October. No gameplay or fold transition on that hardware was reported. Check the [device matrix](ios-device-checklist.md). |
 | Automation | [CI](testing.md#ci) exercises game-free fixtures and relaxes selected real-time deadlines. [Release](release-process.md) builds and scans the launcher. Neither runs the game. |
-| P5D | US CUSA12380 01.00 intake only (prepared ELF `7f06b9d2…`). Not translated, booted or played. Follow the [P5D plan](p5d-plan.md): game profiles first, then boot without hooks. Never reuse P3D addresses or claims of compatibility without P5D evidence. |
+| P5D | US CUSA12380 01.00 (prepared ELF `7f06b9d2…`) with its own empty profile. On Linux, scripted input reached the tutorial stage through the prologue, with no hooks. No song has been completed yet. See the [P5D plan](p5d-plan.md) progress. Never reuse P3D addresses or claims of compatibility without P5D evidence. |
 
 For CONFIG and shared pad/list code, start with the [function guide](p3d-functions.md)
 and [hook index](p3d-hook-index.md). Scripted Linux runs opened all four PORT

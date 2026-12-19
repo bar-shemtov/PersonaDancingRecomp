@@ -49,7 +49,7 @@ Results are tracked separately (compiles, links, runs, boots, plays, matches the
 | --- | --- |
 | P3D on macOS (Apple Silicon) | **Playable**: boots to the title, menus, story events, songs, results, DLC costumes and songs, saves. Mouse in menus, keyboard and controllers, in-game settings menu, frame caps up to 240 Hz, render resolution up to 4K, FSR 1 upscaling, FXAA, anisotropic filtering. See [local PRs 0010 to 0018](docs/reviews/README.md) and [settings and controls](docs/user/settings-and-controls.md). |
 | P3D on iPad (Pro 11-inch M5) and iPhone (Air) | **Playable** from a locally built, sideloaded app, with and without the Increased Memory Limit entitlement; touch for the game's menus and for songs. Checked by the user on the devices: 60 fps over a 20 minute iPad session, saves, DLC, sharp native resolution. Some touch features are only verified with scripted input; see the [device checklist](docs/dev/ios-device-checklist.md) and [decisions 0005, 0008, 0009](docs/decisions/). |
-| P5D | Intake done: plaintext executable validated, same imports and modules as P3D. Not yet translated, booted or played. [Plan](docs/dev/p5d-plan.md). |
+| P5D | Builds and boots on Linux without hooks. Scripted input reaches the tutorial stage. No song completed yet; not built for Apple platforms. [Plan](docs/dev/p5d-plan.md). |
 
 Known limits: correctness is checked by playing and by targeted fixtures, not proven for every
 code path; unsupported instructions, imports and dispatch targets stop the game with a
