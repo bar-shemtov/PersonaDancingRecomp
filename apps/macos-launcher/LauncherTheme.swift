@@ -99,6 +99,27 @@ struct Backdrop: View {
     }
 }
 
+/// Setup status, with a thick underline identifying the current step.
+struct SetupProgress: View {
+    let current: Int
+    private let steps = ["Game", "Extras", "Build", "Play"]
+
+    var body: some View {
+        HStack(spacing: PS4_UI_SPACE_S) {
+            ForEach(steps.indices, id: \.self) { i in
+                VStack(alignment: .leading, spacing: PS4_UI_SPACE_XS) {
+                    Text("0\(i + 1)  \(steps[i])").textCase(.uppercase).font(.headline.weight(.heavy))
+                        .foregroundStyle(i == current ? Color.white : Color.mutedOnBlue)
+                    Rectangle().fill(i == current ? Color.amber : Color.cyan)
+                        .frame(height: i == current ? 4 : 1).frame(height: 4, alignment: .bottom)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(current + 1) of \(steps.count), \(steps[current])")
+    }
+}
+
 /// The slanted blue plate behind a dialogue box's title.
 private struct NameTag: Shape {
     func path(in rect: CGRect) -> Path {

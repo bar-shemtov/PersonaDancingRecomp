@@ -59,6 +59,13 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def apply_overlay(work, *filters):
+    # Treat the export as a standalone tree, even when nested in a checkout.
+    # The launcher places it under XDG_DATA_HOME, outside the project.
+    subprocess.run(["git", "apply", "--no-index", "--whitespace=nowarn", *filters, bootstrap.OVERLAY],
+                   cwd=work, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(work.parent)), check=True)
+
+
 def build_translator(work):
     name, _, pin = bootstrap.PS4RECOMP
     repo = bootstrap.REFS / name
@@ -71,8 +78,7 @@ def build_translator(work):
     with tarfile.open(archive) as source:
         source.extractall(work, filter="data")
     archive.unlink()
-    subprocess.run(["git", "apply", "--whitespace=nowarn", "--directory=" + str(work.relative_to(ROOT)),
-                    bootstrap.OVERLAY], cwd=ROOT, check=True)
+    apply_overlay(work)
     env = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOPROXY="off", GOSUMDB="off")
     version = subprocess.check_output(["go", "version"], env=env, cwd=work, text=True).strip()
     print(f"{version}, PS4Recomp {pin}, overlay SHA256 {digest(bootstrap.OVERLAY)}", flush=True)

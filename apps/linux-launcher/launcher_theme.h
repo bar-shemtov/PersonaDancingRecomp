@@ -100,6 +100,22 @@ inline void Backdrop(ImDrawList* draw, ImVec2 size) {
     }
 }
 
+// The current step has an amber bar and a white label. This is a status display.
+inline void SetupProgress(int current, float width) {
+    constexpr const char* steps[] = {"01  GAME", "02  EXTRAS", "03  BUILD", "04  PLAY"};
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float segment = (width - 3 * PS4_UI_SPACE_S) / 4.f;
+    for (int i = 0; i < 4; ++i) {
+        const float x = pos.x + i * (segment + PS4_UI_SPACE_S);
+        const float y = pos.y + kBody + PS4_UI_SPACE_S;
+        draw->AddText(fonts.heading, kBody, ImVec2(x, pos.y), Col(i == current ? PS4_UI_WHITE : PS4_UI_MUTED), steps[i]);
+        draw->AddRectFilled(ImVec2(x, y - (i == current ? 4.f : 1.f)), ImVec2(x + segment, y),
+                            Col(i == current ? PS4_UI_ORANGE : PS4_UI_CYAN));
+    }
+    ImGui::Dummy(ImVec2(width, kBody + PS4_UI_SPACE_S));
+}
+
 // A light dialogue box with a slanted blue name tag holding the title. Begin/End around the content;
 // the content is laid out inside a group whose wrap width is the box's inner width.
 struct DialogueBox {
@@ -161,7 +177,7 @@ inline bool Button(const std::string& label, bool primary = false, bool enabled 
     ImVec2 size = ButtonSize(label);
     if (size.x < min_width) size.x = min_width;
     ImGui::BeginDisabled(!enabled);
-    const bool pressed = ImGui::InvisibleButton(label.c_str(), size);
+    const bool pressed = ImGui::InvisibleButton(label.c_str(), size, ImGuiButtonFlags_EnableNav);
     const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
     const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
     ImDrawList* draw = ImGui::GetWindowDrawList();

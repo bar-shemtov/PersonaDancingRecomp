@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +36,7 @@
 #include <thread>
 #include <vector>
 
+#include "launcher_folders.h"
 #include "launcher_theme.h"
 
 namespace fs = std::filesystem;
@@ -184,15 +186,8 @@ struct Settings {
         return Settings{values["gameFolder"], values["dlcFolder"], values["savesFolder"]};
     }
 
-    void Save() const {
-        std::string text = "{\n";
-        auto member = [&](const char* key, const std::string& value, bool last) {
-            if (!value.empty()) text += std::string("  ") + JsonQuote(key) + " : " + JsonQuote(value) + (last ? "\n" : ",\n");
-        };
-        member("dlcFolder", dlcFolder, gameFolder.empty() && savesFolder.empty());
-        member("gameFolder", gameFolder, savesFolder.empty());
-        member("savesFolder", savesFolder, true);
-        WriteFileAtomic(File(), text + "}\n");
+    bool Save() const {
+        return WriteFileAtomic(File(), "{\n  \"gameFolder\" : " + JsonQuote(gameFolder) + "\n}\n");
     }
 };
 
@@ -304,7 +299,7 @@ bool ExitedCleanly(int status) { return WIFEXITED(status) && WEXITSTATUS(status)
 
 // MARK: - Model
 
-enum class Phase { Setup, Tools, Checking, Building, Ready, Running };
+enum class Phase { Setup, Extras, Tools, Checking, Building, Ready, Running };
 
 class Launcher {
 public:
@@ -326,8 +321,15 @@ public:
     std::string executable, workingDir;
     double runStarted = 0.0;
     bool autoplay = false;
+    bool showDetails = false;
+    bool Choosing() const { return pendingTarget_ != nullptr; }
 
     fs::path BuildBase() const { return TitleFolder() / "app-build"; }
+
+    fs::path ConfigPath() const {
+        const char* path = getenv("PS4_CONFIG_PATH");
+        return path && *path ? fs::absolute(path) : TitleFolder() / "config.toml";
+    }
 
     // MARK: start
 
@@ -337,6 +339,13 @@ public:
                  "folder inside the repository, or pass --repo /path/to/PersonaDancingRecomp.", true);
         }
         if (settings.gameFolder.empty()) { phase = Phase::Setup; return; }
+        // Old launchers overrode the game every time. Confirm those paths
+        // once before moving them into the same settings file as CONFIG.
+        if (!settings.dlcFolder.empty() || !settings.savesFolder.empty()) {
+            phase = Phase::Setup;
+            ValidateGame();
+            return;
+        }
         RefreshStatus(true);
     }
 
@@ -396,6 +405,7 @@ public:
     // MARK: setup
 
     void Choose(std::string Settings::*which) {
+        if (Choosing()) return;
         pendingTarget_ = which;
         const std::string& current = settings.*which;
         SDL_ShowOpenFolderDialog(&Launcher::FolderChosen, this, window, current.empty() ? nullptr : current.c_str(), false);
@@ -406,8 +416,12 @@ public:
     }
 
     void ContinueSetup() {
-        if (settings.gameFolder.empty() || !gameValid) return;
-        settings.Save();
+        if (settings.gameFolder.empty() || !gameValid || Choosing()) return;
+        const auto error = SaveFolders(ConfigPath(), settings.dlcFolder, settings.savesFolder);
+        if (!error.empty()) { Show(error, true); return; }
+        settings.dlcFolder.clear();
+        settings.savesFolder.clear();
+        if (!settings.Save()) { Show("Could not save " + Pretty(Settings::File()), true); return; }
         Show("", false);
         RefreshStatus(true);
     }
@@ -417,6 +431,7 @@ public:
     void Build() {
         if (settings.gameFolder.empty() || repo.empty()) return;
         Show("", false);
+        showDetails = false;
         phase = Phase::Building;
         stage = "check";
         stageMessage = "Checking the build tools…";
@@ -456,10 +471,9 @@ public:
         const fs::path log = logs / "game.log";
         // Keep the previous run's log (one generation) for a bug report about the run before.
         if (fs::exists(log, error)) fs::rename(log, logs / "game.previous.log", error);
+        // A relative override must resolve to the same file after changing the child's working directory.
         std::map<std::string, std::string> env = {{"PS4_APP_DIR", settings.gameFolder}};
-        // Only folders chosen here override the game's own settings (config.toml).
-        if (!settings.dlcFolder.empty()) env["PS4_ADDCONT_DIR"] = settings.dlcFolder;
-        if (!settings.savesFolder.empty()) env["PS4_SAVEDATA_DIR"] = settings.savesFolder;
+        if (getenv("PS4_CONFIG_PATH")) env["PS4_CONFIG_PATH"] = ConfigPath().string();
         std::string failure;
         auto child = std::make_unique<Child>();
         if (!child->Start({executable}, workingDir, env, log.string(), &failure)) {
@@ -469,6 +483,7 @@ public:
         game_ = std::move(child);
         gameLog_ = log;
         stopRequested_ = false;
+        showDetails = false;
         phase = Phase::Running;
         runStarted = Now();
         logText.clear();
@@ -495,8 +510,12 @@ public:
         {
             std::lock_guard<std::mutex> lock(chosenMutex_);
             if (chosen_) {
-                if (pendingTarget_) settings.*pendingTarget_ = *chosen_;
-                if (pendingTarget_ == &Settings::gameFolder) ValidateGame();
+                if (pendingTarget_ && !chosen_->empty()) {
+                    settings.*pendingTarget_ = *chosen_;
+                    Show("", false);
+                    if (pendingTarget_ == &Settings::gameFolder) ValidateGame();
+                }
+                pendingTarget_ = nullptr;
                 chosen_.reset();
             }
         }
@@ -550,10 +569,9 @@ private:
 
     static void SDLCALL FolderChosen(void* userdata, const char* const* files, int) {
         auto* self = static_cast<Launcher*>(userdata);
-        if (!files || !files[0]) return; // cancelled or failed: keep the current folder
         {
             std::lock_guard<std::mutex> lock(self->chosenMutex_);
-            self->chosen_ = files[0];
+            self->chosen_ = files && files[0] ? files[0] : "";
         }
         SDL_Event wake{};
         wake.type = SDL_EVENT_USER;
@@ -596,7 +614,7 @@ private:
         if (ExitedCleanly(*status) && !json.empty()) {
             auto game = JsonFlat(json);
             title = game["title"];
-            gameCheck = game["title"] + " (" + game["title_id"] + ", version " + game["app_ver"] + "): supported, decrypted.";
+            gameCheck = game["title_id"] + "  /  Version " + game["app_ver"];
             gameValid = true;
         } else {
             std::string text = Tail(checkOutput_, 1);
@@ -639,11 +657,7 @@ private:
             unsigned done = 0, total = 0;
             if (sscanf(line.c_str(), "[%u/%u]", &done, &total) == 2 && total > 0) {
                 percent = 100.f * done / total;
-                const size_t space = line.find(' ');
-                std::string file = space == std::string::npos ? "" : line.substr(space + 1);
-                const size_t last = file.rfind(' ');
-                if (last != std::string::npos) file = file.substr(last + 1);
-                stageMessage = "Compiling " + std::to_string(done) + " of " + std::to_string(total) + ": " + file;
+                stageMessage = "Compiling " + std::to_string(done) + " of " + std::to_string(total);
             }
         }
     }
@@ -820,52 +834,65 @@ bool DefaultAction() {
     return !ImGui::GetIO().NavVisible && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 }
 
-void FolderRow(Launcher& model, const char* label, const char* detail, std::string Settings::*which, bool clearable,
+void FolderRow(Launcher& model, const char* label, const char* detail, std::string Settings::*which,
                float width) {
     ImGui::PushID(label);
     const std::string& path = model.settings.*which;
     const float choose_w = ui::ButtonSize("Choose…").x, clear_w = ui::ButtonSize("Clear").x;
-    const float buttons = choose_w + (clearable && !path.empty() ? clear_w + PS4_UI_SPACE_S : 0.f);
+    const float buttons = choose_w + (!path.empty() ? clear_w + PS4_UI_SPACE_S : 0.f);
     const float row_y = ImGui::GetCursorPosY(), left = ImGui::GetCursorPosX();
     ImGui::PushFont(ui::fonts.heading, ui::kHeading);
     ImGui::SetCursorPosY(row_y + (PS4_UI_TOUCH_MIN - ImGui::GetTextLineHeight()) / 2.f);
     ImGui::TextUnformatted(label);
     ImGui::PopFont();
     ImGui::SetCursorPos(ImVec2(left + width - buttons, row_y));
-    if (clearable && !path.empty()) {
+    if (!path.empty()) {
         if (ui::Button("Clear")) (model.settings.*which).clear();
         ImGui::SameLine(0.f, PS4_UI_SPACE_S);
     }
     if (ui::Button("Choose…")) model.Choose(which);
-    ImGui::Spacing();
     if (path.empty()) Caption(detail);
     else Body(path);
     ImGui::PopID();
 }
 
 void SetupView(Launcher& model, float width) {
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(PS4_UI_SPACE_S, PS4_UI_SPACE_S));
-    FolderRow(model, "Game folder", "The decrypted game folder: it contains eboot.bin and sce_sys/param.sfo.",
-              &Settings::gameFolder, false, width);
+    Body("Choose your decrypted game folder containing eboot.bin and sce_sys/param.sfo.");
+    if (!model.settings.gameFolder.empty()) Body(Pretty(model.settings.gameFolder));
     if (!model.gameCheck.empty()) {
-        ui::MarkedText(model.gameValid ? ui::Mark::Ok : ui::Mark::Warning, model.gameValid ? PS4_UI_ROW : PS4_UI_AMBER_TEXT,
-                       model.gameCheck, ui::kCaption + 2.f);
+        if (model.gameCheck == "Checking…") Caption(model.gameCheck);
+        else ui::MarkedText(model.gameValid ? ui::Mark::Ok : ui::Mark::Warning,
+                            model.gameValid ? PS4_UI_ROW : PS4_UI_AMBER_TEXT, model.gameCheck);
     }
-    ImGui::Dummy(ImVec2(0, PS4_UI_SPACE_XS));
-    FolderRow(model, "DLC folder (optional)",
-              "A folder with one sub-folder per add-on. Without it the game's own setting is used (by default the "
-              "addcont folder next to config.toml).",
-              &Settings::dlcFolder, true, width);
-    ImGui::Dummy(ImVec2(0, PS4_UI_SPACE_XS));
-    const std::string saves_detail = "An existing save-data folder to keep using. Without it the game's own setting is "
-                                     "used (by default " + Pretty(DataRoot() / "saves") + ").";
-    FolderRow(model, "Save folder (optional)", saves_detail.c_str(), &Settings::savesFolder, true, width);
-    ImGui::Dummy(ImVec2(0, PS4_UI_SPACE_XS));
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + width - ui::ButtonSize("Continue").x);
-    if (ui::Button("Continue", true, model.gameValid) || (model.gameValid && DefaultAction())) model.ContinueSetup();
-    Caption("The first start translates and compiles the game on this computer from this project's source. It needs the "
-            "build prerequisites of docs/dev/linux-port.md, about 1 GB of free disk space and a few minutes.");
-    ImGui::PopStyleVar();
+    Caption("The first build needs about 1 GB of free space and a few minutes.");
+    const bool valid = model.gameValid;
+    const float left = ImGui::GetCursorPosX();
+    if (ui::Button(valid ? "Change Folder…" : "Choose Game Folder…", !valid) || (!valid && DefaultAction()))
+        model.Choose(&Settings::gameFolder);
+    if (valid && !model.Choosing()) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(left + width - ui::ButtonSize("Continue").x);
+        if (ui::Button("Continue", true) || DefaultAction()) model.phase = Phase::Extras;
+    }
+}
+
+void ExtrasView(Launcher& model, float width) {
+    Body("Optional. Leave either folder blank to keep the in-game setting.");
+    FolderRow(model, "DLC folder", "One folder per add-on", &Settings::dlcFolder, width);
+    FolderRow(model, "Save folder", "Existing save data", &Settings::savesFolder, width);
+    ImGui::Spacing();
+    const float left = ImGui::GetCursorPosX();
+    if (model.Choosing()) return;
+    if (ui::Button("Back") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+        model.Show("", false);
+        model.phase = Phase::Setup;
+        return;
+    }
+    const char* action = model.executable.empty() ? "Build Game" : "Save Changes";
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(left + width - ui::ButtonSize(action).x);
+    if (ui::Button(action, true) || DefaultAction()) model.ContinueSetup();
 }
 
 void ToolsView(Launcher& model) {
@@ -897,12 +924,14 @@ void LogView(Launcher& model, float width) {
 }
 
 void BuildingView(Launcher& model, float width) {
-    if (!model.rebuildReason.empty()) Caption(model.rebuildReason);
     Body(model.stageMessage.empty() ? "Working…" : model.stageMessage);
     if (model.percent >= 0.f) ui::ProgressBar(model.percent / 100.f, width);
-    LogView(model, width);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + width - ui::ButtonSize("Cancel").x);
-    if (ui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) model.Cancel();
+    const float left = ImGui::GetCursorPosX();
+    if (ui::Button(model.showDetails ? "Hide Details" : "Show Details")) model.showDetails = !model.showDetails;
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(left + width - ui::ButtonSize("Cancel").x);
+    if (ui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) model.Cancel();
 }
 
 void ReadyView(Launcher& model, float width) {
@@ -911,26 +940,22 @@ void ReadyView(Launcher& model, float width) {
         if (ui::Button("Build the Game", true, !model.repo.empty()) || (!model.repo.empty() && DefaultAction())) model.Build();
     } else {
         if (ui::Button("Play", true, true, 160.f) || DefaultAction()) model.Play();
-        Caption("In the game: F1 or L3+R3 opens the settings (display, controls, DLC and save folders).");
         if (!model.rebuildReason.empty()) ui::MarkedText(ui::Mark::Info, PS4_UI_INK_SOFT, model.rebuildReason, ui::kCaption + 2.f);
     }
     ImGui::Spacing();
     const ImVec2 line = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(line, ImVec2(line.x + width, line.y), ui::Col(PS4_UI_PAPER_LINE));
+    ImGui::GetWindowDrawList()->AddRectFilled(line, ImVec2(line.x + width, line.y + 1.f), ui::Col(PS4_UI_PAPER_LINE));
     ImGui::Dummy(ImVec2(width, 1.f));
     ImGui::Spacing();
     ButtonFlow flow(width);
-    if (flow.Add("Change Folders…")) { model.gameCheck.clear(); model.phase = Phase::Setup; model.ValidateGame(); }
-    if (flow.Add("Rebuild", false, !model.repo.empty())) model.Build();
+    if (flow.Add("Change Folders…")) { model.Show("", false); model.phase = Phase::Setup; model.ValidateGame(); }
+    if (!model.executable.empty() && flow.Add("Rebuild", false, !model.repo.empty())) model.Build();
     if (flow.Add("Show Files")) model.ShowFiles();
 }
 
 void RunningView(Launcher& model, float width) {
     const bool starting = Now() - model.runStarted < 3.0;
-    Body(starting ? "Starting the game…"
-                  : "The game is running in its own window. Close that window to quit the game; this window comes "
-                    "back when it ends.");
-    Caption("In the game: F1 or L3+R3 opens the settings (display, controls, DLC and save folders).");
+    Body(starting ? "Starting the game…" : "The game is running in its own window.");
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + width - ui::ButtonSize("Stop Game").x);
     if (ui::Button("Stop Game")) model.StopGame();
 }
@@ -938,6 +963,7 @@ void RunningView(Launcher& model, float width) {
 const char* PhaseName(Phase phase) {
     switch (phase) {
     case Phase::Setup: return "setup";
+    case Phase::Extras: return "extras";
     case Phase::Tools: return "tools";
     case Phase::Checking: return "checking";
     case Phase::Building: return "building";
@@ -951,10 +977,11 @@ volatile sig_atomic_t shotRequested = 0;
 
 const char* BoxTitle(const Launcher& model) {
     switch (model.phase) {
-    case Phase::Setup: return "Set up your game";
+    case Phase::Setup: return "Game folder";
+    case Phase::Extras: return "DLC & saves";
     case Phase::Tools: return "Build tools needed";
     case Phase::Checking: return "Checking";
-    case Phase::Building: return "Building for this computer";
+    case Phase::Building: return "Building";
     case Phase::Ready: return model.executable.empty() ? "Not built yet" : "Ready to play";
     case Phase::Running: return "Playing";
     }
@@ -978,19 +1005,25 @@ void Screen(Launcher& model) {
     const float width = avail < PS4_UI_PANEL_WIDTH ? avail : static_cast<float>(PS4_UI_PANEL_WIDTH);
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
 
-    // Header: the game's title (or the app's name) and what the app does.
+    // Header and progress follow the native launcher.
     const std::string heading = ui::Upper(model.title.empty() ? kAppName : model.title);
     const ImVec2 pos = ImGui::GetCursorScreenPos();
-    ui::ShadowText(ImGui::GetWindowDrawList(), ui::fonts.display, ui::kDisplay, pos, heading);
-    ImGui::Dummy(ui::TextSize(ui::fonts.display, ui::kDisplay, heading));
-    Body("Builds and runs your own copy of the game on this computer. This app contains no game code or assets.",
-         PS4_UI_MUTED);
+    const float titleWidth = ui::TextSize(ui::fonts.display, ui::kDisplay, heading).x;
+    const float size = ui::kDisplay * std::min(1.f, width / titleWidth);
+    ui::ShadowText(ImGui::GetWindowDrawList(), ui::fonts.display, size, pos, heading);
+    ImGui::Dummy(ImVec2(width, ui::kDisplay));
+    int step = 2; // preflight, build and retry
+    if (model.phase == Phase::Setup) step = 0;
+    else if (model.phase == Phase::Extras) step = 1;
+    else if (model.phase == Phase::Running || (model.phase == Phase::Ready && !model.executable.empty())) step = 3;
+    ui::SetupProgress(step, width);
     ImGui::Dummy(ImVec2(0, PS4_UI_SPACE_S));
 
     ui::DialogueBox box;
     const float inner = box.Begin(BoxTitle(model), width);
     switch (model.phase) {
     case Phase::Setup: SetupView(model, inner); break;
+    case Phase::Extras: ExtrasView(model, inner); break;
     case Phase::Tools: ToolsView(model); break;
     case Phase::Checking: Body(model.stageMessage); break;
     case Phase::Building: BuildingView(model, inner); break;
@@ -1003,10 +1036,11 @@ void Screen(Launcher& model) {
         ui::MarkedText(model.messageIsError ? ui::Mark::Error : ui::Mark::Info,
                        model.messageIsError ? PS4_UI_DANGER : PS4_UI_INK_SOFT, model.message, ui::kCaption + 2.f);
     }
-    if (!model.logText.empty() && model.phase != Phase::Building) {
-        ImGui::Spacing();
-        LogView(model, inner);
+    if (model.phase == Phase::Ready && model.messageIsError && !model.logText.empty()) {
+        if (ui::Button(model.showDetails ? "Hide Details" : "Show Details")) model.showDetails = !model.showDetails;
     }
+    if (model.showDetails && (model.phase == Phase::Building || (model.phase == Phase::Ready && model.messageIsError)))
+        LogView(model, inner);
     box.End();
     ImGui::Dummy(ImVec2(0, PS4_UI_SPACE_XL));
     ImGui::PopTextWrapPos();
@@ -1066,22 +1100,25 @@ int Preview(SDL_Renderer* renderer, SDL_Window* window, Launcher& model, const f
     const std::vector<Shot> shots = {
         {"setup-empty", [&] { model.settings = {}; model.phase = Phase::Setup; model.title.clear(); model.gameCheck.clear(); model.gameValid = false; model.message.clear(); model.logText.clear(); }},
         {"setup-valid", [&] { model.settings.gameFolder = game; model.gameValid = true; model.title = "Persona 3: Dancing in Moonlight";
-                              model.gameCheck = model.title + " (CUSA12636, version 01.00): supported, decrypted."; }},
-        {"setup-invalid", [&] { model.settings.gameFolder = "/home/player/Downloads"; model.gameValid = false; model.title.clear();
+                              model.gameCheck = "CUSA12636  /  Version 01.00"; }},
+        {"extras", [&] { model.phase = Phase::Extras; }},
+        {"extras-selected", [&] { model.settings.dlcFolder = "/home/player/Games/addcont"; }},
+        {"setup-invalid", [&] { model.phase = Phase::Setup; model.settings.gameFolder = "/home/player/Downloads"; model.gameValid = false; model.title.clear();
                                 model.gameCheck = "/home/player/Downloads is not an extracted game folder: eboot.bin is missing (choose the folder that contains eboot.bin and sce_sys)"; }},
         {"tools", [&] { model.settings.gameFolder = game; model.title = "Persona 3: Dancing in Moonlight"; model.phase = Phase::Tools;
                         model.toolsMessage = "Building the game needs these tools, found missing by tools/linux_preflight.py:\n\n  MISSING Go: go not found\ntranslator stage: not ready, missing: Go\n\nInstall them with your distribution's package manager (see docs/dev/linux-port.md), then choose Check Again."; }},
         {"checking", [&] { model.phase = Phase::Checking; model.stageMessage = "Checking the game files…"; }},
         {"building", [&] { model.phase = Phase::Building; model.stage = "compile"; model.percent = 42.f; model.rebuildReason = "The game has not been built yet.";
-                           model.stageMessage = "Compiling 1234 of 2938: src/func_0000000000a1b2c0.c.o";
+                           model.stageMessage = "Compiling 1234 of 2938";
                            model.logText.clear();
                            for (int i = 1220; i <= 1234; ++i) model.logText += "[" + std::to_string(i) + "/2938] ./cc-linux -O2 -c src/func_" + std::to_string(i) + ".c -o src/func_" + std::to_string(i) + ".c.o\n";
                            ++model.logVersion; }},
-        {"ready", [&] { model.phase = Phase::Ready; model.executable = "ps4_app"; model.rebuildReason.clear(); model.logText.clear(); model.Show("Built in 6 min 12 s.", false); }},
+        {"building-details", [&] { model.showDetails = true; }},
+        {"ready", [&] { model.showDetails = false; model.phase = Phase::Ready; model.executable = "ps4_app"; model.rebuildReason.clear(); model.logText.clear(); model.Show("Built in 6 min 12 s.", false); }},
         {"ready-not-built", [&] { model.executable.clear(); model.rebuildReason = "The last build did not finish.";
                                   model.Show("Failed while compiling: FAILED: src/func_1234.c.o\nLog: ~/.local/share/PS4Recomp/CUSA12636/app-build/build.log", true); }},
         {"running", [&] { model.executable = "ps4_app"; model.message.clear(); model.phase = Phase::Running; model.runStarted = Now(); }},
-        {"game-failed", [&] { model.phase = Phase::Ready; model.Show("The game ended with signal 11. Log: ~/.local/share/PS4Recomp/CUSA12636/logs/game.log", true);
+        {"game-failed", [&] { model.rebuildReason.clear(); model.phase = Phase::Ready; model.Show("The game ended with signal 11. Log: ~/.local/share/PS4Recomp/CUSA12636/logs/game.log", true);
                               model.logText = "[ps4] boot: entry 0x0000000000401000\n[ps4] gpu: presenting 1920x1080\nfatal: unsupported import sceExample (0x0000000000a1b2c0)\n"; ++model.logVersion; }},
     };
     int width = 0, height = 0;
@@ -1155,7 +1192,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (preview.empty() ? 0 : SDL_WINDOW_HIDDEN);
-    SDL_Window* window = SDL_CreateWindow(kAppName, 660, 720, flags);
+    SDL_Window* window = SDL_CreateWindow(kAppName, 660, 560, flags);
     SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
     if (!renderer) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
