@@ -377,11 +377,6 @@ void ps4gpu_menu_set_quit_handler(void (*quit)(void));
 /* Any thread: ask "Quit the game?" (the game's own QUIT item, games/p3d/p3d_main_menu.c). Returns 1 when
  * the prompt opened, 0 while the settings menu or the prompt is already open. */
 int ps4gpu_menu_request_quit(void);
-/* Runtime, every frame the game draws its main menu: the port's QUIT item (game_labels.h). selected: the
- * cursor is on it; x_offset: the slide offset the game gives its other items, in layout units; row_top:
- * the top of its row in the 960x540 layout; alpha: 0..255, the column's opacity (dimmed behind a submenu).
- * Not reported for a few frames: the label is hidden. */
-void ps4gpu_set_main_menu_quit(int selected, float x_offset, float row_top, int alpha);
 /* Host: called on the present thread when the player confirms "Restart now" for launch-only settings
  * (render resolution, PS4 Pro mode) that differ from this run. The host re-executes the game; it must
  * not return. NULL: the menu only says the change applies at next launch. */

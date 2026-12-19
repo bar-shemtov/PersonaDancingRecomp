@@ -11552,32 +11552,37 @@ index 0000000..0322515
 +int p3d_intro_route_title(void);
 diff --git a/pkg/runtime/games/p3d/p3d_main_menu.c b/pkg/runtime/games/p3d/p3d_main_menu.c
 new file mode 100644
-index 0000000..d6659c2
+index 0000000..475f449
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_main_menu.c
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,362 @@
 +// P3D main menu: QUIT as a seventh item (games/p3d/p3d_main_menu.h).
 +//
 +// The main menu (mainmenu/mainMenu_P3.c: create 0x153a30, update 0x153be0, draw 0x155a40) keeps its
 +// items in a list widget (object + 0x20) whose selected row is the item: DANCING!, TUTORIAL, SOCIAL,
-+// COLLECTION, CONFIG, SYSTEM. Their names are pictures of the game's main menu layout (parts 0x28 + row
-+// for an unselected row, an animated picture for the selected one); the game has none for QUIT.
++// COLLECTION, CONFIG, SYSTEM. The game has no picture for a QUIT item; it is drawn from the game's own
++// pictures of the main menu layout (mainmenu_p3.bin, one 2048x1024 texture):
 +//
 +// - Create: one more row is added to the list after the game's six (0x200620, the call create makes for
 +//   each row), so the game's own list code moves the cursor onto it, wraps and plays the cursor sound.
-+// - Draw: two loops over the rows draw the column, one while it slides in (0x155fc0..0x1560b6, in the
-+//   draw function) and one once it has settled or is dimmed behind a submenu (0x157f20, its loop
-+//   0x158020..0x15808c, alpha in r8d). Each draws an unselected row's picture and only advances
-+//   the selected row. For QUIT the hook sends the loop down the selected row's path, which draws nothing,
-+//   and reports the row to ps4gpu, which draws the label over the game image (ps4gpu/game_labels.cpp).
-+//   r13d (the selected row, read again after the loop) is put back from its stack copy.
-+//   After the loop the selected row's animated picture is drawn by a switch over rows 0..5 (0x1560c7);
-+//   its default path asserts for a row without a picture. For QUIT it takes SYSTEM's case, whose draw
-+//   call (0x158b70) then gets alpha 0.
-+// - Help: the help line is also a picture per item (helpstring/help.spr6); on QUIT the game's line is
-+//   hidden (0x13da60) and ps4gpu draws the port's line, and it is shown again (0x13da30) on the next item.
++// - Unselected rows are one picture each (layout part 0x28 + row, a word in the menu's blue-grey style).
++//   Two loops draw them: one while the column slides in (0x155fc0..0x1560b6) and one once it has settled
++//   or is dimmed behind a submenu (0x157f20, loop 0x158020..0x15808c). For QUIT they ask for part 0x2e,
++//   which does not exist; the hook draws the word from pieces of CONFIG and TUTORIAL with the same
++//   arguments instead (Q = the left half of C and the right half of O, which are the same circle, a tail
++//   from the leg of R; U; I; T mirrored, the letter being symmetric, for an outlined right end), and
++//   the game's own call is kept with alpha 0.
++// - The selected row is drawn letter by letter (0x158b70, a table per row: letter parts, settled and
++//   spread x, y) by 0x158f10, which draws every letter's outline, then every letter's white face, then
++//   the coloured stripes masked by the letters, sliding them into place. For QUIT the replacement of
++//   0x158b70 gives it a table of the game's own letters: O and the leg of R as Q, U, I, T.
++// - Pieces of a part are drawn by changing its texture rectangle just before the quad is drawn
++//   (0x45de6 in the sprite part draw 0x45bd0), for the one part a crop is set up for.
++// - Help: the help line is a picture per item (helpstring/help.spr6); on QUIT the game's line is hidden
++//   (0x13da60), and shown again (0x13da30) on the next item.
 +// - Cross: on QUIT the press is taken from the game (its item switch would treat row 6 like an unknown
-+//   item) and the port's "Quit the game?" prompt opens; Circle still goes back to the title.
++//   item) and the quit prompt opens; Circle still goes back to the title.
++
 +#include "p3d_main_menu.h"
 +
 +#include <stdatomic.h>
@@ -11592,6 +11597,7 @@ index 0000000..d6659c2
 +#endif
 +
 +void orig_fn_0x1558d0(GuestContext *ctx);
++void orig_fn_0x158b70(GuestContext *ctx);
 +
 +#define LIST_ADD_ROW 0x200620ULL  // (list, 0): appends a row
 +#define HELP_HIDE 0x13da60ULL     // help line task state 2
@@ -11599,12 +11605,28 @@ index 0000000..d6659c2
 +#define SOUND_PREPARE 0xcc3a0ULL  // called before every menu sound (0x153d6d)
 +#define SOUND_PLAY 0x1f6270ULL    // (0, id)
 +#define SOUND_CONFIRM 3u          // the sound of SYSTEM's Cross (0x154d5a)
++#define SPRITE_DRAW 0x45f10ULL    // (edi colour, esi part, rdx layout, ecx flags, xmm0 x, xmm1 y, xmm2 scale)
++#define PART_WIDTH 0x458c0ULL     // (rdi layout, esi part) -> xmm0 width in layout units
++#define LETTERS_DRAW 0x158f10ULL  // see p3d_main_menu_letters
 +#define LIST_SELECTED 0x64u       // list + 0x10 (state) + 0x54 (selected row)
 +#define ROW_PART_FIRST 0x28u      // layout part of row 0's picture (0x155fe7)
-+#define FIRST_ROW_TOP 10.f        // layout y of row 0 (ps4_p3d_menu_mouse.c main_menu_hit)
++#define QUIT_PART (ROW_PART_FIRST + P3D_MAIN_MENU_QUIT) // asked for by the draw loops; not in the layout
++#define SPRITE_FLIP_X 0x4u       // sprite draw flags (ecx of 0x45f10)
++#define SPRITE_FLIP_Y 0x2u
++#define TEXEL 0.5f                // layout units per texel at scale 1
++
++// Parts of the main menu layout used for QUIT.
++#define PART_CONFIG 0x2c   // unselected CONFIG
++#define PART_TUTORIAL 0x29 // unselected TUTORIAL
++#define PART_SYSTEM 0x2d   // unselected SYSTEM
++#define LETTER_FACE 0x14   // a letter's white face is its outline part + 0x14 (0x159200)
++#define LETTER_I 0x05
++#define LETTER_T 0x09
++#define LETTER_U 0x0a
++#define LETTER_O 0x0b
++#define LETTER_R 0x0c
 +
 +static atomic_int g_help_hidden;
-+static _Atomic float g_row_x; // slide offset of the last unselected row the game drew
 +
 +static void fail(GuestContext *ctx, const char *what, uint64_t addr) {
 +    fprintf(stderr, "FATAL: [p3d-main-menu] %s (0x%llx) at rip 0x%llx\n", what, (unsigned long long)addr,
@@ -11622,29 +11644,114 @@ index 0000000..d6659c2
 +    return MEM_U32(addr);
 +}
 +
++static void guest_put32(GuestContext *ctx, uint64_t addr, uint32_t value) {
++    if (addr + 4 > ctx->mem_size) fail(ctx, "store outside guest memory", addr);
++    MEM_U32(addr) = value;
++}
++
++static float f32_bits(uint32_t bits) {
++    float f;
++    memcpy(&f, &bits, sizeof f);
++    return f;
++}
++
++static uint32_t bits_f32(float f) {
++    uint32_t bits;
++    memcpy(&bits, &f, sizeof bits);
++    return bits;
++}
++
 +// The selected row of a main menu list widget.
 +static uint32_t list_selected(GuestContext *ctx, uint64_t list) {
 +    if (!list) fail(ctx, "main menu without a list", list);
 +    return guest_u32(ctx, list + LIST_SELECTED);
 +}
 +
-+// Calls a guest function with up to two integer arguments from a hook. The caller-saved registers are
-+// put back afterwards, so the game's code around the hook sees none of the call. The guest stack must be
-+// 16-byte aligned here (recomp_call_guest pushes the return slot).
++// A guest call from a hook (SysV AMD64: integer arguments, the first float arguments, then arguments on
++// the stack). Every caller-saved register is put back afterwards, so the game's code around the hook
++// sees none of the call; the result is returned. The guest stack must be 16-byte aligned here
++// (recomp_call_guest pushes the return slot).
 +typedef struct {
-+    uint64_t rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11;
-+} SavedRegs;
++    uint64_t rdi, rsi, rdx, rcx, r8, r9;
++    float xmm0, xmm1, xmm2;
++    uint64_t stack[2]; // [rsp], [rsp + 8] at the call
++    int stack_count;
++} GuestCall;
++
++typedef struct {
++    uint64_t rax;
++    float xmm0;
++} GuestResult;
++
++static GuestResult call_guest(GuestContext *ctx, uint64_t fn, const GuestCall *call) {
++    if (ctx->rsp & 15) fail(ctx, "guest call with an unaligned stack", ctx->rsp);
++    const uint64_t saved_gpr[9] = {ctx->rax, ctx->rcx, ctx->rdx, ctx->rsi, ctx->rdi,
++                                   ctx->r8,  ctx->r9,  ctx->r10, ctx->r11};
++    xmm_reg_t saved_xmm[16], saved_ymmh[16];
++    memcpy(saved_xmm, ctx->xmm, sizeof saved_xmm);
++    memcpy(saved_ymmh, ctx->ymmh, sizeof saved_ymmh);
++    const uint64_t rsp = ctx->rsp;
++    if (call->stack_count) {
++        ctx->rsp -= 16;
++        for (int i = 0; i < call->stack_count && i < 2; i++) MEM_U64(ctx->rsp + 8 * (uint64_t)i) = call->stack[i];
++    }
++    ctx->rdi = call->rdi, ctx->rsi = call->rsi, ctx->rdx = call->rdx, ctx->rcx = call->rcx;
++    ctx->r8 = call->r8, ctx->r9 = call->r9;
++    memset(&ctx->xmm[0], 0, sizeof ctx->xmm[0] * 3);
++    ctx->xmm[0].f32[0] = call->xmm0, ctx->xmm[1].f32[0] = call->xmm1, ctx->xmm[2].f32[0] = call->xmm2;
++    recomp_call_guest(ctx, fn);
++    const uint64_t expected = call->stack_count ? rsp - 16 : rsp;
++    if (ctx->rsp != expected) fail(ctx, "guest call left the stack unbalanced", fn);
++    const GuestResult result = {ctx->rax, ctx->xmm[0].f32[0]};
++    ctx->rsp = rsp;
++    ctx->rax = saved_gpr[0], ctx->rcx = saved_gpr[1], ctx->rdx = saved_gpr[2], ctx->rsi = saved_gpr[3];
++    ctx->rdi = saved_gpr[4], ctx->r8 = saved_gpr[5], ctx->r9 = saved_gpr[6], ctx->r10 = saved_gpr[7];
++    ctx->r11 = saved_gpr[8];
++    memcpy(ctx->xmm, saved_xmm, sizeof saved_xmm);
++    memcpy(ctx->ymmh, saved_ymmh, sizeof saved_ymmh);
++    return result;
++}
 +
 +static void call_guest2(GuestContext *ctx, uint64_t fn, uint64_t a, uint64_t b) {
-+    if (ctx->rsp & 15) fail(ctx, "guest call with an unaligned stack", ctx->rsp);
-+    const SavedRegs s = {ctx->rax, ctx->rcx, ctx->rdx, ctx->rsi, ctx->rdi, ctx->r8, ctx->r9, ctx->r10, ctx->r11};
-+    const uint64_t rsp = ctx->rsp;
-+    ctx->rdi = a;
-+    ctx->rsi = b;
-+    recomp_call_guest(ctx, fn);
-+    if (ctx->rsp != rsp) fail(ctx, "guest call left the stack unbalanced", fn);
-+    ctx->rax = s.rax, ctx->rcx = s.rcx, ctx->rdx = s.rdx, ctx->rsi = s.rsi, ctx->rdi = s.rdi;
-+    ctx->r8 = s.r8, ctx->r9 = s.r9, ctx->r10 = s.r10, ctx->r11 = s.r11;
++    const GuestCall call = {.rdi = a, .rsi = b};
++    call_guest(ctx, fn, &call);
++}
++
++// A crop of one layout part: while set, the part is drawn with only the texels [x0, x1) x [y0, y1) of its
++// picture, its top left corner (texels) at (at_x, at_y) from the draw position. Mirrored pieces are drawn
++// with the sprite draw's flip flags (SPRITE_FLIP_X/Y: they pick the quad's texture corner order, table
++// 0x4511a0 in the quad draw 0x204780).
++typedef struct {
++    uint32_t part_a, part_b; // the part, and a second one (a letter's face)
++    float x0, y0, x1, y1;
++    int mirror_x, mirror_y;
++    float at_x, at_y;
++} Crop;
++
++static _Thread_local const Crop *t_crop;
++static _Thread_local uint32_t t_part; // the part 0x45bd0 is drawing
++
++// Before 0x45c0d `mov r12d, esi` in the sprite part draw 0x45bd0 (esi = part).
++void p3d_hook_sprite_part(GuestContext *ctx) {
++    t_part = (uint32_t)ctx->rsi;
++}
++
++// Before 0x45de6 `call 0x204780` (the quad): rbx = the part's record (texel rectangle at +0x28: x, y, w,
++// h), rsi = its texture rectangle (u, v, w, h, normalized), xmm0/xmm1 = x/y, xmm2 = scale.
++void p3d_hook_sprite_quad(GuestContext *ctx) {
++    const Crop *crop = t_crop;
++    if (!crop || (t_part != crop->part_a && t_part != crop->part_b)) return;
++    const int32_t rx = (int32_t)guest_u32(ctx, ctx->rbx + 0x28), ry = (int32_t)guest_u32(ctx, ctx->rbx + 0x2c);
++    const int32_t rw = (int32_t)guest_u32(ctx, ctx->rbx + 0x30), rh = (int32_t)guest_u32(ctx, ctx->rbx + 0x34);
++    const float uw = f32_bits(guest_u32(ctx, ctx->rsi + 8)), vh = f32_bits(guest_u32(ctx, ctx->rsi + 12));
++    if (rw <= 0 || rh <= 0 || uw <= 0.f || vh <= 0.f) fail(ctx, "sprite part without a texture rectangle", t_part);
++    const float tw = (float)rw / uw, th = (float)rh / vh; // texture size
++    guest_put32(ctx, ctx->rsi + 0, bits_f32(((float)rx + crop->x0) / tw));
++    guest_put32(ctx, ctx->rsi + 4, bits_f32(((float)ry + crop->y0) / th));
++    guest_put32(ctx, ctx->rsi + 8, bits_f32((crop->x1 - crop->x0) / tw));
++    guest_put32(ctx, ctx->rsi + 12, bits_f32((crop->y1 - crop->y0) / th));
++    ctx->xmm[0].f32[0] += crop->at_x * TEXEL;
++    ctx->xmm[1].f32[0] += crop->at_y * TEXEL;
 +}
 +
 +// Before 0x153b5d `mov rdi, qword ptr [rbx+0x140]`: rbx = the new menu object, whose list at +0x20 has
@@ -11656,90 +11763,125 @@ index 0000000..d6659c2
 +    fprintf(stderr, "[p3d] main menu: QUIT added\n");
 +}
 +
-+// Before 0x155fc0 `cmp r13d, r14d`: r14d = the row being drawn, r13d = the selected row, [rbp-0xd8] =
-+// the row's y offset from row 0 (float), r12 = the list.
-+void p3d_hook_main_menu_draw_row(GuestContext *ctx) {
-+    if ((uint32_t)ctx->r14 != P3D_MAIN_MENU_QUIT) return;
-+    const int selected = (uint32_t)ctx->r13 == P3D_MAIN_MENU_QUIT;
-+    const uint64_t slot = ctx->rbp - 0xd8;
-+    const uint32_t bits = guest_u32(ctx, slot);
-+    float y;
-+    memcpy(&y, &bits, sizeof y);
-+#if PS4_GPU_BACKEND_SHADPS4
-+    ps4gpu_set_main_menu_quit(selected, atomic_load(&g_row_x), FIRST_ROW_TOP + y, 255);
-+#else
-+    (void)selected;
-+    (void)y;
-+#endif
-+    // The selected row's path draws nothing; it is taken for QUIT, which has no picture.
-+    ctx->r13 = (ctx->r13 & ~0xffffffffULL) | P3D_MAIN_MENU_QUIT;
++// The unselected QUIT: pieces of the CONFIG, TUTORIAL and SYSTEM pictures (texel rectangles of their
++// 90-texel high pictures), drawn side by side.
++static const Crop kQuitWord[] = {
++    {PART_CONFIG, PART_CONFIG, 0.f, 0.f, 54.f, 90.f, 0, 0, 0.f, 0.f},          // Q: the left half of C
++    {PART_CONFIG, PART_CONFIG, 113.f, 0.f, 149.f, 90.f, 0, 0, 54.f, 0.f},      //    (its circle is O's), O's right
++    {PART_SYSTEM, PART_SYSTEM, 68.f, 4.f, 100.f, 34.f, 1, 1, 62.f, 49.f},      //    tail: Y's left arm turned round
++    {PART_TUTORIAL, PART_TUTORIAL, 72.f, 0.f, 132.f, 90.f, 0, 0, 90.f, 0.f},   // U, over the tail's end
++    {PART_CONFIG, PART_CONFIG, 188.f, 0.f, 211.f, 90.f, 0, 0, 150.f, 0.f},     // I
++    {PART_TUTORIAL, PART_TUTORIAL, 0.f, 0.f, 72.f, 90.f, 1, 0, 173.f, 0.f},    // T, mirrored: its left end is outlined
++};
++
++static void draw_piece(GuestContext *ctx, const Crop *crop, uint32_t colour, uint64_t layout, float x, float y,
++                       float depth) {
++    const uint64_t flags = (crop->mirror_x ? SPRITE_FLIP_X : 0) | (crop->mirror_y ? SPRITE_FLIP_Y : 0);
++    const GuestCall call = {.rdi = colour, .rsi = crop->part_a, .rdx = layout, .rcx = flags, .xmm0 = x, .xmm1 = y,
++                            .xmm2 = depth};
++    t_crop = crop;
++    call_guest(ctx, SPRITE_DRAW, &call);
++    t_crop = NULL;
 +}
 +
-+// Before 0x156087 `call 0x45f10` (an unselected row's picture): esi = its layout part, xmm0 = its slide
-+// offset (layout units).
++// At a draw loop's call of the sprite part draw for an unselected row (edi = colour, esi = part, rdx =
++// layout, ecx = flags (0), xmm0/xmm1 = x/y, xmm2 = depth): for QUIT the word is drawn here with the
++// same arguments, and the game's call draws a real part with alpha 0.
++static void draw_unselected_quit(GuestContext *ctx) {
++    for (size_t i = 0; i < sizeof kQuitWord / sizeof kQuitWord[0]; i++) {
++        draw_piece(ctx, &kQuitWord[i], (uint32_t)ctx->rdi, ctx->rdx, ctx->xmm[0].f32[0], ctx->xmm[1].f32[0],
++                   ctx->xmm[2].f32[0]);
++    }
++    ctx->rsi = (ctx->rsi & ~0xffffffffULL) | ROW_PART_FIRST;
++    ctx->rdi &= ~0xffULL;
++}
++
++#define QUIT_WORD_TEXELS 245.f   // the unselected word's width (the last piece ends there)
++#define CONFIG_TEXELS 368.f       // the CONFIG picture's
++
++// Before 0x155ff1 `call 0x458c0` (the sliding column: an unselected row's width, esi = its part, for
++// where it slides in from): QUIT's part does not exist; CONFIG's width is asked for instead...
++void p3d_hook_main_menu_row_width(GuestContext *ctx) {
++    if ((uint32_t)ctx->rsi == QUIT_PART) ctx->rsi = (ctx->rsi & ~0xffffffffULL) | PART_CONFIG;
++}
++
++// ...and before 0x155ff6 `lea eax, ptr [r15-0x3]` (xmm0 = the width, r13d = the part) scaled to QUIT's.
++void p3d_hook_main_menu_row_width_done(GuestContext *ctx) {
++    if ((uint32_t)ctx->r13 == QUIT_PART) ctx->xmm[0].f32[0] *= QUIT_WORD_TEXELS / CONFIG_TEXELS;
++}
++
++// Before 0x156087 `call 0x45f10` (the sliding column) and 0x158067 (the settled column): an unselected
++// row's picture.
 +void p3d_hook_main_menu_draw_part(GuestContext *ctx) {
-+    const uint32_t part = (uint32_t)ctx->rsi;
-+    if (part < ROW_PART_FIRST || part >= ROW_PART_FIRST + P3D_MAIN_MENU_QUIT) return;
-+    float x;
-+    memcpy(&x, &ctx->xmm[0], sizeof x);
-+    atomic_store(&g_row_x, x);
++    if ((uint32_t)ctx->rsi == QUIT_PART) draw_unselected_quit(ctx);
 +}
 +
-+// Before 0x15609c `mov rdi, r12` (both paths of a row end here): r13 = the selected row again, from its
-+// copy at [rbp-0xf8] (0x155fac), in case p3d_hook_main_menu_draw_row changed it.
-+void p3d_hook_main_menu_draw_next(GuestContext *ctx) {
-+    ctx->r13 = guest_u64(ctx, ctx->rbp - 0xf8);
-+}
-+
-+static atomic_int g_big_hidden; // set at 0x1560c7 for QUIT, used and cleared at 0x1562ff
-+
-+// Before 0x1560c7 `mov eax, r13d` (after the row loop): r13d = the selected row, the switch index.
-+void p3d_hook_main_menu_draw_big(GuestContext *ctx) {
-+    const int quit = (uint32_t)ctx->r13 == P3D_MAIN_MENU_QUIT;
-+    atomic_store(&g_big_hidden, quit);
-+    if (quit) ctx->r13 = (ctx->r13 & ~0xffffffffULL) | (P3D_MAIN_MENU_QUIT - 1);
-+}
-+
-+// Before 0x1562ff `call 0x158b70` (the selected row's picture; edi = row, r8d = alpha 0..255).
-+void p3d_hook_main_menu_draw_big_alpha(GuestContext *ctx) {
-+    if (atomic_exchange(&g_big_hidden, 0)) ctx->r8 &= ~0xffULL;
-+}
-+
-+// The settled column (0x157f20: rbx = the list, r13 = the layout, [rbp-0x30] = alpha in its low byte).
-+static _Thread_local int t_saved;
-+static _Thread_local uint64_t t_r15;
-+
-+// Before 0x158020 `cmp r15d, r12d`: r12d = the row, r15d = the selected row, [rbp-0x2c] = the row's y
-+// offset from row 0 (float). r15 is restored at 0x158079.
-+void p3d_hook_main_menu_rows_row(GuestContext *ctx) {
-+    if ((uint32_t)ctx->r12 != P3D_MAIN_MENU_QUIT) return;
-+    const int selected = (uint32_t)ctx->r15 == P3D_MAIN_MENU_QUIT;
-+    const uint32_t bits = guest_u32(ctx, ctx->rbp - 0x2c);
-+    const uint32_t alpha = guest_u32(ctx, ctx->rbp - 0x30) & 0xff;
-+    float y;
-+    memcpy(&y, &bits, sizeof y);
-+#if PS4_GPU_BACKEND_SHADPS4
-+    ps4gpu_set_main_menu_quit(selected, atomic_load(&g_row_x), FIRST_ROW_TOP + y, (int)alpha);
-+#else
-+    (void)selected;
-+    (void)alpha;
-+    (void)y;
-+#endif
-+    t_saved = 1;
-+    t_r15 = ctx->r15;
-+    ctx->r15 = (ctx->r15 & ~0xffffffffULL) | P3D_MAIN_MENU_QUIT;
-+}
-+
-+// Before 0x158067 `call 0x45f10` (an unselected row's picture): esi = part, xmm0 = x (layout units).
 +void p3d_hook_main_menu_rows_part(GuestContext *ctx) {
 +    p3d_hook_main_menu_draw_part(ctx);
 +}
 +
-+// Before 0x158079 `mov rdi, rbx` (both paths of a row end here).
-+void p3d_hook_main_menu_rows_next(GuestContext *ctx) {
-+    if (!t_saved) return;
-+    t_saved = 0;
-+    ctx->r15 = t_r15;
++// The selected QUIT: the game's letters O and R's leg (Q), U, I, T, with the per-row tables 0x158b70
++// gives 0x158f10 (settled x, spread x: the TUTORIAL row's spacing).
++#define QUIT_LETTERS 5
++static const uint32_t kQuitLetters[QUIT_LETTERS] = {LETTER_O, LETTER_R, LETTER_U, LETTER_I, LETTER_T};
++// Q's tail: the leg of R (texels of its 162x152 letter), moved to O's lower right.
++#define TAIL_X0 64.f
++#define TAIL_Y0 86.f
++#define TAIL_X1 162.f
++#define TAIL_Y1 152.f
++#define TAIL_SHIFT_X 14.9f // R's leg to O's lower right (layout units)
++#define TAIL_SHIFT_Y 7.6f
++static const float kQuitSettled[QUIT_LETTERS] = {17.f, 17.f + TAIL_SHIFT_X, 100.f, 174.f, 195.f};
++static const float kQuitSpread[QUIT_LETTERS] = {17.f, 17.f + TAIL_SHIFT_X, 110.f, 194.f, 225.f};
++#define QUIT_LETTERS_Y 297.f // y of the selected row's letters (SYSTEM's 251 + the row pitch 46)
++
++// Before 0x1560c7 `mov eax, r13d` (after the sliding column's row loop): r13d = the selected row, index
++// of a switch (rows 0..5) that sums the widths of the row's letters into xmm1 for its slide; any other
++// row jumps past it (0x15622b) with xmm1 as it is. For QUIT the width of its letters is put there. r15 =
++// the layout.
++void p3d_hook_main_menu_draw_big(GuestContext *ctx) {
++    if ((uint32_t)ctx->r13 != P3D_MAIN_MENU_QUIT) return;
++    float width = 0.f;
++    for (int i = 0; i < QUIT_LETTERS; i++) {
++        if (kQuitLetters[i] == LETTER_R) continue; // the tail
++        const GuestCall call = {.rdi = ctx->r15, .rsi = kQuitLetters[i]};
++        width += call_guest(ctx, PART_WIDTH, &call).xmm0;
++    }
++    memset(&ctx->xmm[1], 0, sizeof ctx->xmm[1]);
++    ctx->xmm[1].f32[0] = width;
++}
++
++// Replaces 0x158b70 (edi = the selected row, rsi = its stripes, rdx = the layout, rcx = its animation
++// counter, r8b = alpha, xmm0 = x offset): rows 0..5 pick their letter tables and call 0x158f10 (rdi =
++// stripes, rsi = layout, rdx = counter, rcx = letter parts, r8 = settled x, r9 = spread x, xmm0 = x
++// offset, xmm1 = y, [rsp] = letter count, [rsp + 8] = alpha); QUIT gives its own. The tables are put on
++// the guest stack below the return address.
++void p3d_main_menu_letters(GuestContext *ctx) {
++    if ((uint32_t)ctx->rdi != P3D_MAIN_MENU_QUIT) {
++        orig_fn_0x158b70(ctx);
++        return;
++    }
++    const uint64_t entry_rsp = ctx->rsp;
++    const uint64_t tables = (entry_rsp - 3 * 4 * QUIT_LETTERS - 16) & ~15ULL;
++    for (int i = 0; i < QUIT_LETTERS; i++) {
++        guest_put32(ctx, tables + 4 * (uint64_t)i, kQuitLetters[i]);
++        guest_put32(ctx, tables + 4 * (uint64_t)(QUIT_LETTERS + i), bits_f32(kQuitSettled[i]));
++        guest_put32(ctx, tables + 4 * (uint64_t)(2 * QUIT_LETTERS + i), bits_f32(kQuitSpread[i]));
++    }
++    const GuestCall call = {
++        .rdi = ctx->rsi, .rsi = ctx->rdx, .rdx = ctx->rcx, .rcx = tables,
++        .r8 = tables + 4 * QUIT_LETTERS, .r9 = tables + 8 * QUIT_LETTERS,
++        .xmm0 = ctx->xmm[0].f32[0], .xmm1 = QUIT_LETTERS_Y,
++        .stack = {QUIT_LETTERS, ctx->r8 & 0xff}, .stack_count = 2,
++    };
++    static const Crop tail = {LETTER_R, LETTER_R + LETTER_FACE, TAIL_X0, TAIL_Y0, TAIL_X1, TAIL_Y1, 0, 0,
++                              TAIL_X0, TAIL_Y0 + TAIL_SHIFT_Y / TEXEL};
++    ctx->rsp = tables;
++    t_crop = &tail;
++    call_guest(ctx, LETTERS_DRAW, &call);
++    t_crop = NULL;
++    ctx->rsp = entry_rsp;
++    p3d_guest_return(ctx);
 +}
 +
 +// Replaces 0x1558d0 (rdi = the list): sets the help line of the selected item (0x13da90(row + 1)). The
@@ -11778,7 +11920,7 @@ index 0000000..d6659c2
 +
 diff --git a/pkg/runtime/games/p3d/p3d_main_menu.h b/pkg/runtime/games/p3d/p3d_main_menu.h
 new file mode 100644
-index 0000000..cc4debf
+index 0000000..31efe27
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_main_menu.h
 @@ -0,0 +1,25 @@
@@ -11793,16 +11935,16 @@ index 0000000..cc4debf
 +
 +// Instruction hooks (runtime/boot/p3d-cusa12636-hooks.json).
 +void p3d_hook_main_menu_add_quit(GuestContext *ctx);  // create 0x153a30, after the six rows (0x153b5d)
-+void p3d_hook_main_menu_draw_row(GuestContext *ctx);  // draw loop, per row (0x155fc0)
-+void p3d_hook_main_menu_draw_part(GuestContext *ctx); // draw loop, an unselected row's picture (0x156087)
-+void p3d_hook_main_menu_draw_next(GuestContext *ctx); // draw loop, end of a row (0x15609c)
-+void p3d_hook_main_menu_draw_big(GuestContext *ctx);  // after the loop: the selected row's picture (0x1560c7)
-+void p3d_hook_main_menu_draw_big_alpha(GuestContext *ctx); // its draw call (0x1562ff)
-+void p3d_hook_main_menu_rows_row(GuestContext *ctx);  // settled column 0x157f20, per row (0x158020)
-+void p3d_hook_main_menu_rows_part(GuestContext *ctx); // its unselected row's picture (0x158067)
-+void p3d_hook_main_menu_rows_next(GuestContext *ctx); // its end of a row (0x158079)
-+// Replacement of 0x1558d0 (choose the help line of the selected item).
++void p3d_hook_main_menu_row_width(GuestContext *ctx); // sliding column: an unselected row's width (0x155ff1)
++void p3d_hook_main_menu_row_width_done(GuestContext *ctx); // its result (0x155ff6)
++void p3d_hook_main_menu_draw_part(GuestContext *ctx); // sliding column: an unselected row's picture (0x156087)
++void p3d_hook_main_menu_draw_big(GuestContext *ctx);  // after it: the selected row's letters' width (0x1560c7)
++void p3d_hook_main_menu_rows_part(GuestContext *ctx); // settled column 0x157f20: the same (0x158067)
++void p3d_hook_sprite_part(GuestContext *ctx);         // sprite part draw 0x45bd0: the part (0x45c0d)
++void p3d_hook_sprite_quad(GuestContext *ctx);         // its quad (0x45de6): crops for QUIT
++// Replacements: 0x1558d0 (the help line of the selected item), 0x158b70 (the selected row's letters).
 +void p3d_main_menu_help(GuestContext *ctx);
++void p3d_main_menu_letters(GuestContext *ctx);
 +
 +// Called by p3d_hook_main_menu_confirm (0x153d9f, al = Cross pressed, r12 = the main menu object): on
 +// QUIT, takes the press from the game and asks "Quit the game?".

@@ -25,7 +25,6 @@
 
 #include "imgui/renderer/imgui_impl_vulkan.h"
 #include "ps4gpu.h"
-#include "game_labels.h"
 #include "menu_gesture.h"
 #include "menu_theme.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -1113,8 +1112,7 @@ bool PauseButtonShown(uint64_t now) {
 // Something to draw over the game image this frame (the menu and the quit prompt are closed).
 bool GestureOverlayWanted() {
     const uint64_t now = NowUs();
-    return PauseButtonShown(now) || Ps4Gpu::GameLabels::Wanted(now) ||
-           FreshValue(g_hold_progress, g_hold_stamp_us, now) >= 0.f ||
+    return PauseButtonShown(now) || FreshValue(g_hold_progress, g_hold_stamp_us, now) >= 0.f ||
            FreshValue(g_chord_progress, g_chord_stamp_us, now) >= 0.f;
 }
 
@@ -1193,7 +1191,6 @@ void DrawGestureOverlay(vk::Extent2D extent) {
     const uint64_t now = NowUs();
     const ImageRect r = GameImageRect(extent);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    Ps4Gpu::GameLabels::Draw(dl, r.x, r.y, r.scale, now);
     if (PauseButtonShown(now)) {
         DrawPauseButton(dl, r, g_pause_pressed.load(), g_pause_hold.load());
     }
@@ -1470,9 +1467,6 @@ bool BeginFrame(const Vulkan::Instance& instance, vk::Format format, u32 frames_
         BuildUi(extent);
     }
     if (g_quit_prompt.load()) {
-        // The game's screen behind the prompt keeps the port's labels (QUIT, which opened it).
-        const ImageRect r = GameImageRect(extent);
-        Ps4Gpu::GameLabels::Draw(ImGui::GetBackgroundDrawList(), r.x, r.y, r.scale, NowUs());
         BuildQuitPrompt(extent);
     }
     if (overlay) {

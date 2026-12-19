@@ -534,6 +534,17 @@ static void main_menu_checks(void) {
     pad = frame(0, 0, &moved);
     check("main menu: back is not repeated", pad == 0, why);
 
+    // The port's seventh item (QUIT, games/p3d/p3d_main_menu.c) below SYSTEM.
+    wr32(kList + 0x10 + 0x50, 7);
+    at(MM_X, mm_y_cur(6), 0);
+    frame(0, 0, &moved);
+    snprintf(why, sizeof(why), "moved=0x%llx row=%u", (unsigned long long)moved, rd32(ROW));
+    check("main menu with QUIT: hovering the row below SYSTEM selects item 6", moved == 1 && rd32(ROW) == 6, why);
+    at(MM_X, mm_y_cur(5), 0);
+    frame(0, 0, &moved);
+    check("main menu with QUIT: ... and SYSTEM again above it", moved == 2 && rd32(ROW) == 5, why);
+    wr32(kList + 0x10 + 0x50, 6);
+
     // Off: nothing changes.
     g_config.effective.game_mouse = 0;
     at(MM_X, mm_y_cur(1), 0);
@@ -550,7 +561,7 @@ static void main_menu_checks(void) {
     at(MM_X, mm_y_cur(1), 0);
     frame(0, 0, &moved);
     const uint32_t row_before = rd32(ROW);
-    wr32(kList + 0x10 + 0x50, 7); // 7 items: not the main menu this layout was measured for
+    wr32(kList + 0x10 + 0x50, 8); // 8 items: not the main menu this layout was measured for
     at(MM_X, mm_y_cur(3), 0);
     frame(0, 0, &moved);
     wr32(kList + 0x10 + 0x50, 6);
@@ -563,6 +574,7 @@ static void main_menu_checks(void) {
     check("main menu: an unexpected item count disables the mouse there without writing",
           moved == 0 && pad == 0 && row_before == rd32(ROW), why);
 }
+
 
 // Song list: 5 rows of 78 from y = 113 at x >= 400, cursor row moves, list scrolls at its margins.
 #define SONG_CALLER 0x1ae4bcull
