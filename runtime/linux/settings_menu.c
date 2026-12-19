@@ -45,6 +45,7 @@ static int on_menu_change(const Ps4GpuMenuSettings *s, char *error, size_t error
     MENU_TAKE(render_height)
     MENU_TAKE(fullscreen)
     MENU_TAKE(window_height)
+    MENU_TAKE(skip_intro)
     MENU_TAKE(game_mouse)
     MENU_TAKE(scaling_filter)
     MENU_TAKE(sharpness)
@@ -197,6 +198,7 @@ void ps4_settings_menu_attach(void *layer) {
     host.settings.fullscreen = e.fullscreen;
     host.settings.window_height = e.window_height;
     host.settings.game_mouse = e.game_mouse;
+    host.settings.skip_intro = e.skip_intro;
     host.settings.scaling_filter = e.scaling_filter;
     host.settings.sharpness = e.sharpness;
     host.settings.anisotropy = e.anisotropy;
@@ -333,6 +335,10 @@ void ps4_settings_menu_handle_text(const char *utf8) {
         for (; more && *p; more--, p++) cp = (cp << 6) | (*p & 0x3F);
         if (more == 0 && cp >= 0x20 && cp != 0x7F) ps4gpu_menu_text(cp);
     }
+}
+
+void ps4_settings_menu_open_page(int page) {
+    if (ps4gpu_menu_open_page(page)) ps4_pad_release_keys();
 }
 
 void ps4_settings_menu_open_by_gesture(const char *gesture) {

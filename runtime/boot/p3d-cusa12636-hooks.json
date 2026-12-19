@@ -285,6 +285,24 @@
       "reason": "config menu update: per-id input switch after the generic value change (eax = id - 3, table 0x43bfe4); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
     },
     {
+      "address": "0x136f13",
+      "function": "p3d_config_legend",
+      "expect": "call 0x13ef90",
+      "reason": "config button legend: r14 = row descriptor, esi = button id, edx = message id. Action rows use the game's Cross and OK pair from 0x136560."
+    },
+    {
+      "address": "0x13741a",
+      "function": "p3d_config_confirm",
+      "expect": "test al, al",
+      "reason": "config action: al = Cross pressed, r14 = row descriptor. Open the selected port page and leave the game's confirmation sound intact (pkg/runtime/games/p3d/p3d_config_menu.c)"
+    },
+    {
+      "address": "0x13a5bf",
+      "function": "p3d_config_help_color",
+      "expect": "xor esi, esi",
+      "reason": "config help draw: r13 = menu, edi = RGBA. Suppress stale game help on port rows only (pkg/runtime/games/p3d/p3d_config_menu.c)"
+    },
+    {
       "address": "0x137be1",
       "function": "p3d_config_switch_change",
       "expect": "cmp eax, 0x19",

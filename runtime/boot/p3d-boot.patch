@@ -11037,10 +11037,10 @@ index c04ba6e..218581b 100644
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
-index 0000000..a5fb892
+index 0000000..3ea9527
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.c
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,343 @@
 +// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
 +// (docs/decisions/0011-game-integration-layer.md).
 +//
@@ -11062,6 +11062,7 @@ index 0000000..a5fb892
 +#include "recomp_runtime.h"
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "ps4gpu.h"
++#include "ps4_settings_menu.h"
 +#endif
 +
 +void orig_fn_0x134870(GuestContext *ctx);
@@ -11084,20 +11085,26 @@ index 0000000..a5fb892
 +    uint8_t max;
 +    uint8_t proxy; // a game id of the same class, answered to the menu's per-id switches
 +    const char *label;
-+    size_t setting; // offsetof(Ps4Settings, an int 0/1 setting) of a flag row, else NO_SETTING
++    size_t setting; // flag offset in Ps4Settings, action page number, or NO_SETTING
 +} PortRow;
 +
 +// Proxies: 0x14 the dance tab, 0x15 a section header, 0x09 an ON/OFF row without side effects
-+// (create 0x134bac, input default, no change effect).
++// (create 0x134ba2, input default, no change effect).
 +static const PortRow kPortRows[] = {
 +    {P3D_ROW_SPLIT, 0, 0, NULL, NO_SETTING},
-+    {P3D_ROW_TAB, 0, 0x14, "PC", NO_SETTING},
-+    {P3D_ROW_HEADER, 0, 0x15, "[Display]", NO_SETTING},
++    {P3D_ROW_TAB, 0, 0x14, "PORT", NO_SETTING},
++    {P3D_ROW_HEADER, 0, 0x15, "[Quick settings]", NO_SETTING},
 +    {P3D_ROW_FLAG, 1, 0x09, "FPS counter", offsetof(Ps4Settings, show_fps_counter)},
-+    {P3D_ROW_HEADER, 0, 0x15, "[Controls]", NO_SETTING},
-+    {P3D_ROW_FLAG, 1, 0x09, "Mouse in menus", offsetof(Ps4Settings, game_mouse)},
-+    {P3D_ROW_HEADER, 0, 0x15, "[System]", NO_SETTING},
++    {P3D_ROW_FLAG, 1, 0x09, "Mouse and touch", offsetof(Ps4Settings, game_mouse)},
 +    {P3D_ROW_FLAG, 1, 0x09, "Skip intro", offsetof(Ps4Settings, skip_intro)},
++#if PS4_GPU_BACKEND_SHADPS4
++    {P3D_ROW_HEADER, 0, 0x15, "[Settings]", NO_SETTING},
++    // Keep the actions last. The mouse layer counts back from the end because game rows can be hidden.
++    {P3D_ROW_ACTION, 0, 0x15, "Display  >", PS4GPU_MENU_PAGE_DISPLAY},
++    {P3D_ROW_ACTION, 0, 0x15, "System and saves  >", PS4GPU_MENU_PAGE_SYSTEM},
++    {P3D_ROW_ACTION, 0, 0x15, "DLC  >", PS4GPU_MENU_PAGE_DLC},
++    {P3D_ROW_ACTION, 0, 0x15, "Custom controls  >", PS4GPU_MENU_PAGE_CONTROLS},
++#endif
 +};
 +#define PORT_ROWS ((int)(sizeof(kPortRows) / sizeof(kPortRows[0])))
 +#define TOTAL_ROWS (P3D_CONFIG_ROWS + PORT_ROWS)
@@ -11122,6 +11129,7 @@ index 0000000..a5fb892
 +    if (ps4gpu_menu_settings(&m) != 0) return;
 +    m.show_fps_counter = e->show_fps_counter;
 +    m.game_mouse = e->game_mouse;
++    m.skip_intro = e->skip_intro;
 +    ps4gpu_menu_update_settings(&m);
 +#else
 +    (void)e;
@@ -11158,6 +11166,8 @@ index 0000000..a5fb892
 +static uint8_t g_proxy[256];           // proxy id by row id (0: not a port row)
 +static uint32_t g_row_id[PORT_ROWS];   // id of each port row (0 for the split row)
 +static int g_ready;
++static int g_observed[PORT_ROWS]; // effective values when the list was built or last synchronized
++_Static_assert(FIRST_PORT_ID + PORT_ROWS <= 256, "port ids must fit the proxy table");
 +
 +static void fail(GuestContext *ctx, const char *what) {
 +    fprintf(stderr, "FATAL: [p3d-config] %s at 0x%llx\n", what, (unsigned long long)ctx->rip);
@@ -11168,25 +11178,31 @@ index 0000000..a5fb892
 +static int port_var(GuestContext *ctx, uint32_t var) {
 +    if (var < PORT_VAR_BASE || var >= PORT_VAR_BASE + 0x100) return -1;
 +    const int row = (int)(var - PORT_VAR_BASE);
-+    if (row >= PORT_ROWS || kPortRows[row].setting == NO_SETTING) fail(ctx, "reserved setting id without a row");
++    if (row >= PORT_ROWS || kPortRows[row].kind != P3D_ROW_FLAG) fail(ctx, "reserved setting id without a row");
 +    return row;
 +}
 +
 +static void setup(GuestContext *ctx) {
 +    if (g_ready) return;
++    if (ctx->mem_size < FLAG_COUNT + sizeof(uint32_t)) fail(ctx, "missing flag count");
 +    if (MEM_U32(FLAG_COUNT) > PORT_VAR_BASE) {
 +        fprintf(stderr, "FATAL: [p3d-config] reserved ids 0x%x+ overlap the flag store (%u flags)\n", PORT_VAR_BASE,
 +                MEM_U32(FLAG_COUNT));
 +        abort();
 +    }
 +    g_page = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d config rows");
-+    if (g_page == (uint64_t)-1 || g_page + 4096 > ctx->mem_size) fail(ctx, "no guest page for the port's rows");
++    if (g_page > ctx->mem_size - 4096) fail(ctx, "no guest page for the port's rows");
 +    memset(ctx->mem_base + g_page, 0, 4096);
 +    uint64_t text = g_page + TOTAL_ROWS * sizeof(P3dConfigRow);
 +    uint32_t id = FIRST_PORT_ID;
 +    for (int i = 0; i < PORT_ROWS; i++) {
 +        const PortRow *r = &kPortRows[i];
 +        P3dConfigRow *row = (P3dConfigRow *)(ctx->mem_base + g_page) + P3D_CONFIG_ROWS + i;
++#if PS4_GPU_BACKEND_SHADPS4
++        if ((r->kind == P3D_ROW_ACTION) != (i >= PORT_ROWS - P3D_CONFIG_ACTIONS) ||
++            (r->kind == P3D_ROW_ACTION && r->setting >= PS4GPU_MENU_PAGE_COUNT))
++            fail(ctx, "invalid action layout");
++#endif
 +        row->kind = r->kind;
 +        row->max = r->max;
 +        if (r->kind != P3D_ROW_SPLIT) {
@@ -11237,32 +11253,102 @@ index 0000000..a5fb892
 +    uint64_t index = ctx->r15 + TOTAL_ROWS - P3D_CONFIG_ROWS;
 +    if (index >= TOTAL_ROWS || ctx->rax != ctx->r15 * 3) fail(ctx, "unexpected row index");
 +    if (index == 0) {
-+        if (ctx->rcx + P3D_CONFIG_ROWS * sizeof(P3dConfigRow) > ctx->mem_size) fail(ctx, "row table out of range");
++        if (ctx->rcx > ctx->mem_size || P3D_CONFIG_ROWS * sizeof(P3dConfigRow) > ctx->mem_size - ctx->rcx) fail(ctx, "row table out of range");
 +        memcpy(ctx->mem_base + g_page, ctx->mem_base + ctx->rcx, P3D_CONFIG_ROWS * sizeof(P3dConfigRow));
 +    }
 +    ctx->rcx = g_page;
 +    ctx->rax = index * 3;
 +}
 +
-+// The menu's per-id switches: before `cmp reg, n` with reg = id - bias.
-+static uint64_t proxy_index(GuestContext *ctx, uint64_t reg, uint32_t bias) {
++// The menu's per-id switches: before cmp reg, n with reg = id - bias. Only the switch
++// index changes. The real id still addresses the widget. Kind 5 passes through navigation
++// (0x1368c2), skips value edits (0x137345) and has no store on OK (0x138134).
++static uint64_t proxy_index(uint64_t reg, uint32_t bias) {
 +    uint32_t id = (uint32_t)reg + bias;
-+    if (id < 256 && g_proxy[id]) {
-+        static uint8_t seen[256][8];
-+        unsigned site = (unsigned)(ctx->rip & 0xfff) % 8;
-+        if (!seen[id][site]++)
-+            fprintf(stderr, "[p3d-config] switch at 0x%llx: id 0x%x -> proxy 0x%x\n", (unsigned long long)ctx->rip, id, g_proxy[id]);
-+        return (uint32_t)(g_proxy[id] - bias);
-+    }
-+    return reg;
++    return id < 256 && g_proxy[id] ? (uint32_t)(g_proxy[id] - bias) : reg;
 +}
-+void p3d_config_switch_create(GuestContext *ctx) { ctx->rdx = proxy_index(ctx, ctx->rdx, 3); } // 0x134b5e
-+void p3d_config_switch_a(GuestContext *ctx) { ctx->rcx = proxy_index(ctx, ctx->rcx, 6); }      // 0x136b06
-+void p3d_config_switch_b(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 6); }      // 0x136f32
-+void p3d_config_switch_input(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 3); }  // 0x137306
-+void p3d_config_switch_change(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 5); } // 0x137be1
-+void p3d_config_switch_row(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 3); }     // 0x13ae7b
-+void p3d_config_switch_refresh(GuestContext *ctx) { ctx->rdx = proxy_index(ctx, ctx->rdx, 3); } // 0x13b3b6
++
++static int port_index(uint32_t id) {
++    if (id < FIRST_PORT_ID || id >= 256 || !g_proxy[id]) return -1;
++    for (int i = 0; i < PORT_ROWS; i++)
++        if (g_row_id[i] == id) return i;
++    return -1;
++}
++
++static int action(uint32_t id) {
++    int i = port_index(id);
++    return i >= 0 && kPortRows[i].kind == P3D_ROW_ACTION;
++}
++
++void p3d_config_switch_create(GuestContext *ctx) { ctx->rdx = proxy_index(ctx->rdx, 3); }
++void p3d_config_switch_b(GuestContext *ctx) { ctx->rax = proxy_index(ctx->rax, 6); }
++void p3d_config_switch_change(GuestContext *ctx) { ctx->rax = proxy_index(ctx->rax, 5); }
++void p3d_config_switch_refresh(GuestContext *ctx) { ctx->rdx = proxy_index(ctx->rdx, 3); }
++
++// Per-item update at 0x136b06. Keep pending edits until OK unless the same option
++// changed in the host menu. Mirror the flag path of 0x1105a0 (reset animation, set value).
++void p3d_config_switch_a(GuestContext *ctx) {
++    uint32_t id = (uint32_t)ctx->rcx + 6;
++    int i = port_index(id);
++    if (i >= 0 && kPortRows[i].kind == P3D_ROW_FLAG) {
++        int value = setting_get(i);
++        if (value != g_observed[i]) {
++            if (ctx->rbp < 0x30 || ctx->rbp > ctx->mem_size || ctx->r12 > ctx->mem_size ||
++                ctx->mem_size - ctx->r12 < 0x20) fail(ctx, "invalid update frame");
++            uint64_t menu = MEM_U64(ctx->rbp - 0x30);
++            if (menu > ctx->mem_size || object_size() > ctx->mem_size - menu) fail(ctx, "invalid menu");
++            uint64_t widget = menu + STATE_BASE + id * STATE_SIZE;
++            MEM_U32(ctx->r12 + 0x18) = value;
++            MEM_U16(widget) = 0;
++            MEM_U16(widget + 0x14) = value;
++            g_observed[i] = value;
++        }
++    }
++    ctx->rcx = proxy_index(ctx->rcx, 6);
++}
++
++// Action rows keep the empty widget initialized at 0x134b53. Draw just the regular
++// selectable label (id 9), and borrow id 7's Cross check and confirmation sound.
++void p3d_config_switch_row(GuestContext *ctx) {
++    ctx->rax = action((uint32_t)ctx->rax + 3) ? 9 - 3 : proxy_index(ctx->rax, 3);
++}
++void p3d_config_switch_input(GuestContext *ctx) {
++    ctx->rax = action((uint32_t)ctx->rax + 3) ? 7 - 3 : proxy_index(ctx->rax, 3);
++}
++
++// At the first entry of the rebuilt button legend (0x136f13), use the same
++// Cross / OK pair as the game's OK focus (0x136560). Keep Default and Back.
++void p3d_config_legend(GuestContext *ctx) {
++    if (ctx->r14 > ctx->mem_size || sizeof(P3dConfigRow) > ctx->mem_size - ctx->r14)
++        fail(ctx, "invalid legend row");
++    if (action(MEM_U32(ctx->r14))) {
++        ctx->rsi = 9;
++        ctx->rdx = 2;
++    }
++}
++
++void p3d_config_confirm(GuestContext *ctx) {
++#if PS4_GPU_BACKEND_SHADPS4
++    if (!(uint8_t)ctx->rax) return;
++    if (ctx->r14 > ctx->mem_size || sizeof(P3dConfigRow) > ctx->mem_size - ctx->r14)
++        fail(ctx, "invalid confirm row");
++    int i = port_index(MEM_U32(ctx->r14));
++    if (i < 0 || kPortRows[i].kind != P3D_ROW_ACTION) return;
++    fprintf(stderr, "[p3d-config] open %s\n", kPortRows[i].label);
++    ps4_settings_menu_open_page((int)kPortRows[i].setting);
++#else
++    (void)ctx;
++#endif
++}
++
++// Keep the game's text layout and release path. Only the help glyphs of a port row
++// are transparent. OK has its own help and can retain the last selected id.
++void p3d_config_help_color(GuestContext *ctx) {
++    if (ctx->r13 > ctx->mem_size || MENU_OBJECT_SIZE > ctx->mem_size - ctx->r13)
++        fail(ctx, "invalid help menu");
++    if (MEM_U32(ctx->r13 + 0x98) != 1 && port_index(MEM_U32(ctx->r13 + 0x58)) >= 0)
++        ctx->rdi = 0xffffff00u;
++}
 +
 +// The flag store (0x1fa1d0 get, 0x1fa1f0 set, 0x1fa240 clear;
 +// edi = id): reserved ids are the port's rows (flags only so far; the value store is not replaced).
@@ -11272,7 +11358,7 @@ index 0000000..a5fb892
 +        orig_fn_0x1fa1d0(ctx);
 +        return;
 +    }
-+    ctx->rax = setting_get(i) != 0;
++    ctx->rax = g_observed[i] = setting_get(i) != 0;
 +    p3d_guest_return(ctx);
 +}
 +static void flag_store(GuestContext *ctx, int value, void (*orig)(GuestContext *)) {
@@ -11300,10 +11386,10 @@ index 0000000..a5fb892
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.h b/pkg/runtime/games/p3d/p3d_config_menu.h
 new file mode 100644
-index 0000000..d4c48b1
+index 0000000..ac79840
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,32 @@
 +// P3D (CUSA12636 01.00) config menu, mainmenu/config/configMenu.c: typed view of the row table and
 +// the host replacement of its create function. Evidence: docs/decisions/0011-game-integration-layer.md.
 +#pragma once
@@ -11324,8 +11410,9 @@ index 0000000..d4c48b1
 +} P3dConfigRow;
 +_Static_assert(sizeof(P3dConfigRow) == 24, "config row is 24 bytes");
 +
-+enum { P3D_ROW_SPLIT = 0, P3D_ROW_FLAG = 1, P3D_ROW_VALUE = 2, P3D_ROW_TAB = 3, P3D_ROW_HEADER = 4 };
++enum { P3D_ROW_SPLIT = 0, P3D_ROW_FLAG = 1, P3D_ROW_VALUE = 2, P3D_ROW_TAB = 3, P3D_ROW_HEADER = 4, P3D_ROW_ACTION = 5 };
 +
++#define P3D_CONFIG_ACTIONS 4
 +#define P3D_CONFIG_ROWS 28
 +#define P3D_CONFIG_LANGUAGE 0x906620ULL // u32; 1..4 select the first four tables, others the English one
 +
@@ -25549,10 +25636,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..bf85612
+index 0000000..986304c
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2174 @@
+@@ -0,0 +1,2179 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -25571,6 +25658,7 @@ index 0000000..bf85612
 +#include "ps4_config.h"
 +#include "ps4_settings_menu.h"
 +#include "p3d_intro.h"
++#include "p3d_config_menu.h"
 +
 +// The song screen's pause button needs the settings menu layer (shadPS4 GPU backend): its geometry and
 +// hold durations are shared with the presenter that draws it. Without that backend there is no button.
@@ -26951,6 +27039,10 @@ index 0000000..bf85612
 +            } else if (s->first_item > 0 && item != cur) {
 +                // Option lists: the menu may step over the clicked row (a header); a click only acts on
 +                // the row the cursor is already on (hovering puts it there), otherwise it just selects.
++#if PS4_GPU_BACKEND_SHADPS4 || PS4_PAUSE_BUTTON_TEST
++            } else if (caller == 0x13688a && ls.count > P3D_CONFIG_ROWS && item >= ls.count - P3D_CONFIG_ACTIONS) {
++                virtual_press(P3D_BTN_CROSS); // the whole selected action row opens its page
++#endif
 +            } else if (s->value_x1 > s->value_x0 && f.press_x >= s->value_x0 && f.press_x < s->value_x1) {
 +                const int right = f.press_x >= (s->value_x0 + s->value_x1) * 0.5f;
 +                virtual_press(right ? P3D_BTN_RIGHT : P3D_BTN_LEFT);
@@ -31591,10 +31683,10 @@ index 0000000..73f50dc
 +#endif // TARGET_OS_IPHONE
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.h
 new file mode 100644
-index 0000000..0144947
+index 0000000..7763d64
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,28 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS native settings screen (UIKit): replaces the Dear ImGui settings menu on iPhone and iPad (macOS
 +// keeps the ImGui menu). It shows the same settings and changes them through the same host path
@@ -31613,6 +31705,8 @@ index 0000000..0144947
 +// Main thread. Shows the settings screen over the game (nothing when it is shown already). why names the
 +// trigger for the log.
 +void ps4_ios_settings_present(const char *why);
++// Main thread. CONFIG opens a PS4GPU_MENU_PAGE_* destination directly.
++void ps4_ios_settings_present_page(int page);
 +// Main thread. Closes the settings screen (nothing when it is not shown).
 +void ps4_ios_settings_dismiss(void);
 +
@@ -31623,10 +31717,10 @@ index 0000000..0144947
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..c342e2f
+index 0000000..4ecb544
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,1558 @@
+@@ -0,0 +1,1605 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS native settings screen (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
@@ -32224,6 +32318,7 @@ index 0000000..c342e2f
 +// ---------------------------------------------------------------------------------------------
 +
 +@interface PS4SettingsRootPage : PS4SettingsPage <UIDocumentPickerDelegate>
++@property(nonatomic) int initialPage; // PS4GPU_MENU_PAGE_* or -1 for the usual settings list
 +@end
 +@interface PS4ControlsPage : PS4SettingsPage
 +@end
@@ -32268,6 +32363,7 @@ index 0000000..c342e2f
 +@implementation PS4SettingsRootPage {
 +    NSString *_importStatus;
 +    BOOL _importing;
++    NSInteger _initialSection;
 +}
 +
 +- (void)viewDidLoad {
@@ -32275,7 +32371,25 @@ index 0000000..c342e2f
 +    [super viewDidLoad];
 +}
 +
++// Keep the usual section order and place the cursor once. Returning from a picker or a binding
++// screen must leave the player where they were, even if a change rebuilt the table.
++- (void)viewDidAppear:(BOOL)animated {
++    [super viewDidAppear:animated];
++    if (_initialPage < 0) return;
++    _initialPage = -1;
++    if (_initialSection == NSNotFound) return;
++    for (NSIndexPath *path in [self focusablePaths]) {
++        if (path.section != _initialSection) continue;
++        self.cursor = path;
++        [self showCursor:NO];
++        break;
++    }
++    [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:_initialSection]
++                          atScrollPosition:UITableViewScrollPositionTop animated:NO];
++}
++
 +- (NSArray<PS4Section *> *)buildSections {
++    _initialSection = NSNotFound;
 +    Ps4GpuMenuHost host;
 +    if (ps4_settings_host_snapshot(&host) != 0) {
 +        PS4Section *s = section_new(nil, @"The settings are available once the game shows its first frame.");
@@ -32398,12 +32512,15 @@ index 0000000..c342e2f
 +    if (!pro.subtitle) pro.subtitle = host.ps4_pro_at_launch ? @"This run: PS4 Pro" : @"This run: base PS4";
 +    pro.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->is_ps4_pro = (int)v; }); };
 +    [sys.rows addObject:pro];
++    PS4Row *skip = row_new(PS4RowSwitch, @"Skip Intro");
++    skip.selected = cur.skip_intro;
++    skip.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->skip_intro = (int)v; }); };
++    [sys.rows addObject:skip];
 +    [out addObject:sys];
 +
 +    // Controls
 +    PS4Section *controls = section_new(@"Controls", nil);
 +    PS4Row *touch = row_new(PS4RowSwitch, @"Touch in Game Menus");
-+    touch.subtitle = @"Tap menus; play songs on the drawn targets";
 +    touch.selected = cur.game_mouse;
 +    touch.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->game_mouse = (int)v; }); };
 +    [controls.rows addObject:touch];
@@ -32485,6 +32602,15 @@ index 0000000..c342e2f
 +    };
 +    [about.rows addObject:credits];
 +    [out addObject:about];
++    // A configuration error adds a section above Display. Resolve the destination by identity.
++    PS4Section *landing = nil;
++    switch (_initialPage) {
++    case PS4GPU_MENU_PAGE_DISPLAY: landing = display; break;
++    case PS4GPU_MENU_PAGE_SYSTEM: landing = sys; break;
++    case PS4GPU_MENU_PAGE_CONTROLS: landing = controls; break;
++    case PS4GPU_MENU_PAGE_DLC: landing = storage; break;
++    }
++    _initialSection = landing ? [out indexOfObjectIdenticalTo:landing] : NSNotFound;
 +    return out;
 +}
 +
@@ -32605,7 +32731,7 @@ index 0000000..c342e2f
 +    [choice.rows addObject:pick];
 +    [out addObject:choice];
 +
-+    PS4Section *rows = section_new(@"Buttons", v->message[0] ? @(v->message) : @"Tap a button to change it.");
++    PS4Section *rows = section_new(@"Buttons", v->message[0] ? @(v->message) : nil);
 +    for (int r = 0; r < v->row_count; r++) {
 +        PS4Row *row = row_new(PS4RowPush, @(v->rows[r].label));
 +        NSString *pad = @(v->rows[r].binding[PS4GPU_CONTROLS_PAD]);
@@ -33109,7 +33235,7 @@ index 0000000..c342e2f
 +    [game.view becomeFirstResponder]; // the hardware keyboard goes back to the game view
 +}
 +
-+void ps4_ios_settings_present(const char *why) {
++static void present_settings(const char *why, int page) {
 +    if (g_nav) return;
 +    UIViewController *game = game_view_controller();
 +    if (!game) {
@@ -33121,7 +33247,13 @@ index 0000000..c342e2f
 +    while (host.presentedViewController) host = host.presentedViewController;
 +    fprintf(stderr, "[ps4-ios-settings] settings screen opened by %s\n", why ? why : "?");
 +    PS4SettingsRootPage *root = [PS4SettingsRootPage new];
++    root.initialPage = page;
 +    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
++    if (page == PS4GPU_MENU_PAGE_CONTROLS) {
++        Ps4GpuMenuHost snapshot;
++        if (ps4_settings_host_snapshot(&snapshot) == 0 && snapshot.controls_view && snapshot.controls_command)
++            [nav setViewControllers:@[ root, [PS4ControlsPage new] ] animated:NO];
++    }
 +    nav.modalPresentationStyle = UIModalPresentationFormSheet;
 +    UISheetPresentationController *sheet = nav.sheetPresentationController;
 +    // Phone in landscape: an edge-attached sheet of readable width (swipe down closes it) instead of a
@@ -33169,6 +33301,10 @@ index 0000000..c342e2f
 +    g_pad_observers = observers;
 +}
 +
++void ps4_ios_settings_present(const char *why) { present_settings(why, -1); }
++
++void ps4_ios_settings_present_page(int page) { present_settings("CONFIG", page); }
++
 +void ps4_ios_settings_dismiss(void) {
 +    UINavigationController *nav = g_nav;
 +    if (!nav) return;
@@ -33179,6 +33315,11 @@ index 0000000..c342e2f
 +
 +void ps4_ios_settings_present(const char *why) {
 +    fprintf(stderr, "[ps4-ios-settings] %s: the settings need the shadPS4 GPU backend\n", why ? why : "?");
++}
++
++void ps4_ios_settings_present_page(int page) {
++    (void)page;
++    ps4_ios_settings_present("CONFIG");
 +}
 +
 +void ps4_ios_settings_dismiss(void) {}
@@ -33230,16 +33371,17 @@ index 0000000..abe0b97
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
 new file mode 100644
-index 0000000..8c82b64
+index 0000000..cd99821
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,613 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// iOS first-launch setup screen (ps4_ios_setup.h).
 +#include <TargetConditionals.h>
 +#if TARGET_OS_IPHONE
 +#import "ps4_ios_setup.h"
 +#include <errno.h>
++#include <stdatomic.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -33319,6 +33461,13 @@ index 0000000..8c82b64
 +                         void (^progress)(float fraction, NSString *status),
 +                         void (^done)(NSString *error, NSUInteger files)) {
 +    NSFileManager *fm = NSFileManager.defaultManager;
++    NSString *src = source.path.stringByResolvingSymlinksInPath;
++    NSString *dst = target.stringByResolvingSymlinksInPath;
++    if ([src isEqualToString:dst] || [src hasPrefix:[dst stringByAppendingString:@"/"]] ||
++        [dst hasPrefix:[src stringByAppendingString:@"/"]]) {
++        done(@"Choose separate source and destination folders.", 0);
++        return;
++    }
 +    if (!merge && [fm fileExistsAtPath:target]) {
 +        done([NSString stringWithFormat:@"%@ already exists in this app's folder. Remove it in the Files app "
 +                                        @"or choose \"Use in Place\".", target.lastPathComponent], 0);
@@ -33330,23 +33479,29 @@ index 0000000..8c82b64
 +        unsigned long long total = 0, done_bytes = 0;
 +        NSDirectoryEnumerator *walk = [fm enumeratorAtPath:source.path];
 +        for (NSString *rel in walk) {
++            if (cancelled()) break;
 +            if ([walk.fileAttributes.fileType isEqualToString:NSFileTypeRegular]) {
 +                [files addObject:rel];
 +                total += walk.fileAttributes.fileSize;
 +            }
 +        }
-+        NSString *error = nil;
++        NSString *error = cancelled() ? @"Copy cancelled." : !files.count ? @"No files to import." : nil;
 +        uint64_t free_bytes = [[fm attributesOfFileSystemForPath:documents_path() error:nil][NSFileSystemFreeSize] unsignedLongLongValue];
-+        if (total > free_bytes) error = [NSString stringWithFormat:@"Not enough free space: %.1f GB needed, %.1f GB free.",
++        if (!error && total > free_bytes) error = [NSString stringWithFormat:@"Not enough free space: %.1f GB needed, %.1f GB free.",
 +                                         total / 1e9, free_bytes / 1e9];
++        // Copy the game outside the discovery path. A cancelled import must neither remove a
++        // pre-existing game nor make an incomplete game discoverable at the next launch.
++        NSString *destination = merge ? target : [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
 +        NSMutableData *buffer = [NSMutableData dataWithLength:8 << 20];
 +        for (NSString *rel in error ? @[] : files) {
 +            if (cancelled()) { error = @"Copy cancelled."; break; }
 +            NSString *from = [source.path stringByAppendingPathComponent:rel];
-+            NSString *to = [target stringByAppendingPathComponent:rel];
++            NSString *to = [destination stringByAppendingPathComponent:rel];
 +            [fm createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
++            // A cancelled block must never leave a truncated save in place.
++            NSString *temp = [to.stringByDeletingLastPathComponent stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
 +            FILE *in = fopen(from.fileSystemRepresentation, "rb");
-+            FILE *out = in ? fopen(to.fileSystemRepresentation, "wb") : NULL;
++            FILE *out = in ? fopen(temp.fileSystemRepresentation, "wbx") : NULL;
 +            if (!in || !out) {
 +                error = [NSString stringWithFormat:@"Cannot copy %@: %s", rel, strerror(errno)];
 +                if (in) fclose(in);
@@ -33364,9 +33519,20 @@ index 0000000..8c82b64
 +            if (ferror(in) && !error) error = [NSString stringWithFormat:@"Reading %@ failed.", rel];
 +            fclose(in);
 +            if (fclose(out) != 0 && !error) error = [NSString stringWithFormat:@"Writing %@ failed.", rel];
-+            if (error) break;
++            if (!error && cancelled()) error = @"Copy cancelled.";
++            if (!error && rename(temp.fileSystemRepresentation, to.fileSystemRepresentation) != 0)
++                error = [NSString stringWithFormat:@"Installing %@ failed. %s", rel, strerror(errno)];
++            if (error) {
++                [fm removeItemAtPath:temp error:nil];
++                break;
++            }
 +        }
-+        if (error && !merge) [fm removeItemAtPath:target error:nil]; // no half-copied game folder
++        if (!merge) {
++            NSError *moveError = nil;
++            if (!error && ![fm moveItemAtPath:destination toPath:target error:&moveError])
++                error = moveError.localizedDescription;
++            if (error) [fm removeItemAtPath:destination error:nil];
++        }
 +        dispatch_async(dispatch_get_main_queue(), ^{ done(error, files.count); });
 +    });
 +}
@@ -33390,6 +33556,8 @@ index 0000000..8c82b64
 +    return nil;
 +}
 +
++typedef NS_ENUM(NSInteger, PS4SetupStep) { SetupGame, SetupExtras, SetupImport, SetupReady };
++
 +@interface PS4SetupViewController () <UIDocumentPickerDelegate>
 +@end
 +
@@ -33397,18 +33565,17 @@ index 0000000..8c82b64
 +    NSString *_reason;
 +    void (^_start)(void);
 +    NSString *_picking; // @"game", @"dlc", @"saves"
++    PS4SetupStep _step;
++    PS4UICardView *_card;
 +    UILabel *_status;
-+    UILabel *_gameLabel;
-+    UILabel *_dlcLabel;
-+    UILabel *_savesLabel;
 +    UIProgressView *_progress;
-+    UIButton *_startButton;
-+    UIButton *_cancelButton;
-+    NSArray<UIButton *> *_pickButtons;
-+    volatile BOOL _cancel;
-+    BOOL _copying;
-+    UIScrollView *_scroll;
-+    PS4UIPromptBar *_prompts;
++    NSMutableArray<UIButton *> *_buttons;
++    // Selections remain pending until Import. A retry skips any completed folder.
++    NSMutableDictionary<NSString *, NSURL *> *_pending;
++    NSMutableSet<NSString *> *_copy;
++    NSMutableSet<NSString *> *_scoped;
++    NSMutableDictionary<NSString *, NSString *> *_installed;
++    atomic_bool _cancel;
 +    PS4UINavigator *_navigator;
 +    CADisplayLink *_link;
 +    UIButton *_cursor; // keyboard / controller cursor, nil while touch is used
@@ -33431,111 +33598,153 @@ index 0000000..8c82b64
 +    return label;
 +}
 +
-+- (UIButton *)button:(NSString *)title action:(SEL)action kind:(PS4UIButtonKind)kind {
++- (void)addButton:(NSString *)title action:(SEL)action kind:(PS4UIButtonKind)kind {
 +    PS4UIButton *button = [PS4UIButton buttonWithTitle:title kind:kind];
++    button.ps4OnPaper = YES;
 +    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-+    return button;
++    [_buttons addObject:button];
++    [_card.content addArrangedSubview:button];
 +}
 +
-+- (UIStackView *)row:(UIButton *)button label:(UILabel *)label {
-+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ button, label ]];
-+    row.axis = UILayoutConstraintAxisVertical;
-+    row.alignment = UIStackViewAlignmentLeading;
-+    row.spacing = PS4_UI_SPACE_XS;
-+    return row;
++- (void)addDetail:(NSString *)text {
++    if (!text.length) return;
++    UILabel *label = make_label(PS4UIFontBody, PS4_UI_INK_SOFT);
++    label.text = text;
++    [_card.content addArrangedSubview:label];
 +}
 +
 +- (void)viewDidLoad {
 +    [super viewDidLoad];
-+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-+    self.view.tintColor = ps4_ui_color(PS4_UI_WHITE);
++    self.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
 +    PS4UIBackdrop *backdrop = [[PS4UIBackdrop alloc] initWithFrame:self.view.bounds];
 +    backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 +    [self.view addSubview:backdrop];
-+    UILabel *intro = make_label(PS4UIFontBody, PS4_UI_WHITE);
-+    intro.text = [NSString stringWithFormat:@"%@\n\nChoose your decrypted game folder (it contains eboot.bin and "
-+                  @"sce_sys). Put it on this device first, for example with the Files app or Finder. You can use it "
-+                  @"where it is, or copy it into this app (needs as much free space as the folder).", _reason];
-+    _gameLabel = make_label(PS4UIFontCaption, PS4_UI_MUTED);
-+    _dlcLabel = make_label(PS4UIFontCaption, PS4_UI_MUTED);
-+    _savesLabel = make_label(PS4UIFontCaption, PS4_UI_MUTED);
-+    _dlcLabel.text = @"Optional: a folder with one sub-folder per add-on.";
-+    _savesLabel.text = @"Optional: a save-data folder from the Mac app (~/Library/Application Support/PS4Recomp/saves).";
-+    UIButton *game = [self button:@"Choose Game Folder…" action:@selector(pickGame) kind:PS4UIButtonSecondary];
-+    UIButton *dlc = [self button:@"Choose DLC Folder…" action:@selector(pickDLC) kind:PS4UIButtonSecondary];
-+    UIButton *saves = [self button:@"Import Saves…" action:@selector(pickSaves) kind:PS4UIButtonSecondary];
-+    _pickButtons = @[ game, dlc, saves ];
-+    _status = make_label(PS4UIFontBody, PS4_UI_WHITE);
-+    _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-+    _progress.progressTintColor = ps4_ui_color(PS4_UI_ORANGE);
-+    _progress.trackTintColor = ps4_ui_color(PS4_UI_INK);
-+    _progress.hidden = YES;
-+    _cancelButton = [self button:@"Cancel Copy" action:@selector(cancelCopy) kind:PS4UIButtonDestructive];
-+    _cancelButton.hidden = YES;
-+    _startButton = [self button:@"Start" action:@selector(startTapped) kind:PS4UIButtonPrimary];
-+    _startButton.enabled = getenv("PS4_APP_DIR") != NULL;
-+    if (getenv("PS4_APP_DIR")) _gameLabel.text = [NSString stringWithFormat:@"Using %s", getenv("PS4_APP_DIR")];
-+    _prompts = [[PS4UIPromptBar alloc] initWithActions:PS4_UI_NAV_CONFIRM
-+                                                labels:@{@(PS4_UI_NAV_BACK) : @"Cancel Copy"}];
-+
-+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-+        ps4_ui_heading(@"Set up the game", PS4UIFontDisplay), intro, [self row:game label:_gameLabel],
-+        [self row:dlc label:_dlcLabel], [self row:saves label:_savesLabel], _progress, _status, _cancelButton,
-+        _startButton, _prompts
-+    ]];
-+    stack.axis = UILayoutConstraintAxisVertical;
-+    stack.spacing = PS4_UI_SPACE_L;
-+    stack.alignment = UIStackViewAlignmentFill;
-+    stack.translatesAutoresizingMaskIntoConstraints = NO;
-+    _scroll = [[UIScrollView alloc] init];
-+    [_scroll addSubview:stack];
-+    [self.view addSubview:_scroll];
-+    [NSLayoutConstraint activateConstraints:@[
-+        [stack.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:PS4_UI_SPACE_XL],
-+        [stack.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-PS4_UI_SPACE_XL],
-+        [stack.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor],
-+        [stack.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor],
-+        [stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor],
-+    ]];
-+    ps4_ui_relayout_on_hinge(self.view);
++    _card = [[PS4UICardView alloc] initWithFrame:self.view.bounds];
++    _card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    _card.backgroundColor = UIColor.clearColor;
++    [self.view addSubview:_card];
++    _pending = [NSMutableDictionary dictionary];
++    _installed = [NSMutableDictionary dictionary];
++    _copy = [NSMutableSet set];
++    _scoped = [NSMutableSet set];
++    _buttons = [NSMutableArray array];
++    [self showStep:SetupGame];
 +}
 +
-+// The content keeps a readable width, clear of the camera and, on a partly folded iPhone Duo, of the fold.
-+- (void)viewDidLayoutSubviews {
-+    [super viewDidLayoutSubviews];
-+    const CGRect area = CGRectInset(ps4_ui_panel_area(self.view), PS4_UI_SPACE_XL, 0);
-+    const CGFloat width = MAX(0, MIN((CGFloat)PS4_UI_PANEL_WIDTH, area.size.width));
-+    _scroll.frame = CGRectIntegral(
-+        CGRectMake(CGRectGetMidX(area) - width / 2, area.origin.y, width, area.size.height));
++- (UIStackView *)steps {
++    UIStackView *strip = [UIStackView new];
++    strip.distribution = UIStackViewDistributionFillEqually;
++    strip.spacing = PS4_UI_SPACE_XS;
++    NSArray *names = @[ @"GAME", @"EXTRAS", @"IMPORT", @"PLAY" ];
++    for (NSInteger i = 0; i < (NSInteger)names.count; ++i) {
++        BOOL current = i == _step;
++        UILabel *label = make_label(PS4UIFontCaption, current ? PS4_UI_WHITE : PS4_UI_MUTED);
++        label.backgroundColor = ps4_ui_color(PS4_UI_ROW);
++        label.textAlignment = NSTextAlignmentCenter;
++        label.text = names[i];
++        label.numberOfLines = 1;
++        label.adjustsFontSizeToFitWidth = YES;
++        label.minimumScaleFactor = 0.5;
++        if (current) label.accessibilityTraits |= UIAccessibilityTraitSelected;
++        [label.heightAnchor constraintGreaterThanOrEqualToConstant:28].active = YES;
++        UIView *line = [UIView new];
++        line.backgroundColor = ps4_ui_color(current ? PS4_UI_ORANGE : PS4_UI_CYAN);
++        [line.heightAnchor constraintEqualToConstant:current ? 4 : 1].active = YES;
++        UIStackView *part = [[UIStackView alloc] initWithArrangedSubviews:@[ label, line ]];
++        part.axis = UILayoutConstraintAxisVertical;
++        [strip addArrangedSubview:part];
++    }
++    return strip;
 +}
 +
-+// ---- keyboard and controller: a cursor on the buttons (the system's folder picker is touch only) ----
-+
-+- (NSArray<UIButton *> *)allButtons {
-+    NSMutableArray<UIButton *> *list = [NSMutableArray arrayWithArray:_pickButtons];
-+    [list addObject:_cancelButton];
-+    [list addObject:_startButton];
-+    return list;
++- (void)showStep:(PS4SetupStep)step {
++    BOOL navigating = _cursor != nil;
++    _cursor = nil;
++    _step = step;
++    for (UIView *item in _card.content.arrangedSubviews) [item removeFromSuperview];
++    [_buttons removeAllObjects];
++    _card.title = @[ @"Game folder", @"DLC & saves", @"Importing", @"Ready to play" ][step];
++    [_card.content addArrangedSubview:[self steps]];
++    _status = make_label(PS4UIFontBody, PS4_UI_INK);
++    _status.hidden = YES;
++    [_card.content addArrangedSubview:_status];
++    switch (step) {
++    case SetupGame: {
++        if (![_reason isEqualToString:@"Welcome."]) [self addDetail:_reason];
++        NSString *game = _pending[@"game"].lastPathComponent ?: _installed[@"game"];
++        [self addDetail:game ?: @"Select the extracted folder containing eboot.bin and sce_sys/param.sfo."];
++        [self addButton:game ? @"Change Game Folder…" : @"Choose Game Folder…" action:@selector(pickGame)
++                   kind:game ? PS4UIButtonSecondary : PS4UIButtonPrimary];
++        if (game) [self addButton:@"Continue" action:@selector(extras) kind:PS4UIButtonPrimary];
++        break;
++    }
++    case SetupExtras:
++        [self addDetail:_pending[@"game"].lastPathComponent ?: _installed[@"game"]];
++        [self addButton:_pending[@"dlc"] ? @"Remove DLC Selection" : @"Choose DLC Folder…"
++                 action:@selector(pickDLC) kind:PS4UIButtonSecondary];
++        [self addDetail:_pending[@"dlc"].lastPathComponent ?: _installed[@"dlc"] ?: ps4_ios_setup_dlc_folder()];
++        [self addButton:_pending[@"saves"] ? @"Remove Save Selection" : @"Choose Save Folder…"
++                 action:@selector(pickSaves) kind:PS4UIButtonSecondary];
++        if (_pending[@"saves"])
++            [self addDetail:[NSString stringWithFormat:@"%@ — matching saves will be replaced.",
++                                                       _pending[@"saves"].lastPathComponent]];
++        else [self addDetail:_installed[@"saves"]];
++        [self addButton:(_pending[@"dlc"] || _pending[@"saves"]) ? @"Import" : @"Continue Without Extras"
++                 action:@selector(beginImport) kind:PS4UIButtonPrimary];
++        [self addButton:@PS4_UI_LABEL_BACK action:@selector(back) kind:PS4UIButtonSecondary];
++        break;
++    case SetupImport:
++        _status.hidden = NO;
++        _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
++        _progress.progressTintColor = ps4_ui_color(PS4_UI_ORANGE);
++        _progress.trackTintColor = ps4_ui_color(PS4_UI_INK);
++        [_card.content addArrangedSubview:_progress];
++        [self addButton:@"Cancel Import" action:@selector(back) kind:PS4UIButtonDestructive];
++        break;
++    case SetupReady:
++        [self addDetail:_installed[@"game"]];
++        [self addDetail:_installed[@"dlc"]];
++        [self addDetail:_installed[@"saves"]];
++        [self addButton:@"Play" action:@selector(startTapped) kind:PS4UIButtonPrimary];
++        break;
++    }
++    unsigned actions = PS4_UI_NAV_CONFIRM;
++    if (step == SetupExtras || step == SetupImport) actions |= PS4_UI_NAV_BACK;
++    NSDictionary *labels = step == SetupImport ? @{ @(PS4_UI_NAV_BACK): @PS4_UI_LABEL_CANCEL } : nil;
++    [_card.content addArrangedSubview:[[PS4UIPromptBar alloc] initWithActions:actions labels:labels]];
++    [_card contentChanged];
++    [_card layoutIfNeeded];
++    [self reveal:_card.content.arrangedSubviews.firstObject];
++    if (navigating) [self setCursor:_buttons.firstObject];
++    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _card.title);
 +}
 +
-+- (NSArray<UIButton *> *)focusable {
-+    NSMutableArray<UIButton *> *list = [NSMutableArray array];
-+    for (UIButton *b in [self allButtons])
-+        if (b.enabled && !b.hidden) [list addObject:b];
-+    return list;
++// The picker is touch-only. The rest of setup also works with a controller or keyboard.
++- (void)extras { [self showStep:SetupExtras]; }
++
++- (void)back {
++    if (_step == SetupImport) atomic_store(&_cancel, YES);
++    else if (_step == SetupExtras) [self showStep:SetupGame];
++}
++
++- (void)reveal:(UIView *)item {
++    for (UIView *v = item.superview; v; v = v.superview) {
++        if (![v isKindOfClass:UIScrollView.class]) continue;
++        [(UIScrollView *)v scrollRectToVisible:[item convertRect:item.bounds toView:v] animated:NO];
++        break;
++    }
 +}
 +
 +- (void)setCursor:(UIButton *)button {
 +    _cursor = button;
-+    for (UIButton *b in [self allButtons]) ((PS4UIButton *)b).ps4Focused = b == button;
++    for (UIButton *b in _buttons) ((PS4UIButton *)b).ps4Focused = b == button;
 +    if (!button) return;
-+    [_scroll scrollRectToVisible:[button convertRect:button.bounds toView:_scroll]
-+                        animated:!UIAccessibilityIsReduceMotionEnabled()];
++    [self reveal:button];
 +    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, button);
 +}
 +
 +- (void)stepCursor:(NSInteger)step {
-+    NSArray<UIButton *> *list = [self focusable];
++    NSArray<UIButton *> *list = _buttons;
 +    if (!list.count) return;
 +    const NSUInteger i = _cursor ? [list indexOfObject:_cursor] : NSNotFound;
 +    const NSInteger next = i == NSNotFound ? 0 : MAX(0, MIN((NSInteger)list.count - 1, (NSInteger)i + step));
@@ -33543,7 +33752,7 @@ index 0000000..8c82b64
 +}
 +
 +- (void)activate {
-+    if (![[self focusable] containsObject:_cursor]) {
++    if (![_buttons containsObject:_cursor]) {
 +        [self stepCursor:0];
 +        return;
 +    }
@@ -33560,7 +33769,7 @@ index 0000000..8c82b64
 +    if (pressed & (PS4_UI_NAV_UP | PS4_UI_NAV_LEFT)) [self stepCursor:-1];
 +    if (pressed & (PS4_UI_NAV_DOWN | PS4_UI_NAV_RIGHT)) [self stepCursor:1];
 +    if (pressed & PS4_UI_NAV_CONFIRM) [self activate];
-+    else if ((pressed & PS4_UI_NAV_BACK) && _copying) [self cancelCopy];
++    else if (pressed & PS4_UI_NAV_BACK) [self back];
 +}
 +
 +- (void)viewDidAppear:(BOOL)animated {
@@ -33586,7 +33795,7 @@ index 0000000..8c82b64
 +    struct { NSString *input; SEL action; } keys[] = {
 +        {UIKeyInputUpArrow, @selector(keyPrevious)}, {UIKeyInputDownArrow, @selector(keyNext)},
 +        {@"\r", @selector(activate)},                {@" ", @selector(activate)},
-+        {UIKeyInputEscape, @selector(cancelCopy)},
++        {UIKeyInputEscape, @selector(back)},
 +    };
 +    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
 +        UIKeyCommand *k = [UIKeyCommand keyCommandWithInput:keys[i].input modifierFlags:0 action:keys[i].action];
@@ -33598,14 +33807,24 @@ index 0000000..8c82b64
 +- (void)keyPrevious { [self stepCursor:-1]; }
 +- (void)keyNext { [self stepCursor:1]; }
 +
-+- (void)showStatus:(NSString *)text error:(BOOL)error {
++- (void)showProblem:(NSString *)text {
 +    _status.text = text;
-+    _status.textColor = ps4_ui_color(error ? PS4_UI_YELLOW : PS4_UI_WHITE);
++    _status.hidden = NO;
++    _status.textColor = ps4_ui_color(PS4_UI_DANGER);
++    [_card contentChanged];
++    [_card layoutIfNeeded];
++    [self reveal:_status];
++    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, text);
 +    fprintf(stderr, "[ps4-ios-setup] %s\n", text.UTF8String);
 +}
 +
 +- (void)pick:(NSString *)what {
-+    if (_copying) return;
++    if (_step == SetupImport) return;
++    if (_pending[what] && ![what isEqualToString:@"game"]) {
++        [self clearSelection:what];
++        [self extras];
++        return;
++    }
 +    _picking = what;
 +#pragma clang diagnostic push
 +#pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -33622,115 +33841,145 @@ index 0000000..8c82b64
 +- (void)pickDLC { [self pick:@"dlc"]; }
 +- (void)pickSaves { [self pick:@"saves"]; }
 +
++- (void)clearSelection:(NSString *)what {
++    if ([_scoped containsObject:what]) [_pending[what] stopAccessingSecurityScopedResource];
++    [_pending removeObjectForKey:what];
++    [_scoped removeObject:what];
++    [_copy removeObject:what];
++}
++
 +- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
 +    (void)controller;
 +    NSURL *url = urls.firstObject;
 +    if (!url) return;
-+    if (![url startAccessingSecurityScopedResource])
-+        fprintf(stderr, "[ps4-ios-setup] no security scope for %s (inside the app's own folder?)\n", url.fileSystemRepresentation);
++    BOOL scoped = [url startAccessingSecurityScopedResource];
 +    NSString *what = _picking;
-+    if ([what isEqualToString:@"game"]) {
++    BOOL game = [what isEqualToString:@"game"];
++    if (game) {
 +        NSString *problem = check_game_folder(url);
 +        if (problem) {
-+            [self showStatus:problem error:YES];
++            if (scoped) [url stopAccessingSecurityScopedResource];
++            [self showProblem:problem];
 +            return;
 +        }
 +    }
-+    if ([what isEqualToString:@"saves"]) { // small: always copied into Documents/saves
-+        [self copyFolder:url to:[documents_path() stringByAppendingPathComponent:@"saves"] merge:YES done:^(BOOL ok) {
-+            if (ok) self->_savesLabel.text = [NSString stringWithFormat:@"Imported from %@", url.lastPathComponent];
-+        }];
++    void (^selectFolder)(BOOL) = ^(BOOL copy) {
++        [self clearSelection:what];
++        self->_pending[what] = url;
++        if (scoped) [self->_scoped addObject:what];
++        if (copy) [self->_copy addObject:what];
++        [self extras];
++    };
++    if ([what isEqualToString:@"saves"]) {
++        selectFolder(YES);
 +        return;
 +    }
-+    NSString *inDocuments = [url.path stringByStandardizingPath];
-+    if ([inDocuments hasPrefix:[documents_path() stringByStandardizingPath]]) {
-+        [self useInPlace:url what:what];
++    NSString *documents = [documents_path().stringByStandardizingPath stringByAppendingString:@"/"];
++    if ([url.path.stringByStandardizingPath hasPrefix:documents]) {
++        selectFolder(NO);
 +        return;
 +    }
 +    PS4UIDialog *choice = [[PS4UIDialog alloc]
 +        initWithTitle:url.lastPathComponent
-+              message:@"Use the folder where it is (no extra space; it must stay on this device), or copy it "
-+                      @"into this app?"
++              message:@"Keep the folder on this device or copy it into the app."
 +              buttons:@[ @"Use in Place", @"Copy into the App", @PS4_UI_LABEL_CANCEL ]
 +           completion:^(NSInteger index, NSString *text) {
 +               (void)text;
 +               [self becomeFirstResponder];
-+               if (index == 0) [self useInPlace:url what:what];
-+               if (index != 1) return;
-+               NSString *target = [what isEqualToString:@"dlc"]
-+                                      ? [documents_path() stringByAppendingPathComponent:@"addcont"]
-+                                      : [documents_path() stringByAppendingPathComponent:url.lastPathComponent];
-+               [self copyFolder:url to:target merge:[what isEqualToString:@"dlc"] done:^(BOOL ok) {
-+                   if (!ok) return;
-+                   [self useInPlace:[NSURL fileURLWithPath:target] what:what];
-+               }];
++               if (index == 0 || index == 1) selectFolder(index == 1);
++               else if (scoped) [url stopAccessingSecurityScopedResource];
 +           }];
 +    [self presentViewController:choice animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 +}
 +
-+- (void)useInPlace:(NSURL *)url what:(NSString *)what {
-+    if (![what isEqualToString:@"game"]) {
-+        NSString *problem = ps4_ios_setup_set_dlc_folder(url);
-+        if (problem) {
-+            [self showStatus:problem error:YES];
-+            return;
++- (void)importFailed:(NSString *)problem folder:(NSString *)what {
++    [self showStep:[what isEqualToString:@"game"] ? SetupGame : SetupExtras];
++    [self showProblem:problem];
++}
++
++// Commit one selection only after its copy or bookmark succeeds. Leave the other selections available
++// on failure, so the player can replace a bad folder or skip optional content without copying again.
++- (void)finishImport:(NSString *)what url:(NSURL *)url {
++    NSString *problem = nil;
++    NSString *detail = url.lastPathComponent;
++    if ([what isEqualToString:@"game"]) {
++        problem = check_game_folder(url);
++        if (!problem) {
++            NSError *error = nil;
++            NSData *bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&error];
++            if (!bookmark) problem = [NSString stringWithFormat:@"Cannot remember %@. %@", detail, error.localizedDescription];
++            else {
++                [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kGameBookmark];
++                setenv("PS4_APP_DIR", url.fileSystemRepresentation, 1);
++                // Keep access to the active in-place game folder until exit, as at startup.
++                if (![_copy containsObject:what]) [_scoped removeObject:what];
++            }
 +        }
-+        // The settings were read at launch: a DLC folder outside Documents/addcont applies from the next start.
-+        BOOL now = [url.path.stringByStandardizingPath isEqualToString:[documents_path() stringByAppendingPathComponent:@"addcont"].stringByStandardizingPath];
-+        _dlcLabel.text = [NSString stringWithFormat:@"Using %@%@", url.path, now ? @"" : @" (from the next start of the app)"];
++    } else if ([what isEqualToString:@"dlc"]) {
++        problem = ps4_ios_setup_set_dlc_folder(url);
++        // The settings host has already read the launch paths.
++        BOOL now = [url.path.stringByStandardizingPath isEqualToString:
++                    [documents_path() stringByAppendingPathComponent:@"addcont"].stringByStandardizingPath];
++        detail = now ? @"DLC imported" : @"The new DLC folder applies next launch.";
++    } else {
++        detail = @"Saves imported";
++    }
++    if (problem) {
++        [self importFailed:problem folder:what];
 +        return;
 +    }
-+    NSError *error = nil;
-+    NSData *bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&error];
-+    if (!bookmark) {
-+        [self showStatus:[NSString stringWithFormat:@"Cannot remember %@: %@", url.path, error.localizedDescription] error:YES];
++    _installed[what] = detail;
++    [self clearSelection:what];
++    [self importNext];
++}
++
++- (void)importNext {
++    NSString *what = _pending[@"game"] ? @"game" : _pending[@"dlc"] ? @"dlc" : _pending[@"saves"] ? @"saves" : nil;
++    if (!what) {
++        [self showStep:SetupReady];
 +        return;
 +    }
-+    [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kGameBookmark];
-+    setenv("PS4_APP_DIR", url.fileSystemRepresentation, 1);
-+    _gameLabel.text = [NSString stringWithFormat:@"Using %@", url.path];
-+    _startButton.enabled = YES;
-+    [self showStatus:@"The game folder is ready. Tap Start." error:NO];
-+}
-+
-+- (void)setBusy:(BOOL)busy {
-+    _copying = busy;
-+    _progress.hidden = !busy;
-+    _cancelButton.hidden = !busy;
-+    _startButton.enabled = !busy && getenv("PS4_APP_DIR") != NULL;
-+    for (UIButton *button in _pickButtons) button.enabled = !busy;
-+    _prompts.actions = PS4_UI_NAV_CONFIRM | (busy ? PS4_UI_NAV_BACK : 0);
-+    // The cursor does not stay on a button that went away; a controller user can cancel at once.
-+    if (_cursor) [self setCursor:busy ? _cancelButton : _startButton.enabled ? _startButton : _pickButtons.firstObject];
-+}
-+
-+// Copies a folder tree with byte progress on a background queue. merge: copy into an existing folder
-+// (existing files with the same name are replaced); otherwise the target must not exist.
-+- (void)copyFolder:(NSURL *)source to:(NSString *)target merge:(BOOL)merge done:(void (^)(BOOL ok))done {
-+    _cancel = NO;
-+    [self setBusy:YES];
++    NSURL *source = _pending[what];
++    if (![_copy containsObject:what]) {
++        [self finishImport:what url:source];
++        return;
++    }
++    BOOL game = [what isEqualToString:@"game"];
++    NSString *name = game ? source.lastPathComponent : [what isEqualToString:@"dlc"] ? @"addcont" : @"saves";
++    if (!name.length || [name isEqualToString:@"/"] || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
++        (game && ([name.lowercaseString isEqualToString:@"saves"] || [name.lowercaseString isEqualToString:@"addcont"]))) {
++        [self importFailed:@"Rename the game folder or choose Use in Place." folder:what];
++        return;
++    }
++    NSString *target = [documents_path() stringByAppendingPathComponent:name];
 +    _progress.progress = 0;
-+    ps4_ios_copy_folder(source, target, merge, ^BOOL { return self->_cancel; },
++    ps4_ios_copy_folder(source, target, !game, ^BOOL { return atomic_load(&self->_cancel); },
 +        ^(float fraction, NSString *status) {
 +            self->_progress.progress = fraction;
-+            self->_status.text = status;
++            self->_status.text = [NSString stringWithFormat:@"%@\n%@", source.lastPathComponent, status];
++            [self->_card contentChanged];
 +        },
 +        ^(NSString *error, NSUInteger files) {
-+            [self setBusy:NO];
-+            [self showStatus:error ?: [NSString stringWithFormat:@"Copied %lu files.", (unsigned long)files] error:error != nil];
-+            done(error == nil);
++            (void)files;
++            if (error) [self importFailed:error folder:what];
++            else [self finishImport:what url:[NSURL fileURLWithPath:target]];
 +        });
 +}
 +
-+- (void)cancelCopy { _cancel = YES; }
++- (void)beginImport {
++    atomic_store(&_cancel, NO);
++    [self showStep:SetupImport];
++    [self importNext];
++}
 +
 +- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { (void)controller; }
 +
 +- (void)startTapped {
-+    if (_copying || !getenv("PS4_APP_DIR")) return;
++    if (_step != SetupReady || !getenv("PS4_APP_DIR")) return;
 +    NSString *problem = check_game_folder([NSURL fileURLWithPath:@(getenv("PS4_APP_DIR"))]);
 +    if (problem) {
-+        [self showStatus:problem error:YES];
++        [_installed removeObjectForKey:@"game"];
++        [self importFailed:problem folder:@"game"];
 +        return;
 +    }
 +    [self stopNavigation];
@@ -35185,10 +35434,10 @@ index 0000000..526987d
 +#endif // PS4_RENDER_SIZE_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.h b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.h
 new file mode 100644
-index 0000000..2a91abf
+index 0000000..63169a0
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,84 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (docs/features-roadmap.md phases 1 and 2): Apple Metal HUD at
 +// launch and at run time, input routing (F1 / L3+R3 held open and close the menu; while it is open the
@@ -35228,6 +35477,10 @@ index 0000000..2a91abf
 +// pause button, two fingers held still on iOS (runtime/gpu/ps4gpu/menu_gesture.h). gesture names it
 +// for the log. Nothing happens while the menu or the quit prompt is open.
 +void ps4_settings_menu_open_by_gesture(const char *gesture);
++#if PS4_GPU_BACKEND_SHADPS4
++// Any thread, from CONFIG. Uses the native settings controller on iOS.
++void ps4_settings_menu_open_page(int page);
++#endif
 +// Any thread: progress 0..1 of a hold that will open the menu (< 0 = none), drawn over the game.
 +void ps4_settings_menu_hold_progress(float progress);
 +// Any thread, every pad update: the song screen's pause button (ps4gpu_set_pause_button).
@@ -35271,10 +35524,10 @@ index 0000000..2a91abf
 +#endif // PS4_SETTINGS_MENU_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
 new file mode 100644
-index 0000000..76081e1
+index 0000000..32162c2
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
-@@ -0,0 +1,656 @@
+@@ -0,0 +1,669 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (see ps4_settings_menu.h).
 +#include <TargetConditionals.h>
@@ -35395,6 +35648,7 @@ index 0000000..76081e1
 +    MENU_TAKE(render_height)
 +    MENU_TAKE(fullscreen)
 +    MENU_TAKE(window_height)
++    MENU_TAKE(skip_intro)
 +    MENU_TAKE(game_mouse) // live: the game's menu hooks read effective.game_mouse at every poll
 +    MENU_TAKE(scaling_filter) // graphics options: live, already applied by the menu (decision 0007)
 +    MENU_TAKE(sharpness)
@@ -35553,6 +35807,7 @@ index 0000000..76081e1
 +    s->fullscreen = e->fullscreen;
 +    s->window_height = e->window_height;
 +    s->game_mouse = e->game_mouse;
++    s->skip_intro = e->skip_intro;
 +    s->scaling_filter = e->scaling_filter;
 +    s->sharpness = e->sharpness;
 +    s->anisotropy = e->anisotropy;
@@ -35640,6 +35895,7 @@ index 0000000..76081e1
 +    host.settings.fullscreen = e.fullscreen;
 +    host.settings.window_height = e.window_height;
 +    host.settings.game_mouse = e.game_mouse;
++    host.settings.skip_intro = e.skip_intro;
 +    host.settings.scaling_filter = e.scaling_filter;
 +    host.settings.sharpness = e.sharpness;
 +    host.settings.anisotropy = e.anisotropy;
@@ -35847,6 +36103,16 @@ index 0000000..76081e1
 +        // Control characters and the Cocoa function-key range (F700..F8FF) are keys, not text.
 +        if (more == 0 && cp >= 0x20 && cp != 0x7F && !(cp >= 0xF700 && cp <= 0xF8FF)) ps4gpu_menu_text(cp);
 +    }
++}
++
++void ps4_settings_menu_open_page(int page) {
++#if TARGET_OS_IPHONE
++    dispatch_async(dispatch_get_main_queue(), ^{
++        if (atomic_load(&g_attached) && !ps4_settings_menu_is_open()) ps4_ios_settings_present_page(page);
++    });
++#else
++    if (ps4gpu_menu_open_page(page)) ps4_pad_release_keys();
++#endif
 +}
 +
 +void ps4_settings_menu_open_by_gesture(const char *gesture) {

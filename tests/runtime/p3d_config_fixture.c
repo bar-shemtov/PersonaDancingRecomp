@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Synthetic CONFIG frame. Exercise the real callbacks with guest offsets and a recording host.
+#include <assert.h>
+#include "p3d_config_menu.c"
+
+static Ps4Config config;
+static Ps4GpuMenuSettings host;
+static int page = -1, saved, forwarded;
+Ps4Config *ps4_config_get(void) { return &config; }
+void ps4_config_lock(void) {}
+void ps4_config_unlock(void) {}
+void ps4_config_defaults(Ps4Settings *s) { memset(s, 0, sizeof(*s)); }
+int ps4_config_save(Ps4Config *cfg) { assert(cfg == &config); saved++; return 0; }
+int ps4gpu_menu_settings(Ps4GpuMenuSettings *out) { *out = host; return 0; }
+void ps4gpu_menu_update_settings(const Ps4GpuMenuSettings *s) { host = *s; }
+void ps4gpu_set_perf_overlay(int enabled) { host.show_fps_counter = enabled; }
+void ps4_settings_menu_open_page(int p) { page = p; }
+uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) {
+    assert(size == 4096 && prot == (PROT_READ | PROT_WRITE));
+    return 0x10000;
+}
+void orig_fn_0x134870(GuestContext *ctx) { forwarded++; }
+void orig_fn_0x1fa1d0(GuestContext *ctx) { forwarded++; }
+void orig_fn_0x1fa1f0(GuestContext *ctx) { forwarded++; }
+void orig_fn_0x1fa240(GuestContext *ctx) { forwarded++; }
+void orig_fn_0xd1970(GuestContext *ctx) { forwarded++; }
+
+int main(void) {
+    static GuestContext context;
+    GuestContext *ctx = &context;
+    ctx->mem_size = 0x800000;
+    ctx->mem_base = calloc(1, ctx->mem_size);
+    assert(ctx->mem_base);
+    p3d_config_menu_create(ctx);
+    assert(forwarded == 1);
+    ctx->rdi = MENU_OBJECT_SIZE;
+    p3d_config_menu_size(ctx);
+    uint64_t size = ctx->rdi;
+    p3d_config_menu_loop(ctx);
+    ctx->rcx = 0x20000;
+    ctx->rax = ctx->r15 * 3;
+    MEM_U32(ctx->rcx) = 7;
+    p3d_config_menu_row(ctx);
+    assert(ctx->rax == 0 && MEM_U32(ctx->rcx) == 7);
+    P3dConfigRow *table = (P3dConfigRow *)(ctx->mem_base + ctx->rcx);
+    ctx->r14 = ctx->rcx;
+    ctx->rax = 1;
+    ctx->rsi = 2;
+    ctx->rdx = 11;
+    p3d_config_legend(ctx);
+    p3d_config_confirm(ctx);
+    assert(page == -1 && ctx->rsi == 2 && ctx->rdx == 11);
+    int actions = 0;
+    const int want[] = {PS4GPU_MENU_PAGE_DISPLAY, PS4GPU_MENU_PAGE_SYSTEM, PS4GPU_MENU_PAGE_DLC,
+                        PS4GPU_MENU_PAGE_CONTROLS};
+    P3dConfigRow *skip = NULL;
+    for (int i = P3D_CONFIG_ROWS; i < TOTAL_ROWS; i++) {
+        const P3dConfigRow *r = &table[i];
+        assert(STATE_BASE + (r->id + 1) * STATE_SIZE <= size);
+        if (r->kind == P3D_ROW_FLAG && !strcmp((char *)ctx->mem_base + r->label, "Skip intro")) skip = table + i;
+        if (r->kind != P3D_ROW_ACTION) continue;
+        assert(!r->variable && actions < 4);
+        ctx->r14 = g_page + i * sizeof(*r);
+        ctx->rax = r->id - 3;
+        p3d_config_switch_input(ctx);
+        assert(ctx->rax == 7 - 3);
+        p3d_config_legend(ctx);
+        assert(ctx->rsi == 9 && ctx->rdx == 2);
+        page = -1;
+        ctx->rax = 0x100;
+        p3d_config_confirm(ctx);
+        assert(page == -1);
+        ctx->rax = 1;
+        p3d_config_confirm(ctx);
+        assert(page == want[actions++]);
+    }
+    assert(actions == 4 && skip);
+    ctx->rdi = 1;
+    p3d_flag_get(ctx);
+    assert(forwarded == 2);
+    ctx->rdi = skip->variable;
+    p3d_flag_get(ctx);
+    assert(!ctx->rax && ctx->rsp == 8);
+    ctx->rbp = 0x30000;
+    ctx->r12 = 0x40000;
+    ctx->r13 = MEM_U64(ctx->rbp - 0x30) = 0x50000;
+    MEM_U32(ctx->r13 + 0x58) = skip->id;
+    ctx->rdi = 0xffffffff;
+    p3d_config_help_color(ctx);
+    assert(ctx->rdi == 0xffffff00);
+    MEM_U32(ctx->r13 + 0x98) = 1;
+    ctx->rdi = 0xffffffff;
+    p3d_config_help_color(ctx);
+    assert(ctx->rdi == 0xffffffff);
+    config.effective.skip_intro = 1;
+    ctx->rcx = skip->id - 6;
+    p3d_config_switch_a(ctx);
+    assert(MEM_U32(ctx->r12 + 0x18) == 1);
+    assert(MEM_U16(ctx->r13 + STATE_BASE + skip->id * STATE_SIZE + 0x14) == 1);
+    MEM_U32(ctx->r12 + 0x18) = 0; // pending edit before OK
+    ctx->rcx = skip->id - 6;
+    p3d_config_switch_a(ctx);
+    assert(MEM_U32(ctx->r12 + 0x18) == 0 && !saved);
+    ctx->rdi = skip->variable;
+    p3d_flag_clear(ctx);
+    p3d_flag_set(ctx);
+    assert(saved == 2 && host.skip_intro && config.file.skip_intro && !config.launch.skip_intro);
+    free(ctx->mem_base);
+    puts("CONFIG page routing, legend, help suppression, state synchronization and commit passed");
+}

@@ -225,7 +225,16 @@ typedef struct Ps4GpuMenuSettings {
     int pause_button;     /* [display] pauseButton: 0 = auto (touch screens), 1 = on, 2 = off; live */
     int touch_controls;   /* [display] touchControls (iOS): 0 = auto (no controller), 1 = on, 2 = off; live */
     int button_icons;     /* [display] buttonIcons (iOS): 0 = the controller's own, 1 = DualShock 4; live */
+    int skip_intro;       /* [system] skipIntro, next launch */
 } Ps4GpuMenuSettings;
+
+enum {
+    PS4GPU_MENU_PAGE_DISPLAY,
+    PS4GPU_MENU_PAGE_SYSTEM,
+    PS4GPU_MENU_PAGE_CONTROLS,
+    PS4GPU_MENU_PAGE_DLC,
+    PS4GPU_MENU_PAGE_COUNT
+};
 
 enum {
     PS4GPU_MENU_ENV_IS_PS4_PRO = 1u << 0,
@@ -348,6 +357,8 @@ typedef struct Ps4GpuMenuHost {
  * that no host settings are attached. */
 void ps4gpu_menu_configure(const Ps4GpuMenuHost *host);
 void ps4gpu_menu_set_open(int open);
+/* Open from the game's CONFIG screen. Returns zero if another modal owns input or the host is absent. */
+int ps4gpu_menu_open_page(int page);
 void ps4gpu_menu_toggle(void);
 /* Host, Escape key down (not a repeat). With the settings menu open it closes the menu; with the
  * quit prompt open it dismisses the prompt; otherwise it asks "Quit the game?" (Quit or Cancel).

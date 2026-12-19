@@ -76,11 +76,12 @@ def main():
     args.build_dir.mkdir(parents=True, exist_ok=True)
     fixture = args.build_dir / "game_mouse_fixture"
     build = run(["clang", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror",
-                 f"-I{RUNTIME / 'core'}", f"-I{RUNTIME / 'modules/libScePad'}",
+                 *(["-DPS4_LINUX_CPU", f"-I{REPO / 'runtime/linux'}"] if sys.platform == "linux" else []),
+                 f"-I{RUNTIME / 'core'}", f"-I{RUNTIME / 'games/p3d'}", f"-I{RUNTIME / 'modules/libScePad'}",
                  f"-I{RUNTIME / 'modules/libSceVideoOut'}", f"-I{REPO / 'runtime/gpu/ps4gpu'}",
                  "-DPS4_PAUSE_BUTTON_TEST=1", "-o", str(fixture),
                  str(TOOLS / "game_mouse_fixture.c"), str(RUNTIME / "core/ps4_game_mouse.c"),
-                 str(RUNTIME / "modules/libScePad/ps4_p3d_menu_mouse.c")])
+                 str(RUNTIME / "modules/libScePad/ps4_p3d_menu_mouse.c"), "-lm"])
     if build.returncode != 0:
         sys.exit(f"fixture build failed:\n{build.stderr}")
     result = run([str(fixture)])
