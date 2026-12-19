@@ -1,7 +1,7 @@
 # P5D plan: from intake to a playable song
 
-Status: plan, 2026-12-19. Intake (phase 0) is done; nothing has been translated, booted or
-played. Written by one agent; not an independent review. P5D is Persona 5: Dancing in
+Status (2026-12-20): intake and phase 1 are done. Phase 2 is partly met and phase 3 has not started
+(section 4). Written by one agent; not an independent review. P5D is Persona 5: Dancing in
 Starlight (PS4, US). Every address, hook and compatibility claim needs P5D evidence of its own
 ([strategy](strategy.md), [decision 0011](../decisions/0011-game-integration-layer.md)).
 
@@ -131,3 +131,22 @@ Pass: P5D plays a song on macOS, on an iPhone, and on Linux from the AppImage.
 | P5D content reaches code or GPU paths that P3D never ran | Treat new failures as service or translation bugs with a named guest RIP; extend fixtures before changing shared code |
 | Changes for P5D regress P3D | Keep P3D's boot and menu probes and the hook count as gates in every phase |
 | Save data or add-on identifiers differ | P5D-only data folders; no shared save paths |
+
+## 4. Progress
+
+Linux x86-64 (Nobara 44, AMD RADV), `tools/linux_build.py` at `c532143` with the empty P5D profile:
+
+| Gate | Result |
+| --- | --- |
+| Translate, compile, link | Passed in 46 s: 19,240 functions found, 0 cap hits, no unsupported instructions. The 196 unresolved imports are the same named set as P3D's |
+| Boot | The publisher logos and opening movie (H.264) play at 60–61 flips/s. Saves go to `Persona 5- Dancing in Starlight [CUSA12380]`. The first save mount returns `0x809f0008` (no save yet), as expected |
+| Scripted new game | Repeated Cross (`PS4_PAD_SCRIPT=cross@12000+120/1500*470`) starts a new game. Six minutes of the prologue render (3D characters, the Velvet Room, dialogue and thought bubbles), then the tutorial stage loads: note arcs, notes, the progress bar and "LET'S DANCE!!". Cross alone fails the tutorial, so it restarts |
+| Log, 12 minutes | No unsupported or unimplemented service reached, no crash, no audio underrun lines. One shadPS4 warning: `Unimplemented use of min/max blend op with blend factor not equal to one` |
+
+Open for phase 2:
+
+- A screenshot of the main menu (a new save goes straight to the prologue).
+- Audible audio checked by ear.
+- The visual effect of the blend-op warning.
+
+Phase 3 needs scripted input that plays the notes, or a save past the tutorial.
