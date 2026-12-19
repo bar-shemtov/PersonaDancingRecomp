@@ -163,8 +163,8 @@ prompt is also a button.
 **Motion.** The disc and rows ease in over 0.22 s when the menu opens and slide 0.15 s on a page change; the
 focus band glides 0.12 s; dialogs grow in 0.15 s. Nothing moves on its own.
 
-`ps4gpu_menu_request_quit()` opens the quit question from game code (for example a QUIT item in the
-game's own main menu); Escape with the menu closed does the same.
+Escape with the menu closed opens the quit question. The game's own QUIT item on the main menu asks in
+the game's style instead and quits through `ps4gpu_menu_quit_now()`.
 
 ## Interaction
 

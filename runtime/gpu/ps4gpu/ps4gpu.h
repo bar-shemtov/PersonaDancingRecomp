@@ -376,6 +376,10 @@ typedef struct Ps4GpuMenuHost {
     void (*action)(int index, void *user);
     void *actions_user;
     int no_typed_folders; /* 1: hide the typed save and DLC folder fields */
+    /* Called when the menu or the quit prompt starts (active = 1) or stops (0) taking the input, from the
+     * thread that opened or closed it, with the menu's lock held: the host must not call ps4gpu_menu_*
+     * from it (the iOS host hides its on-screen controls on the main queue). May be NULL; gets user. */
+    void (*input_changed)(int active, void *user);
 } Ps4GpuMenuHost;
 
 /* Copies the host description (strings included). Without it the menu still opens and shows

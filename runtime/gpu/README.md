@@ -179,27 +179,36 @@ by `libScePad/ps4_pad.m` at every `scePadReadState`; the controller list is re-r
 controllers connected or disconnected while the game runs are picked up (logged as `[pad] game input: ...`).
 
 The menu opens and closes with F1 or by holding L3+R3 for a second (Esc and Circle also close it); on a touch
-screen it opens by a long press on the song screen's pause button or by two fingers held still (below). With the menu closed, Esc
-asks "Quit the game?" (Quit or Cancel, shown in the same ImGui layer): Enter, Cross or a click on Quit quits
-(exit 130 as for a window close), Escape or Cancel returns to the game; Escape again dismisses it too. Cmd-Q
-and the window close button still quit at once. The game's own QUIT item on the main menu asks in the game's
-style instead and quits through the same host handler (`ps4gpu_menu_quit_now`). While the menu or the prompt is open the game receives neutral
+screen it opens by a long press on the song screen's pause button or by two fingers held still (below). With the
+menu closed, Esc asks "Quit the game?" (Quit or Cancel, a dialog in the same layer): Enter, Cross or a click on
+Quit quits (exit 130 as for a window close), Escape or Cancel returns to the game. Cmd-Q and the window close
+button still quit at once. The game's own QUIT item on the main menu asks in the game's style instead and quits
+through the same host handler (`ps4gpu_menu_quit_now`). While the menu or the prompt is open the game receives neutral
 pad input and no key events, and F1 and L3+R3 do nothing while the prompt is up. (The metal-compute backend has
-no menu: Esc quits at once there.) Navigation:
-d-pad/arrows, Cross/Return/Space, L1/R1 or Q/E for pages, and the mouse. Menu navigation and the L3+R3 chord use
-the *mapped* PS4 buttons, so they follow the remapping; keyboard and mouse always work. Pages: Display, System,
-Controls, DLC. The menu updates only while the game presents frames.
+no menu: Esc quits at once there.) The menu updates only while the game presents frames.
 
-Controls page: the checkbox "Mouse and touch in the game's own menus and songs" (`[input] mouse`; the game's
-menu hooks read the setting at every poll, so it applies at once), a controller picker (Automatic, Keyboard only, each connected controller; a saved controller
-that is absent is listed as not connected), reset buttons (all / keyboard / controller), and a table of every
-PS4 input with one button per device. Cross / Enter / click on a cell waits up to 5 s for the next key or
-controller input and replaces the cell's binding; Square / right-click adds instead; Triangle / Backspace unbinds.
-Escape (or Cancel, or the timeout) cancels a capture. A controller capture first waits until every controller
-input is released (the press that started it), and the menu gets no pad input until the captured input is
-released. A captured input that already drives another input of the same kind asks: Move it here (unbind it
-elsewhere), Keep both, or Cancel. Every change applies immediately and is saved. The table scrolls with
-pad/keyboard navigation (the focused cell is kept visible) and the mouse wheel.
+The menu is one implementation for macOS, Linux, iPhone and iPad (`ps4gpu/menu.cpp`, shapes in
+`ps4gpu/menu_draw.h`; design in `docs/dev/ui-design.md`, "In-game settings menu"), drawn in the game's style with
+ImGui draw lists (ImGui gives the font, the input state and the renderer; no ImGui widgets). Pages: Display,
+System, Controls, DLC, as tabs (L1 / R1, Q / E, or a click or tap). Rows: ON/OFF switches, "< value >" choices
+(left / right, or Cross to step), a slider, folder fields (desktop), actions and information. Square or
+Backspace returns the focused setting to its default. The prompt bar at the bottom right shows what works now in
+the last input's terms: PlayStation or Xbox buttons for a controller (`[display] buttonIcons`), key caps for the
+keyboard and mouse, tappable labels for touch; the help line at the bottom left shows only needed notes (next
+launch, set by an environment variable, a status). Menu navigation and the L3+R3 chord use the *mapped* PS4
+buttons, so they follow the remapping; keyboard and mouse always work. A finger drags the list (with momentum),
+the mouse wheel scrolls it. Settings fixed by an environment variable show a lock and "Set by ...".
+
+Controls page: the switch "Mouse and touch in game menus" (`[input] mouse`; the game's menu hooks read the setting
+at every poll, so it applies at once), a controller choice (Automatic, Keyboard only, each connected controller;
+a saved controller that is absent is listed as not connected), a table of every PS4 input with one cell per
+device, and reset actions (keyboard / controller / all). Cross / Enter / click on a cell waits up to 5 s for the
+next key or controller input and replaces the cell's binding ("SET AN INPUT", with a countdown); Square /
+right-click adds instead; Triangle / Backspace unbinds. Escape (or Cancel, or the timeout) cancels a capture. A
+controller capture first waits until every controller input is released (the press that started it), and the
+menu gets no pad input until the captured input is released. A captured input that already drives another input
+of the same kind asks ("ALREADY IN USE"): Move it here (unbind it elsewhere), Keep both, or Cancel. Every change
+applies immediately and is saved; conflicting cells show a warning mark.
 
 **Mouse in the game's own menus.** P3D reads no mouse (its engine has a pointing device, `gfd_app_pointing_device.c`, but main init switches it off
 and no menu uses it), and every menu is hand-written game code. Mouse support therefore drives the game's own
@@ -386,21 +395,20 @@ drawable: `move@T:X,Y`, `click@T:X,Y`, `rclick@T:X,Y`, `tap@T:X,Y` (a finger), `
 `wheel@T:N`, `leave@T`, `key@T:NAME` (`up`, `down`, `left`, `right`, `enter`, `space`, `escape`, `tab`, `backspace`,
 `q`, `e`). The log shows each step (`[ps4gpu] menu script t=...`); a malformed script exits 2.
 
-iOS shows a native UIKit settings screen instead of this ImGui menu (`ps4_ios_settings.m` in the boot overlay; the
-ImGui menu stays on macOS). The same triggers open it (pause-button long press, two fingers held, F1, L3+R3 held:
-the iOS host detects the chord itself and keeps it from the ImGui menu); Done, a swipe down, Escape, F1 or Circle /
-B close it. While it is shown the game is host-paused (`PS4_HOST_PAUSE_MENU`) and gets neutral input; after it
-closes the pad stays neutral until every button is released. It changes settings through the host path the menu
-uses (`ps4_settings_host_snapshot` / `ps4_settings_apply` in `ps4_settings_menu.m`: the same `ps4gpu_set_*` calls
-as `Commit`, then `on_menu_change` saves config.toml, then `ps4gpu_menu_configure` keeps the menu's copy in step)
-and the menu's host callbacks for Controls, saves and DLC. Settings fixed by an environment variable are shown
-disabled ("Set by ..."). Folders use the setup screen's pickers: the DLC folder is a bookmark (next launch), saves
-are imported by copying into the save folder. A controller moves a cursor over the rows (d-pad / left stick,
-Cross / A activates or cycles, left / right change a value, L1 / R1 jump sections, Circle / B back); a hardware
-keyboard does the same with the arrows, Return, Q / E and Escape. Press-to-bind reads the controller from the main
-thread (`ps4_pad_capture_poll`), since the paused game reads no pad. Development preview without the game, in the
-iOS simulator: `python3 tools/dev/ios_settings_preview.py --output generated/ios/settings-preview` (stubbed host,
-`apps/ios/settings_preview/`).
+iOS uses the same menu (`ps4_settings_menu.m`; it replaced the UIKit settings screen). It lays out in points
+(`ps4gpu_menu_set_pixels_per_point`) clear of the side insets, with rows at least 44 pt tall, and takes touches
+from the iOS host (a finger drags the list). The on-screen controls are hidden while the menu or the quit prompt
+is up (`Ps4GpuMenuHost.input_changed`). What needs UIKit comes as host action rows (`Ps4GpuMenuHost.actions_view`,
+`ps4_ios_settings.m`): System page "Import saves" (the folder picker; saves are copied into the save folder) and
+"Licenses and credits" (with the app version), DLC page "Choose DLC folder" (a bookmark, next launch) and "Use the
+default DLC folder"; the typed folder fields are left out (`no_typed_folders`). While a picker or the licenses page
+is shown over the menu, the menu and the game get no input; after it closes the pad stays neutral until every
+button is released. The game keeps running behind the menu, as on macOS and Linux (the UIKit screen host-paused
+it with `PS4_HOST_PAUSE_MENU`; a pause parks the present thread that draws this menu). iOS has no restart
+handler: instead of "Restart now to apply" the note asks the player to close and reopen the app. The iOS simulator preview
+(`python3 tools/dev/ios_settings_preview.py --output generated/ios/settings-preview`, `apps/ios/settings_preview/`)
+shows the pickers and the licenses page with a stubbed host; the menu's phone and tablet layout is checked with
+`PS4_MENU_FAKE_DEVICE` above.
 
 `PS4_PAD_SCRIPT` (development input for probes) takes logical PS4 buttons (`cross ... r3 touchpad`; they bypass
 the binding table, so menu navigation scripts keep working whatever the bindings) and raw host inputs

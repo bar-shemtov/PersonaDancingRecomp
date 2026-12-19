@@ -80,6 +80,7 @@ struct HostCopy {
     void (*action)(int, void*) = nullptr;
     void* actions_user = nullptr;
     int no_typed_folders = 0;
+    void (*input_changed)(int, void*) = nullptr;
 };
 
 // The last kind of input that reached the menu: the prompt bar draws its glyphs (controller buttons, key
@@ -173,11 +174,23 @@ void CheckVk(vk::Result result) {
     std::abort();
 }
 
+bool InputActive();
+
+// The host learns when the game loses or gets back the input (ps4gpu.h, input_changed).
+void NotifyInputLocked(bool was_active) {
+    const bool active = InputActive();
+    if (active != was_active && g_host.input_changed) {
+        g_host.input_changed(active ? 1 : 0, g_host.user);
+    }
+}
+
 void SetOpenLocked(bool open) {
     if (g_open.load() == open) {
         return;
     }
+    const bool was_active = InputActive();
     g_open = open;
+    NotifyInputLocked(was_active);
     if (!open) {
         g_requested_page = -1;
         g_inner_modal = false;
@@ -200,7 +213,9 @@ void SetQuitPromptLocked(bool open) {
     if (g_quit_prompt.load() == open) {
         return;
     }
+    const bool was_active = InputActive();
     g_quit_prompt = open;
+    NotifyInputLocked(was_active);
     g_events.clear();
     if (open) {
         g_clear_input = true;
@@ -1843,7 +1858,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         case RowKind::Field: {
             const bool editing = g_ui.editing == r.field;
             const char* buffer = r.field == 0 ? g_save_edit : g_dlc_edit;
-            const float x0 = std::max(lx + f.TextW(size, r.label.c_str()) + 30.f, xr - 600.f);
+            const float x0 = std::max(lx + f.TextW(size, r.label.c_str()) + (r.locked ? 58.f : 30.f), xr - 600.f);
             const ImVec2 a = f.P(x0, cy - 19.f), b = f.P(xr, cy + 19.f);
             dl->AddRectFilled(a, b, editing ? Col(PS4_UI_WHITE, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_INK, (focused ? 0.12f : 0.35f) * alpha),
                               f.U(6.f));
@@ -2831,6 +2846,7 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.action = host->action;
     g_host.actions_user = host->actions_user;
     g_host.no_typed_folders = host->no_typed_folders;
+    g_host.input_changed = host->input_changed;
 }
 
 extern "C" void ps4gpu_menu_set_open(int open) {

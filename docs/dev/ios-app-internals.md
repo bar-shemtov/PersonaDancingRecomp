@@ -39,7 +39,7 @@ running. Sources: Apple's tech talk "Prepare your app for iPhone Duo"
   iPad simulator (upright, and with a made-up fold); presses went through the view's touch methods, not
   real fingers. Latency and multi-finger play are unmeasured.
 - Apple documents that the inner display ignores the app's landscape-only orientation setting, so the game
-  can appear in portrait there, letterboxed. The settings screen is a system sheet.
+  can appear in portrait there, letterboxed. The settings menu is drawn over the game, as on macOS.
 - Checked in the iPhone Duo simulator (Xcode 27.1, iOS 27.1) with the settings preview
   (`tools/dev/ios_settings_preview.py`) and the simulator build's setup screen; the game renderer needs Metal 4,
   which the simulator lacks. Seen there: closed in both landscape directions, open flat, and the book posture
@@ -52,7 +52,9 @@ touch and keyboard. The cost of relayout while the hinge moves has not been meas
 
 ## Native screens
 
-Settings, setup, dialogs and launch errors follow [UI design](ui-design.md); the shared parts are in
+Setup, dialogs, launch errors and the settings menu's sheets (folder pickers, licenses: `ps4_ios_settings.m`)
+follow [UI design](ui-design.md); the settings menu itself is the in-game menu every platform uses
+(`runtime/gpu/ps4gpu/menu.cpp`). The shared native parts are in
 `ps4_ui_kit.m` (backdrop, buttons, rows, dialogue box, prompt bar, controller presses). Game and save
 dialogs use `PS4UIDialog` instead of `UIAlertController`, so a controller can answer them. The in-game menu, pause button
 and performance overlay take the same colours through `runtime/gpu/ps4gpu`.
