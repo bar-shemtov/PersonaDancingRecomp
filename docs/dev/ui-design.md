@@ -18,7 +18,18 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 | Linux launcher | Dear ImGui with the SDL3 renderer (`apps/linux-launcher`, shapes in `launcher_theme.h`) | yes |
 | macOS alerts and file panels, iOS file pickers and menus, Linux folder dialogs (portal) | system | stay native |
 
-A Linux (or other) front end takes the same tokens and follows the rules below.
+## Setup and settings
+
+Desktop setup follows **Game → Extras → Build → Play**. On iPhone and iPad the
+third step is **Import** because the Mac has already built the code. Highlight
+the current step, validate the game before moving on and allow skipping extras.
+Show build progress by default and keep the full log behind Show Details.
+
+In CONFIG the game draws PORT with its own cursor, sounds and button legend.
+Use short labels. Reserve extra text for consequences such as replacing saves,
+restart requirements, conflicts and errors. Keep alternate binding gestures
+discoverable. The [function guide](p3d-functions.md) describes the handoff from
+an action row to the desktop or mobile settings page.
 
 ## Colour
 

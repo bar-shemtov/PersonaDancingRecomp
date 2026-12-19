@@ -4,9 +4,10 @@ Experimental developer build of P3D US CUSA12636 01.00 for Linux x86-64. It
 uses the same ahead-of-time translator, [overlay](translator-overlay.md) and
 [hook profile](../../runtime/boot/p3d-cusa12636-hooks.json) as the Apple
 builds. Guest AMD64 state, imports, stack, TLS and address translation stay
-explicit even though the host is also AMD64. There is no package or settings
-screen yet; a developer [launcher](#launcher) builds and starts the game. The
-Apple builds are unchanged.
+explicit even though the host is also AMD64. The [developer launcher](#launcher)
+builds and starts the game. CONFIG → PORT and F1 reach the
+[in-game settings](../user/settings-and-controls.md). A standalone Linux package
+is still pending.
 
 ## Status (2026-12-19)
 
@@ -20,6 +21,7 @@ the player's own extracted folder whose executable matches the pinned SHA-256.
 | Graphics | Passed | Logo, movie and 3D story scenes in an SDL3 Vulkan window, 60 flips/s |
 | Title and first scene | Passed | Scripted Cross presses reach the story's first dialogue |
 | Audio output | Partly verified | The SDL3 PipeWire device consumed 85 s of non-silent mix with no underruns; audibility not yet checked by a person |
+| CONFIG and settings | Scripted input passed | Opened the four PORT pages, confirmed a binding conflict and checked the saved binding and FPS flag |
 | Physical controller, keyboard | Untested | SDL3 gamepad and keyboard mapping is implemented |
 | Song, results, save, relaunch | Untested | Required before calling the port playable |
 | X11 under XWayland, Intel GPU | Untested with the game | Fixture presentation passed on both |
@@ -108,10 +110,13 @@ this checkout's tools. It finds the checkout by walking up from its own
 executable, and puts `build/linux/go/bin` on `PATH` with `GOCACHE` under
 `build/linux` when present.
 
-- Settings: `launcher.json` in the data root (`gameFolder`, `dlcFolder`,
-  `savesFolder`). DLC and save folders chosen here are passed as
-  `PS4_ADDCONT_DIR` and `PS4_SAVEDATA_DIR` and override `config.toml`.
-  Without them the game uses its own settings.
+The launcher build reads the pinned `references/PS4Recomp` revision for the
+shared config parser. Setup follows **Game → Extras → Build → Play**. Show
+Details expands the log.
+
+- The launcher keeps `gameFolder` in `launcher.json`. It presents legacy extras
+  for review once. Saving explicit DLC and save folder choices updates
+  `config.toml`. Leaving a choice blank preserves the in-game setting.
 - Building: `linux_preflight.py --stage translator` first; missing tools show
   the "Build tools needed" screen. Then `linux_build.py --game <folder> --output
   <root>/CUSA12636/app-build/staging --jobs <cores>`. The log goes to

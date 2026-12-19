@@ -1,6 +1,6 @@
 # Start here for development
 
-Reviewed 2026-12-18. This is the current review for [AGENTS.md](../../AGENTS.md).
+Reviewed 2026-12-19. This is the current review for [AGENTS.md](../../AGENTS.md).
 Use it with the [strategy](strategy.md) and the latest merged PR for your area.
 The [historical reviews](../reviews/README.md) record what happened on earlier builds.
 Older commit IDs, paths and Actions runs can predate the current history.
@@ -42,10 +42,11 @@ Older commit IDs, paths and Actions runs can predate the current history.
 | Automation | [CI](testing.md#ci) exercises game-free fixtures and relaxes selected real-time deadlines. [Release](release-process.md) builds and scans the launcher. Neither runs the game. |
 | P5D | Package metadata only. Start with independent plaintext validation and a separate executable profile. Never reuse P3D addresses or claims of compatibility. |
 
-The last changes before this review fixed the iOS graphics build after SDK changes,
-classified paused vblank ticks by game time, and accepted Homebrew rebuild suffixes
-on pinned versions. These changes are included in the source snapshot. The results
-above are historical. Record new runs against their own commits.
+For CONFIG and shared pad/list code, start with the [function guide](p3d-functions.md)
+and [hook index](p3d-hook-index.md). Scripted Linux runs opened all four PORT
+pages and saved a changed binding. Check the new setup flow, page routing and
+return to the game on macOS, iPhone and iPad. Exercise cancellation and existing
+saves with disposable folders. Prior Apple gameplay reports predate these edits.
 
 ## Recommended work, in order
 
