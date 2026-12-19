@@ -112,3 +112,18 @@ of the value and flag stores, and how many rows fit on screen before the list sc
   value (stepper) rows, and a Mac build of this change.
 - Boot (`pkg/runtime/games/p3d/p3d_intro.c`): the boot task's own straight-to-title path (byte
   `0x916ed8`, state 2 of `0x21d9a0`) skips the logos and the opening movie when `skipIntro` is on.
+
+## 7. PORT and the settings pages
+
+The current tab is **PORT**. The game draws the three quick flags and four action
+rows. An action reuses the game's selection, Cross prompt and sound, then opens
+the corresponding host page for Display, System and saves, DLC or Custom controls.
+This keeps binding capture, conflict handling, file pickers and restart checks in
+their existing providers. The alternative Metal compute backend has no settings
+provider and exposes only the flags.
+
+The game still commits pending flags on OK. Host pages save independently.
+Only a change to the same effective flag replaces its pending value. PORT suppresses
+the previous row's help text and keeps the normal OK help. Numeric rows still
+need a verified value-store implementation. See the [function guide](../dev/p3d-functions.md)
+for the flow and the [index](../dev/p3d-hook-index.md) for all current sites.

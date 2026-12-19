@@ -24,6 +24,16 @@ python3 tools/refresh_boot_overlay.py --check   # the patch must reproduce the w
 patch. `go.mod` (use the required Go toolchain without lowering its version) and `pkg/disasm/boot_bounds_test.go` (copied from
 `tests/runtime/jump_bounds_test.go` by `tools/full_boot_build.py`) are excluded.
 
+Regenerate the [hook index](p3d-hook-index.md) after changing the profile, overlay
+or direct hook calls in C fixtures. The tool checks for one host definition per hook
+and requires a subsystem group. It works without game files. The
+[function guide](p3d-functions.md) explains how to choose and verify a site.
+
+```sh
+python3 tools/dev/p3d_hook_index.py
+python3 tools/dev/p3d_hook_index.py --check
+```
+
 ## Rules
 
 - A hook only applies when the executable hash and the recorded instruction text match; a mismatch
