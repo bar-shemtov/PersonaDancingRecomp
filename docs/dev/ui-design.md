@@ -15,7 +15,8 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 | In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`menu.cpp`, `menu_theme.h` in `runtime/gpu/ps4gpu`) | yes |
 | Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | yes (`INK` panel, white text) |
 | macOS launcher | SwiftUI (`apps/macos-launcher`, shapes in `LauncherTheme.swift`) | yes |
-| macOS alerts and file panels, iOS file pickers and menus | system | stay native |
+| Linux launcher | Dear ImGui with the SDL3 renderer (`apps/linux-launcher`, shapes in `launcher_theme.h`) | yes |
+| macOS alerts and file panels, iOS file pickers and menus, Linux folder dialogs (portal) | system | stay native |
 
 A Linux (or other) front end takes the same tokens and follows the rules below.
 
@@ -83,6 +84,9 @@ pairs in use and that this table matches the header.
   amber (the Return key's action) or white with blue text; keyboard focus is the system's focus ring.
   `tools/dev/launcher_preview.py --output generated/macos/launcher-preview` renders every step to PNG
   files without showing a window, building or running anything.
+- **Linux launcher**: the same steps and boxes as the macOS launcher. Buttons are at least 48 pt high, the
+  amber one answers Return, and keyboard or controller focus is the amber outline of the in-game menu.
+  `persona-dancing-launcher --preview DIR` renders every step to PNG files the same way.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.

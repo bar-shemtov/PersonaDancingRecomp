@@ -1626,6 +1626,18 @@ extern "C" void ps4gpu_menu_note_fullscreen(int on) {
     g_host.settings.fullscreen = on ? 1 : 0;
 }
 
+extern "C" int ps4gpu_menu_settings(Ps4GpuMenuSettings* out) {
+    std::scoped_lock lk{g_mutex};
+    if (!g_host.attached || !out) return -1;
+    *out = g_host.settings;
+    return 0;
+}
+
+extern "C" void ps4gpu_menu_update_settings(const Ps4GpuMenuSettings* settings) {
+    std::scoped_lock lk{g_mutex};
+    if (g_host.attached && settings) g_host.settings = *settings;
+}
+
 extern "C" int ps4gpu_menu_is_open(void) {
     return InputActive() ? 1 : 0;
 }

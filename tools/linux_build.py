@@ -3,12 +3,17 @@
 
   python3 tools/linux_build.py --smoke --output build/linux/smoke
   python3 tools/linux_build.py --game /path/to/CUSA12636 --output generated/p3d/linux
+  python3 tools/linux_build.py --game /path/to/CUSA12636 --check
 
 Use a fresh output directory and an explicit local Go toolchain. Requires the pinned
 PS4Recomp checkout (tests/linux/runtime_test.py --fetch). The game path is experimental.
 It checks the version and profile instructions, then links the SDL3 window, shadPS4 GPU
 library, audio, input and dialogs (tools/linux_runtime.py). Unavailable services stop
 execution with a diagnostic if reached. See docs/dev/linux-port.md for the dependencies.
+
+The output may also be a new folder under the player data root ($XDG_DATA_HOME/PS4Recomp, else
+~/.local/share/PS4Recomp), where apps/linux-launcher builds. Lines starting with "==> stage" name
+the current step for the launcher. --check only validates the game folder and prints one JSON line.
 """
 import argparse
 import hashlib
@@ -20,13 +25,33 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 import bootstrap
 import linux_runtime
-from full_boot_build import DEFAULT_HOOKS, prepare_game
+from full_boot_build import DEFAULT_HOOKS, intake, prepare_game
 from linux_preflight import c_compiler
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def data_root():
+    """The player data root of the Linux game (runtime/boot/p3d-boot.patch, docs/dev/linux-port.md)."""
+    xdg = os.environ.get("XDG_DATA_HOME", "")
+    return Path(xdg if xdg.startswith("/") else Path.home() / ".local/share") / "PS4Recomp"
+
+
+def stage(name, message):
+    print(f"==> stage {name}: {message}", flush=True)
+
+
+def check_game(game):
+    """One JSON line describing a usable game folder; ValueError otherwise. Writes only a temporary file."""
+    with tempfile.TemporaryDirectory() as temporary:
+        _, record = prepare_game(game, Path(temporary), DEFAULT_HOOKS)
+    sfo = intake.parse_sfo((game / "sce_sys/param.sfo").read_bytes())
+    print(json.dumps({"title": sfo.get("TITLE", ""), "title_id": record["title_id"],
+                      "app_ver": record["app_ver"], "elf_sha256": record["elf_sha256"]}), flush=True)
 
 
 def digest(path):
@@ -73,20 +98,24 @@ def build_cpu(work, compiler, guest, profile=None, game=None, opt="2", jobs=4):
     command = ["./ps4-recomp", "-compile=false", "-linux-cpu", str(ROOT / "runtime/linux"),
                "-opt", opt, "-out", str(out), "-elf", str(guest)]
     if profile:
-        command.extend(["-check-hooks", str(profile)])
+        # A game build links the host side of every hook; other builds only verify the sites.
+        command.extend(["-hooks" if game else "-check-hooks", str(profile)])
     if game:
         command.extend(["-app-dir", str(game)])
+    stage("translate", "Translating the game code")
     print(shlex.join(command), flush=True)
     subprocess.run(command, cwd=work, check=True)
     if game:
         # Add the window, GPU, audio, input and remaining game services.
         graph = (out / "build.ninja").read_text()
         (out / "base.ninja").write_text(graph)
+        stage("configure", "Configuring the graphics, audio and input services")
         linux_runtime.configure(out, graph)
     # Preserve CC arguments and quoting when Ninja invokes the compiler via sh.
     wrapper = out / "cc-linux"
     wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(compiler) + ' "$@"\n')
     wrapper.chmod(0o700)
+    stage("compile", "Compiling and linking")
     subprocess.run(["ninja", "-C", out, "-j", str(jobs)], env=dict(os.environ, CC="./cc-linux"), check=True)
     return out
 
@@ -96,18 +125,29 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--game", type=Path)
     source.add_argument("--smoke", action="store_true")
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--check", action="store_true", help="only validate the --game folder")
     parser.add_argument("--opt", choices=("0", "1", "2", "3", "s"), default="2")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     if sys.platform != "linux" or os.uname().machine != "x86_64" or args.jobs < 1:
         parser.error("requires Linux x86-64 and a positive job count")
+    if args.check:
+        if not args.game:
+            parser.error("--check needs --game")
+        try:
+            check_game(args.game.resolve())
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"{error}\n")
+        return
+    if not args.output:
+        parser.error("--output is required")
     compiler, detail = c_compiler()
     if not compiler:
         parser.error(detail)
     work = args.output.resolve()
-    if not any(root in work.parents for root in (ROOT / "build", ROOT / "generated")):
-        parser.error("choose a new output directory under build/ or generated/")
+    if not any(root in work.parents for root in (ROOT / "build", ROOT / "generated", data_root().resolve())):
+        parser.error(f"choose a new output directory under build/, generated/ or {data_root()}")
     game = args.game.resolve() if args.game else None
     if game and game in work.parents:
         parser.error("keep the output outside the game folder")
@@ -115,9 +155,11 @@ def main():
         work.mkdir(parents=True, exist_ok=False)
         profile = DEFAULT_HOOKS if game else None
         if game:
+            stage("prepare", "Preparing the executable")
             guest, _ = prepare_game(game, work / "input", profile)
         else:
             guest = assemble(work, compiler, "start_guest")
+        stage("translator", "Building the translator")
         record = build_translator(work)
         record.update(elf_sha256=digest(guest), profile_sha256=digest(profile) if profile else None,
                       compiler=compiler, opt=args.opt, target="linux-amd64-cpu")

@@ -370,6 +370,11 @@ void ps4gpu_menu_set_restart_handler(void (*restart)(void));
 /* Host, any thread: native full screen changed outside the menu (green button, Ctrl-Cmd-F). The Display page
  * shows the new state, so a later change from the menu starts from it. */
 void ps4gpu_menu_note_fullscreen(int on);
+/* Host, any thread: the menu's copy of the settings. Returns 0, or -1 before ps4gpu_menu_configure. */
+int ps4gpu_menu_settings(Ps4GpuMenuSettings *out);
+/* Host, any thread: settings changed outside the menu (the game's own settings screen). The menu shows them,
+ * so a later change from the menu starts from them. Ignored before ps4gpu_menu_configure. */
+void ps4gpu_menu_update_settings(const Ps4GpuMenuSettings *settings);
 /* 1 while the settings menu or the quit prompt owns the input (the game gets neutral pad input). */
 int ps4gpu_menu_is_open(void);
 

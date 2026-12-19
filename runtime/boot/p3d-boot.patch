@@ -9,7 +9,7 @@ License: GPL-2.0 (PS4Recomp's LICENSE; most patched files carry no "or later" gr
   GPL-2.0-only and so compatible with it.
 
 diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
-index 10fb45a..36a0dd2 100644
+index 10fb45a..ebe52a6 100644
 --- a/pkg/cli/cli.go
 +++ b/pkg/cli/cli.go
 @@ -3,6 +3,8 @@ package cli
@@ -90,8 +90,8 @@ index 10fb45a..36a0dd2 100644
 +		return nil, fmt.Errorf("-check-hooks requires -linux-cpu")
 +	}
 +	if cfg.LinuxCPU != "" {
-+		if cfg.HooksPath != "" {
-+			return nil, fmt.Errorf("Linux CPU builds cannot link host UI hooks. Use -check-hooks to verify sites only")
++		if cfg.HooksPath != "" && cfg.CheckHooks != "" {
++			return nil, fmt.Errorf("use -hooks or -check-hooks, not both")
 +		}
 +		if cfg.Compile || cfg.Run || cfg.Asan || cfg.CopyResources {
 +			return nil, fmt.Errorf("-linux-cpu requires -compile=false and does not support -run, -asan or -copy-resources")
@@ -105,7 +105,7 @@ index 10fb45a..36a0dd2 100644
  	// Auto-detect AppDir (directory containing game files/assets if omitted)
  	if cfg.AppDir == "" && cfg.ElfPath != "" {
  		elfDir := filepath.Dir(cfg.ElfPath)
-@@ -376,11 +406,40 @@ func Execute(args []string) error {
+@@ -376,11 +406,44 @@ func Execute(args []string) error {
  	em.ChunkSize = cfg.ChunkSize
  	em.Funcs = funcs
  	em.HLE = hle
@@ -140,13 +140,17 @@ index 10fb45a..36a0dd2 100644
 +			fmt.Printf("             Verified site %s at 0x%x (%s), %d matches\n", h.Function, h.Address, h.Expect, h.Emitted)
 +			continue
 +		}
++		if h.Kind == emitter.HookReplace {
++			fmt.Printf("             Replacement %s for the function at 0x%x (%s)\n", h.Function, h.Address, h.Expect)
++			continue
++		}
 +		fmt.Printf("             Instruction hook %s before 0x%x (%s), %d cop%s\n", h.Function, h.Address, h.Expect,
 +			h.Emitted, map[bool]string{true: "y", false: "ies"}[h.Emitted == 1])
 +	}
  	hlePath := filepath.Join(cfg.OutDir, "hle_report.txt")
  	if err := hle.WriteFile(hlePath); err != nil {
  		return fmt.Errorf("failed to write HLE report: %w", err)
-@@ -388,6 +447,9 @@ func Execute(args []string) error {
+@@ -388,6 +451,9 @@ func Execute(args []string) error {
  	fmt.Print(hle.SyscallSummary())
  	fmt.Printf("             Wrote %s\n", hlePath)
  
@@ -156,7 +160,7 @@ index 10fb45a..36a0dd2 100644
  	if cfg.AppDir != "" {
  		srcAssets := filepath.Join(cfg.AppDir, "assets")
  		dstAssets := filepath.Join(cfg.OutDir, "assets")
-@@ -517,7 +579,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+@@ -517,7 +583,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	if runtime.GOOS == "darwin" {
  		ldflags = append(ldflags, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -166,7 +170,7 @@ index 10fb45a..36a0dd2 100644
  	} else {
  		ldflags = append(ldflags, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -707,7 +770,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
+@@ -707,7 +774,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
  	}
  	if runtime.GOOS == "darwin" {
  		linkArgs = append(linkArgs, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -176,7 +180,7 @@ index 10fb45a..36a0dd2 100644
  	} else {
  		linkArgs = append(linkArgs, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -1184,4 +1248,3 @@ func findMinimp3() string {
+@@ -1184,4 +1252,3 @@ func findMinimp3() string {
  	}
  	return ""
  }
@@ -2722,7 +2726,7 @@ index fe23366..3525d3c 100644
  }
 -
 diff --git a/pkg/emitter/c_emitter.go b/pkg/emitter/c_emitter.go
-index 9d7028b..9cb5e1c 100644
+index 9d7028b..555e7ed 100644
 --- a/pkg/emitter/c_emitter.go
 +++ b/pkg/emitter/c_emitter.go
 @@ -44,10 +44,13 @@ type CEmitter struct {
@@ -2743,11 +2747,42 @@ index 9d7028b..9cb5e1c 100644
  }
  
  // NewCEmitter creates a new C emitter.
-@@ -592,6 +595,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+@@ -517,7 +520,29 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+ 		return nil
+ 	}
+ 
+-	if _, err := fmt.Fprintf(w, "// Function %s at 0x%x\nvoid fn_0x%x(GuestContext *__restrict__ ctx) {\n", fn.Name, addr, addr); err != nil {
++	name := fmt.Sprintf("fn_0x%x", addr)
++	if hook := e.Hooks[addr]; hook != nil && hook.Kind == HookReplace && !e.VerifyHooksOnly {
++		entry := fn.Blocks[addr]
++		if entry == nil || len(entry.Insts) == 0 {
++			return fmt.Errorf("replacement %s at 0x%x: no entry block", hook.Function, addr)
++		}
++		others := 0
++		for _, blockAddr := range fn.BlockOrder {
++			if sym, ok := e.elf.SymbolByAddr[blockAddr]; ok && blockAddr != addr && sym.Name != "" {
++				others++
++			}
++		}
++		wrapper, err := replacementWrapper(hook, entry.Insts[0].Inst, others)
++		if err != nil {
++			return err
++		}
++		if _, err := w.WriteString(wrapper); err != nil {
++			return err
++		}
++		hook.Emitted++
++		name = "orig_" + name
++	}
++	if _, err := fmt.Fprintf(w, "// Function %s at 0x%x\nvoid %s(GuestContext *__restrict__ ctx) {\n", fn.Name, addr, name); err != nil {
+ 		return err
+ 	}
+ 
+@@ -592,6 +617,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
  		}
  		for _, inst := range block.Insts {
  			nextPC := inst.Address + uint64(inst.Inst.Len)
-+			if hook := e.Hooks[inst.Address]; hook != nil {
++			if hook := e.Hooks[inst.Address]; hook != nil && (hook.Kind != HookReplace || e.VerifyHooksOnly) {
 +				line, err := hookLine(hook, inst.Inst, inst.Address)
 +				if err != nil {
 +					return err
@@ -2763,7 +2798,7 @@ index 9d7028b..9cb5e1c 100644
  			lines, err := e.lifter.LiftInstructionToBuf(inst, nextPC, fn, e.linesBuf[:0])
  			if err != nil {
  				if _, err := fmt.Fprintf(w, "    /* 0x%x: %s [UNSUPPORTED: %v] */\n", inst.Address, inst.Inst.String(), err); err != nil {
-@@ -923,10 +939,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
+@@ -923,10 +961,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
  
  	content := fmt.Sprintf(`#include "recomp_runtime.h"
  #include "ps4_vfs.h"
@@ -2780,7 +2815,7 @@ index 9d7028b..9cb5e1c 100644
      setvbuf(stdout, NULL, _IONBF, 0);
      setvbuf(stderr, NULL, _IONBF, 0);
      printf("[ps4-recomp] Initializing runtime...\n");
-@@ -966,6 +987,16 @@ int main(int argc, char **argv) {
+@@ -966,6 +1009,16 @@ int main(int argc, char **argv) {
      recomp_free_runtime(ctx);
      return 0;
  }
@@ -2799,10 +2834,10 @@ index 9d7028b..9cb5e1c 100644
  	return writeFileIfChanged(path, []byte(content))
 diff --git a/pkg/emitter/hooks.go b/pkg/emitter/hooks.go
 new file mode 100644
-index 0000000..594c30d
+index 0000000..5220065
 --- /dev/null
 +++ b/pkg/emitter/hooks.go
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,147 @@
 +package emitter
 +
 +import (
@@ -2822,8 +2857,15 @@ index 0000000..594c30d
 +// names the instruction it expects, so a hook never lands on a different build or address.
 +// The host function receives the guest context with all earlier instructions applied and may
 +// change guest registers and memory before the hooked instruction runs.
++//
++// A hook of kind "replace" instead replaces a whole translated function (UnleashedRecomp's
++// PPC_FUNC / __imp__ model): the translated body is emitted as orig_fn_0xADDR, and fn_0xADDR,
++// which every call and dispatch reaches, calls the host function. The host function may call
++// orig_fn_0xADDR(ctx) to run the game's code; one that answers by itself returns like the guest's
++// ret (ctx->rsp += 8, the caller pushed the return address). Expect pins the first instruction.
 +type InstructionHook struct {
 +	Address  uint64
++	Kind     string // "" (an instruction hook) or "replace"
 +	Function string // C identifier: void Function(GuestContext *ctx)
 +	Expect   string // the instruction in x86asm Intel syntax; emission fails on a mismatch
 +	Reason   string
@@ -2831,6 +2873,7 @@ index 0000000..594c30d
 +}
 +
 +type hookFileEntry struct {
++	Kind     string `json:"kind,omitempty"`
 +	Address  string `json:"address"`
 +	Function string `json:"function"`
 +	Expect   string `json:"expect"`
@@ -2868,13 +2911,16 @@ index 0000000..594c30d
 +		if !cIdentifier.MatchString(h.Function) {
 +			return nil, fmt.Errorf("hook %d: function %q is not a C identifier", i, h.Function)
 +		}
++		if h.Kind != "" && h.Kind != HookReplace {
++			return nil, fmt.Errorf("hook %d at 0x%x: unknown kind %q", i, addr, h.Kind)
++		}
 +		if h.Expect == "" {
 +			return nil, fmt.Errorf("hook %d at 0x%x: no expected instruction", i, addr)
 +		}
 +		if _, dup := hooks[addr]; dup {
 +			return nil, fmt.Errorf("hook %d: second hook at 0x%x", i, addr)
 +		}
-+		hooks[addr] = &InstructionHook{Address: addr, Function: h.Function, Expect: h.Expect, Reason: h.Reason}
++		hooks[addr] = &InstructionHook{Address: addr, Kind: h.Kind, Function: h.Function, Expect: h.Expect, Reason: h.Reason}
 +	}
 +	return hooks, nil
 +}
@@ -2892,6 +2938,26 @@ index 0000000..594c30d
 +	return hooks, nil
 +}
 +
++// HookReplace is the kind of a whole-function replacement hook.
++const HookReplace = "replace"
++
++// replacementWrapper returns fn_0xADDR for a replaced function, or an error when the function's
++// first instruction is not the expected one or the function has other entry points that the
++// replacement would bypass.
++func replacementWrapper(hook *InstructionHook, first x86asm.Inst, entryBlocks int) (string, error) {
++	got := x86asm.IntelSyntax(first, hook.Address, nil)
++	if got != hook.Expect {
++		return "", fmt.Errorf("replacement %s at 0x%x: expected first instruction %q, found %q", hook.Function, hook.Address, hook.Expect, got)
++	}
++	if entryBlocks > 0 {
++		return "", fmt.Errorf("replacement %s at 0x%x: the function has %d other entry points", hook.Function, hook.Address, entryBlocks)
++	}
++	return fmt.Sprintf("// Function at 0x%x replaced by host %s (hooks profile); the game's code is orig_fn_0x%x\n"+
++		"void orig_fn_0x%x(GuestContext *__restrict__ ctx);\n"+
++		"void fn_0x%x(GuestContext *__restrict__ ctx) {\n    extern void %s(GuestContext *ctx);\n    %s(ctx);\n}\n\n",
++		hook.Address, hook.Function, hook.Address, hook.Address, hook.Address, hook.Function, hook.Function), nil
++}
++
 +// hookLine returns the C statement for a hook before inst, or an error when the instruction at
 +// the hook address is not the expected one.
 +func hookLine(hook *InstructionHook, inst x86asm.Inst, pc uint64) (string, error) {
@@ -2904,7 +2970,8 @@ index 0000000..594c30d
 +}
 +
 +// CheckHooksEmitted fails when a hook address was never emitted (not an instruction start in
-+// any translated function, or inside a function forwarded to a host shim).
++// any translated function, or inside a function forwarded to a host shim; for a replacement,
++// not the entry of a translated function).
 +func (e *CEmitter) CheckHooksEmitted() error {
 +	var missing []string
 +	for _, h := range e.Hooks {
@@ -2920,10 +2987,10 @@ index 0000000..594c30d
 +}
 diff --git a/pkg/emitter/hooks_test.go b/pkg/emitter/hooks_test.go
 new file mode 100644
-index 0000000..b45d7fc
+index 0000000..5e9e373
 --- /dev/null
 +++ b/pkg/emitter/hooks_test.go
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,109 @@
 +package emitter
 +
 +import (
@@ -2996,6 +3063,41 @@ index 0000000..b45d7fc
 +	e.Hooks[0x2000].Emitted = 2
 +	if err := e.CheckHooksEmitted(); err != nil {
 +		t.Fatalf("all emitted: %v", err)
++	}
++}
++
++func TestReplacementHooks(t *testing.T) {
++	file := `{"executable_sha256": "` + testSHA + `", "hooks": [
++		{"kind": "replace", "address": "0x2000", "function": "my_menu", "expect": "push rbp", "reason": "test"}]}`
++	hooks, err := ParseInstructionHooks([]byte(file), testSHA)
++	if err != nil {
++		t.Fatalf("replacement file: %v", err)
++	}
++	h := hooks[0x2000]
++	if h == nil || h.Kind != HookReplace {
++		t.Fatalf("parsed replacement = %+v", h)
++	}
++	if _, err := ParseInstructionHooks([]byte(strings.Replace(file, `"replace"`, `"wrap"`, 1)), testSHA); err == nil {
++		t.Fatal("unknown kind accepted")
++	}
++	// 55: push rbp; 53: push rbx (synthetic encodings, not game bytes).
++	push, _ := x86asm.Decode([]byte{0x55}, 64)
++	wrapper, err := replacementWrapper(h, push, 0)
++	if err != nil {
++		t.Fatalf("matching entry: %v", err)
++	}
++	for _, want := range []string{"void orig_fn_0x2000(GuestContext *__restrict__ ctx);",
++		"void fn_0x2000(GuestContext *__restrict__ ctx) {", "extern void my_menu(GuestContext *ctx);", "my_menu(ctx);"} {
++		if !strings.Contains(wrapper, want) {
++			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
++		}
++	}
++	other, _ := x86asm.Decode([]byte{0x53}, 64)
++	if _, err := replacementWrapper(h, other, 0); err == nil || !strings.Contains(err.Error(), "found \"push rbx\"") {
++		t.Errorf("wrong first instruction accepted: %v", err)
++	}
++	if _, err := replacementWrapper(h, push, 2); err == nil || !strings.Contains(err.Error(), "other entry points") {
++		t.Errorf("function with other entry points accepted: %v", err)
 +	}
 +}
 diff --git a/pkg/emitter/shim_test.go b/pkg/emitter/shim_test.go
@@ -6444,10 +6546,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..945b55b
+index 0000000..cf51945
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1025 @@
+@@ -0,0 +1,1029 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -6479,6 +6581,7 @@ index 0000000..945b55b
 +
 +static const SettingDesc kSettings[] = {
 +    {"system", "isPS4Pro", PS4_SETTING_IS_PS4_PRO, offsetof(Ps4Settings, is_ps4_pro), 1},
++    {"system", "skipIntro", PS4_SETTING_SKIP_INTRO, offsetof(Ps4Settings, skip_intro), 1},
 +    {"display", "showFpsCounter", PS4_SETTING_SHOW_FPS_COUNTER, offsetof(Ps4Settings, show_fps_counter), 1},
 +    {"display", "metalHud", PS4_SETTING_METAL_HUD, offsetof(Ps4Settings, metal_hud), 1},
 +    {"display", "frameRateCap", PS4_SETTING_FRAME_RATE_CAP, offsetof(Ps4Settings, frame_rate_cap), 0},
@@ -6558,6 +6661,7 @@ index 0000000..945b55b
 +
 +void ps4_config_defaults(Ps4Settings *s) {
 +    s->is_ps4_pro = 0;
++    s->skip_intro = 0;
 +    s->show_fps_counter = 0;
 +    s->metal_hud = 0; // players start without Apple's developer HUD; a saved value is kept
 +    s->frame_rate_cap = 60;
@@ -7007,6 +7111,8 @@ index 0000000..945b55b
 +           "[system]\n"
 +           "# PS4 Pro (Neo) mode reported to the game; applies at next launch.\n"
 +           "isPS4Pro = %s\n"
++           "# Skip the publisher logos and the opening movie on the way to the title screen; next launch.\n"
++           "skipIntro = %s\n"
 +           "\n"
 +           "[display]\n"
 +           "# Project performance overlay (present rate, frame time).\n"
@@ -7022,7 +7128,7 @@ index 0000000..945b55b
 +           "fullscreen = %s\n"
 +           "# Window content height (16:9): 0 = the default size, else 360..4320 in multiples of 9.\n"
 +           "windowHeight = %d\n",
-+           s->is_ps4_pro ? "true" : "false", s->show_fps_counter ? "true" : "false",
++           s->is_ps4_pro ? "true" : "false", s->skip_intro ? "true" : "false", s->show_fps_counter ? "true" : "false",
 +           s->metal_hud ? "true" : "false", s->frame_rate_cap, s->render_height,
 +           s->fullscreen ? "true" : "false", s->window_height);
 +    append(buf, buf_size, &used,
@@ -7475,10 +7581,10 @@ index 0000000..945b55b
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..010f872
+index 0000000..92626b8
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,205 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -7488,6 +7594,9 @@ index 0000000..010f872
 +//
 +// Precedence (lowest first): built-in defaults, the config file, environment variables.
 +//   [system]  isPS4Pro       = false   PS4_NEO_MODE=0|1            applies at next launch
++//   [system]  skipIntro      = false   (no environment override)  next launch
++//             Skip the publisher logos and the opening movie on the way to the title screen
++//             (games/p3d/p3d_intro.c; the opening still plays from the title screen when idle).
 +//   [display] showFpsCounter = false   PS4_PERF_OVERLAY=0|1        live
 +//   [display] metalHud       = false   PS4_METAL_HUD=0|1, or an    live once enabled at launch
 +//                                      explicit MTL_HUD_ENABLED
@@ -7570,6 +7679,7 @@ index 0000000..010f872
 +    int pause_button;     // PS4_PAUSE_BUTTON_AUTO (default), _ON or _OFF ([display] pauseButton, live)
 +    int touch_controls;   // PS4_TOUCH_CONTROLS_* ([display] touchControls, iOS, live)
 +    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, iOS, live)
++    int skip_intro;       // 0/1: [system] skipIntro, skip the logos and the opening movie (next launch)
 +} Ps4Settings;
 +
 +// ps4_ios_touch_pad.h: automatic shows the on-screen controls when no game controller is connected.
@@ -7600,6 +7710,7 @@ index 0000000..010f872
 +    PS4_SETTING_SHARPNESS = 1u << 17,
 +    PS4_SETTING_ANISOTROPY = 1u << 18,
 +    PS4_SETTING_ANTI_ALIASING = 1u << 19,
++    PS4_SETTING_SKIP_INTRO = 1u << 20,
 +};
 +#define PS4_SETTING_COUNT 9
 +#define PS4_RENDER_HEIGHT_MIN 540
@@ -9876,7 +9987,7 @@ index 0000000..b9b5795
 +
 +#endif
 diff --git a/pkg/runtime/core/recomp_context.h b/pkg/runtime/core/recomp_context.h
-index caf2567..0a8b8d7 100644
+index caf2567..7113832 100644
 --- a/pkg/runtime/core/recomp_context.h
 +++ b/pkg/runtime/core/recomp_context.h
 @@ -3,6 +3,9 @@
@@ -9899,7 +10010,63 @@ index caf2567..0a8b8d7 100644
    uint64_t heap_ptr;
  
    // Guest virtual memory extent manager
-@@ -183,6 +189,8 @@ static inline uint8_t compute_parity(uint8_t val) {
+@@ -121,7 +127,55 @@ typedef struct GuestContext {
+     return;                                                                    \
+   } while (0)
+ 
++#ifdef PS4_LINUX_CPU
++// Linux errno values above 34 (and EAGAIN) differ from the FreeBSD values the guest
++// expects; Darwin shares FreeBSD's. Unknown values pass through unchanged.
++static inline int ps4_guest_errno_from_linux(int err) {
++  switch (err) {
++  case 11: return 35;  // EAGAIN
++  case 35: return 11;  // EDEADLK
++  case 36: return 63;  // ENAMETOOLONG
++  case 37: return 77;  // ENOLCK
++  case 38: return 78;  // ENOSYS
++  case 39: return 66;  // ENOTEMPTY
++  case 40: return 62;  // ELOOP
++  case 61: return 87;  // ENODATA -> ENOATTR
++  case 62: return 60;  // ETIME -> ETIMEDOUT
++  case 75: return 84;  // EOVERFLOW
++  case 84: return 86;  // EILSEQ
++  case 88: return 38;  // ENOTSOCK
++  case 89: return 39;  // EDESTADDRREQ
++  case 90: return 40;  // EMSGSIZE
++  case 91: return 41;  // EPROTOTYPE
++  case 92: return 42;  // ENOPROTOOPT
++  case 93: return 43;  // EPROTONOSUPPORT
++  case 95: return 45;  // EOPNOTSUPP
++  case 97: return 47;  // EAFNOSUPPORT
++  case 98: return 48;  // EADDRINUSE
++  case 99: return 49;  // EADDRNOTAVAIL
++  case 100: return 50; // ENETDOWN
++  case 101: return 51; // ENETUNREACH
++  case 103: return 53; // ECONNABORTED
++  case 104: return 54; // ECONNRESET
++  case 105: return 55; // ENOBUFS
++  case 106: return 56; // EISCONN
++  case 107: return 57; // ENOTCONN
++  case 110: return 60; // ETIMEDOUT
++  case 111: return 61; // ECONNREFUSED
++  case 113: return 65; // EHOSTUNREACH
++  case 114: return 37; // EALREADY
++  case 115: return 36; // EINPROGRESS
++  case 122: return 69; // EDQUOT
++  case 125: return 85; // ECANCELED
++  default: return err;
++  }
++}
++#endif
++
+ static inline void set_guest_errno(GuestContext *ctx, int err) {
++#ifdef PS4_LINUX_CPU
++  err = ps4_guest_errno_from_linux(err);
++#endif
+   if (ctx && ctx->fs_base) {
+     *(int *)(ctx->mem_base + ctx->fs_base + 0x100ULL) = err;
+   }
+@@ -183,6 +237,8 @@ static inline uint8_t compute_parity(uint8_t val) {
  // 64-bit flag setters
  static inline void set_flags_add_u64(GuestContext *ctx, uint64_t a, uint64_t b,
                                       uint64_t res) {
@@ -9908,7 +10075,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
-@@ -191,6 +199,8 @@ static inline void set_flags_add_u64(GuestContext *ctx, uint64_t a, uint64_t b,
+@@ -191,6 +247,8 @@ static inline void set_flags_add_u64(GuestContext *ctx, uint64_t a, uint64_t b,
  
  static inline void set_flags_sub_u64(GuestContext *ctx, uint64_t a, uint64_t b,
                                       uint64_t res) {
@@ -9917,7 +10084,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
-@@ -198,6 +208,8 @@ static inline void set_flags_sub_u64(GuestContext *ctx, uint64_t a, uint64_t b,
+@@ -198,6 +256,8 @@ static inline void set_flags_sub_u64(GuestContext *ctx, uint64_t a, uint64_t b,
  }
  
  static inline void set_flags_logic_u64(GuestContext *ctx, uint64_t res) {
@@ -9926,7 +10093,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -206,7 +218,8 @@ static inline void set_flags_logic_u64(GuestContext *ctx, uint64_t res) {
+@@ -206,7 +266,8 @@ static inline void set_flags_logic_u64(GuestContext *ctx, uint64_t res) {
  
  static inline void set_flags_inc_u64(GuestContext *ctx, uint64_t a,
                                       uint64_t res) {
@@ -9936,7 +10103,7 @@ index caf2567..0a8b8d7 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
    ctx->of = (res == 0x8000000000000000ULL);
-@@ -214,7 +227,8 @@ static inline void set_flags_inc_u64(GuestContext *ctx, uint64_t a,
+@@ -214,7 +275,8 @@ static inline void set_flags_inc_u64(GuestContext *ctx, uint64_t a,
  
  static inline void set_flags_dec_u64(GuestContext *ctx, uint64_t a,
                                       uint64_t res) {
@@ -9946,7 +10113,7 @@ index caf2567..0a8b8d7 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
    ctx->of = (a == 0x8000000000000000ULL);
-@@ -223,6 +237,8 @@ static inline void set_flags_dec_u64(GuestContext *ctx, uint64_t a,
+@@ -223,6 +285,8 @@ static inline void set_flags_dec_u64(GuestContext *ctx, uint64_t a,
  // 32-bit flag setters
  static inline void set_flags_add_u32(GuestContext *ctx, uint32_t a, uint32_t b,
                                       uint32_t res) {
@@ -9955,7 +10122,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
-@@ -231,6 +247,8 @@ static inline void set_flags_add_u32(GuestContext *ctx, uint32_t a, uint32_t b,
+@@ -231,6 +295,8 @@ static inline void set_flags_add_u32(GuestContext *ctx, uint32_t a, uint32_t b,
  
  static inline void set_flags_sub_u32(GuestContext *ctx, uint32_t a, uint32_t b,
                                       uint32_t res) {
@@ -9964,7 +10131,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
-@@ -238,6 +256,8 @@ static inline void set_flags_sub_u32(GuestContext *ctx, uint32_t a, uint32_t b,
+@@ -238,6 +304,8 @@ static inline void set_flags_sub_u32(GuestContext *ctx, uint32_t a, uint32_t b,
  }
  
  static inline void set_flags_logic_u32(GuestContext *ctx, uint32_t res) {
@@ -9973,7 +10140,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -246,7 +266,8 @@ static inline void set_flags_logic_u32(GuestContext *ctx, uint32_t res) {
+@@ -246,7 +314,8 @@ static inline void set_flags_logic_u32(GuestContext *ctx, uint32_t res) {
  
  static inline void set_flags_inc_u32(GuestContext *ctx, uint32_t a,
                                       uint32_t res) {
@@ -9983,7 +10150,7 @@ index caf2567..0a8b8d7 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
    ctx->of = (res == 0x80000000U);
-@@ -254,6 +275,8 @@ static inline void set_flags_inc_u32(GuestContext *ctx, uint32_t a,
+@@ -254,6 +323,8 @@ static inline void set_flags_inc_u32(GuestContext *ctx, uint32_t a,
  
  static inline void set_flags_dec_u32(GuestContext *ctx, uint32_t a,
                                       uint32_t res) {
@@ -9992,7 +10159,7 @@ index caf2567..0a8b8d7 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
    ctx->of = (a == 0x80000000U);
-@@ -262,6 +285,8 @@ static inline void set_flags_dec_u32(GuestContext *ctx, uint32_t a,
+@@ -262,6 +333,8 @@ static inline void set_flags_dec_u32(GuestContext *ctx, uint32_t a,
  // 16-bit flag setters
  static inline void set_flags_add_u16(GuestContext *ctx, uint16_t a, uint16_t b,
                                       uint16_t res) {
@@ -10001,7 +10168,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
-@@ -270,6 +295,8 @@ static inline void set_flags_add_u16(GuestContext *ctx, uint16_t a, uint16_t b,
+@@ -270,6 +343,8 @@ static inline void set_flags_add_u16(GuestContext *ctx, uint16_t a, uint16_t b,
  
  static inline void set_flags_sub_u16(GuestContext *ctx, uint16_t a, uint16_t b,
                                       uint16_t res) {
@@ -10010,7 +10177,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
-@@ -277,6 +304,8 @@ static inline void set_flags_sub_u16(GuestContext *ctx, uint16_t a, uint16_t b,
+@@ -277,6 +352,8 @@ static inline void set_flags_sub_u16(GuestContext *ctx, uint16_t a, uint16_t b,
  }
  
  static inline void set_flags_logic_u16(GuestContext *ctx, uint16_t res) {
@@ -10019,7 +10186,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -285,7 +314,8 @@ static inline void set_flags_logic_u16(GuestContext *ctx, uint16_t res) {
+@@ -285,7 +362,8 @@ static inline void set_flags_logic_u16(GuestContext *ctx, uint16_t res) {
  
  static inline void set_flags_inc_u16(GuestContext *ctx, uint16_t a,
                                       uint16_t res) {
@@ -10029,7 +10196,7 @@ index caf2567..0a8b8d7 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
    ctx->of = (res == 0x8000);
-@@ -293,6 +323,8 @@ static inline void set_flags_inc_u16(GuestContext *ctx, uint16_t a,
+@@ -293,6 +371,8 @@ static inline void set_flags_inc_u16(GuestContext *ctx, uint16_t a,
  
  static inline void set_flags_dec_u16(GuestContext *ctx, uint16_t a,
                                       uint16_t res) {
@@ -10038,7 +10205,7 @@ index caf2567..0a8b8d7 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
    ctx->of = (a == 0x8000);
-@@ -301,6 +333,8 @@ static inline void set_flags_dec_u16(GuestContext *ctx, uint16_t a,
+@@ -301,6 +381,8 @@ static inline void set_flags_dec_u16(GuestContext *ctx, uint16_t a,
  // 8-bit flag setters
  static inline void set_flags_add_u8(GuestContext *ctx, uint8_t a, uint8_t b,
                                      uint8_t res) {
@@ -10047,7 +10214,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 7) & 1;
-@@ -309,6 +343,8 @@ static inline void set_flags_add_u8(GuestContext *ctx, uint8_t a, uint8_t b,
+@@ -309,6 +391,8 @@ static inline void set_flags_add_u8(GuestContext *ctx, uint8_t a, uint8_t b,
  
  static inline void set_flags_sub_u8(GuestContext *ctx, uint8_t a, uint8_t b,
                                      uint8_t res) {
@@ -10056,7 +10223,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 7) & 1;
-@@ -316,6 +352,8 @@ static inline void set_flags_sub_u8(GuestContext *ctx, uint8_t a, uint8_t b,
+@@ -316,6 +400,8 @@ static inline void set_flags_sub_u8(GuestContext *ctx, uint8_t a, uint8_t b,
  }
  
  static inline void set_flags_logic_u8(GuestContext *ctx, uint8_t res) {
@@ -10065,7 +10232,7 @@ index caf2567..0a8b8d7 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -323,18 +361,42 @@ static inline void set_flags_logic_u8(GuestContext *ctx, uint8_t res) {
+@@ -323,18 +409,42 @@ static inline void set_flags_logic_u8(GuestContext *ctx, uint8_t res) {
  }
  
  static inline void set_flags_inc_u8(GuestContext *ctx, uint8_t a, uint8_t res) {
@@ -10109,7 +10276,7 @@ index caf2567..0a8b8d7 100644
  // Function pointer type for recompiled functions
  typedef void (*recomp_fn_t)(GuestContext *__restrict__ ctx);
  
-@@ -430,6 +492,7 @@ void recomp_unwind_to(GuestContext *ctx, uint64_t target_ip);
+@@ -430,6 +540,7 @@ void recomp_unwind_to(GuestContext *ctx, uint64_t target_ip);
  
  // SIMD helpers
  void recomp_vpcmpistri(GuestContext *ctx, const void *src2_ptr, const void *src1_ptr, uint8_t imm8);
@@ -10868,6 +11035,431 @@ index c04ba6e..218581b 100644
  
  // AES-NI and PCLMULQDQ helpers
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
+diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
+new file mode 100644
+index 0000000..a5fb892
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_config_menu.c
+@@ -0,0 +1,257 @@
++// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
++// (docs/decisions/0011-game-integration-layer.md).
++//
++// Create (0x134870) builds one list item per row of a 28-row table. The hooks below run create's
++// own loop over a longer table (the language's 28 rows followed by the port's rows), enlarge the
++// menu object for the widget state of the new ids, and answer the menu's per-id switches for a new
++// row with a "proxy" id of the same generic class, so the game's code creates, moves, changes and
++// draws the new rows exactly like its own. Values of the new rows live in reserved flag and value
++// ids above the game's store sizes; the store functions are replaced to answer them from the host.
++#include "p3d_config_menu.h"
++
++#include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++
++#include "ps4_config.h"
++#include "recomp_runtime.h"
++#if PS4_GPU_BACKEND_SHADPS4
++#include "ps4gpu.h"
++#endif
++
++void orig_fn_0x134870(GuestContext *ctx);
++void orig_fn_0x1fa1d0(GuestContext *ctx);
++void orig_fn_0x1fa1f0(GuestContext *ctx);
++void orig_fn_0x1fa240(GuestContext *ctx);
++void orig_fn_0xd1970(GuestContext *ctx);
++
++#define MENU_OBJECT_SIZE 0x8a8u   // create 0x134891
++#define STATE_BASE 0x420u         // widget state: object + 0x420 + id * 36
++#define STATE_SIZE 36u
++#define FIRST_PORT_ID 0x21u       // id 0x20's state would overlap the object's field at +0x8a4
++#define FLAG_COUNT 0x7eacd8ULL    // i32: flag store size (bound checked by set 0x1fa1f0)
++#define PORT_VAR_BASE 0xff00u     // reserved flag and value ids of the port's rows
++
++#define NO_SETTING ((size_t)-1)
++
++typedef struct {
++    uint8_t kind;
++    uint8_t max;
++    uint8_t proxy; // a game id of the same class, answered to the menu's per-id switches
++    const char *label;
++    size_t setting; // offsetof(Ps4Settings, an int 0/1 setting) of a flag row, else NO_SETTING
++} PortRow;
++
++// Proxies: 0x14 the dance tab, 0x15 a section header, 0x09 an ON/OFF row without side effects
++// (create 0x134bac, input default, no change effect).
++static const PortRow kPortRows[] = {
++    {P3D_ROW_SPLIT, 0, 0, NULL, NO_SETTING},
++    {P3D_ROW_TAB, 0, 0x14, "PC", NO_SETTING},
++    {P3D_ROW_HEADER, 0, 0x15, "[Display]", NO_SETTING},
++    {P3D_ROW_FLAG, 1, 0x09, "FPS counter", offsetof(Ps4Settings, show_fps_counter)},
++    {P3D_ROW_HEADER, 0, 0x15, "[Controls]", NO_SETTING},
++    {P3D_ROW_FLAG, 1, 0x09, "Mouse in menus", offsetof(Ps4Settings, game_mouse)},
++    {P3D_ROW_HEADER, 0, 0x15, "[System]", NO_SETTING},
++    {P3D_ROW_FLAG, 1, 0x09, "Skip intro", offsetof(Ps4Settings, skip_intro)},
++};
++#define PORT_ROWS ((int)(sizeof(kPortRows) / sizeof(kPortRows[0])))
++#define TOTAL_ROWS (P3D_CONFIG_ROWS + PORT_ROWS)
++
++static int *setting_field(Ps4Settings *s, int row) {
++    return (int *)((char *)s + kPortRows[row].setting);
++}
++
++// The row's setting as this run uses it.
++static int setting_get(int row) {
++    Ps4Config *cfg = ps4_config_get();
++    ps4_config_lock();
++    const int value = *setting_field(&cfg->effective, row);
++    ps4_config_unlock();
++    return value;
++}
++
++// The settings overlay (F1) shows the change, so a later change there starts from it.
++static void overlay_note(const Ps4Settings *e) {
++#if PS4_GPU_BACKEND_SHADPS4
++    Ps4GpuMenuSettings m;
++    if (ps4gpu_menu_settings(&m) != 0) return;
++    m.show_fps_counter = e->show_fps_counter;
++    m.game_mouse = e->game_mouse;
++    ps4gpu_menu_update_settings(&m);
++#else
++    (void)e;
++#endif
++}
++
++// The menu's commit (0x1380f0) writes every row; a changed setting is saved and applied. Like the
++// settings overlay, only the changed setting goes to the file, so an environment override of another
++// setting is never saved.
++static void setting_set(int row, int value) {
++    Ps4Config *cfg = ps4_config_get();
++    ps4_config_lock();
++    int *effective = setting_field(&cfg->effective, row);
++    if (*effective == value) {
++        ps4_config_unlock();
++        return;
++    }
++    *effective = value;
++    *setting_field(&cfg->file, row) = value;
++    const int rc = ps4_config_save(cfg);
++    const Ps4Settings e = cfg->effective;
++    if (rc != 0)
++        fprintf(stderr, "[p3d-config] ERROR %s = %s not saved: %s\n", kPortRows[row].label, value ? "ON" : "OFF",
++                cfg->error);
++    ps4_config_unlock();
++    if (rc == 0) fprintf(stderr, "[p3d-config] %s = %s (saved)\n", kPortRows[row].label, value ? "ON" : "OFF");
++#if PS4_GPU_BACKEND_SHADPS4
++    if (kPortRows[row].setting == offsetof(Ps4Settings, show_fps_counter)) ps4gpu_set_perf_overlay(value);
++#endif
++    overlay_note(&e); // the mouse and skip intro read the configuration when they need it
++}
++
++static uint64_t g_page;                // guest page: extended table, then labels
++static uint8_t g_proxy[256];           // proxy id by row id (0: not a port row)
++static uint32_t g_row_id[PORT_ROWS];   // id of each port row (0 for the split row)
++static int g_ready;
++
++static void fail(GuestContext *ctx, const char *what) {
++    fprintf(stderr, "FATAL: [p3d-config] %s at 0x%llx\n", what, (unsigned long long)ctx->rip);
++    abort();
++}
++
++// Port row index of a reserved variable id, or -1 (FATAL for a reserved id that is not a setting row).
++static int port_var(GuestContext *ctx, uint32_t var) {
++    if (var < PORT_VAR_BASE || var >= PORT_VAR_BASE + 0x100) return -1;
++    const int row = (int)(var - PORT_VAR_BASE);
++    if (row >= PORT_ROWS || kPortRows[row].setting == NO_SETTING) fail(ctx, "reserved setting id without a row");
++    return row;
++}
++
++static void setup(GuestContext *ctx) {
++    if (g_ready) return;
++    if (MEM_U32(FLAG_COUNT) > PORT_VAR_BASE) {
++        fprintf(stderr, "FATAL: [p3d-config] reserved ids 0x%x+ overlap the flag store (%u flags)\n", PORT_VAR_BASE,
++                MEM_U32(FLAG_COUNT));
++        abort();
++    }
++    g_page = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d config rows");
++    if (g_page == (uint64_t)-1 || g_page + 4096 > ctx->mem_size) fail(ctx, "no guest page for the port's rows");
++    memset(ctx->mem_base + g_page, 0, 4096);
++    uint64_t text = g_page + TOTAL_ROWS * sizeof(P3dConfigRow);
++    uint32_t id = FIRST_PORT_ID;
++    for (int i = 0; i < PORT_ROWS; i++) {
++        const PortRow *r = &kPortRows[i];
++        P3dConfigRow *row = (P3dConfigRow *)(ctx->mem_base + g_page) + P3D_CONFIG_ROWS + i;
++        row->kind = r->kind;
++        row->max = r->max;
++        if (r->kind != P3D_ROW_SPLIT) {
++            row->id = g_row_id[i] = id++;
++            g_proxy[row->id] = r->proxy;
++        }
++        if (r->kind == P3D_ROW_FLAG || r->kind == P3D_ROW_VALUE) row->variable = (uint16_t)(PORT_VAR_BASE + i);
++        if (r->label) {
++            size_t n = strlen(r->label) + 1;
++            if (text + n > g_page + 4096) fail(ctx, "labels do not fit the page");
++            memcpy(ctx->mem_base + text, r->label, n);
++            row->label = text;
++            text += n;
++        }
++    }
++    g_ready = 1;
++}
++
++static uint32_t object_size(void) {
++    uint32_t last = FIRST_PORT_ID;
++    for (int i = 0; i < PORT_ROWS; i++)
++        if (g_row_id[i] >= last) last = g_row_id[i];
++    return STATE_BASE + (last + 1) * STATE_SIZE;
++}
++
++void p3d_config_menu_create(GuestContext *ctx) {
++    setup(ctx);
++    orig_fn_0x134870(ctx);
++    fprintf(stderr, "[p3d-config] menu 0x%llx with %d port rows\n", (unsigned long long)ctx->rax, PORT_ROWS);
++}
++
++// Before 0x134896 (xor esi, esi; edi = 0x8a8 for the allocation at 0x1348a2): room for the new ids.
++void p3d_config_menu_size(GuestContext *ctx) {
++    if ((uint32_t)ctx->rdi != MENU_OBJECT_SIZE) fail(ctx, "unexpected menu object size");
++    ctx->rdi = object_size();
++}
++
++// Before 0x134946 (the loop counter r15 is 0): run the row loop TOTAL_ROWS times. The loop ends when
++// r15 reaches 0x1c (0x134c6d), so it starts that many rows below.
++void p3d_config_menu_loop(GuestContext *ctx) {
++    if (ctx->r15 != 0) fail(ctx, "unexpected row loop counter");
++    ctx->r15 = (uint64_t)P3D_CONFIG_ROWS - TOTAL_ROWS;
++}
++
++// Before 0x134a60 (lea r14, [rcx+rax*8]; rcx = the language's table, rax = r15 * 3): read row
++// r15 + TOTAL_ROWS - 28 of the extended table; it starts with a copy of the language's table.
++void p3d_config_menu_row(GuestContext *ctx) {
++    uint64_t index = ctx->r15 + TOTAL_ROWS - P3D_CONFIG_ROWS;
++    if (index >= TOTAL_ROWS || ctx->rax != ctx->r15 * 3) fail(ctx, "unexpected row index");
++    if (index == 0) {
++        if (ctx->rcx + P3D_CONFIG_ROWS * sizeof(P3dConfigRow) > ctx->mem_size) fail(ctx, "row table out of range");
++        memcpy(ctx->mem_base + g_page, ctx->mem_base + ctx->rcx, P3D_CONFIG_ROWS * sizeof(P3dConfigRow));
++    }
++    ctx->rcx = g_page;
++    ctx->rax = index * 3;
++}
++
++// The menu's per-id switches: before `cmp reg, n` with reg = id - bias.
++static uint64_t proxy_index(GuestContext *ctx, uint64_t reg, uint32_t bias) {
++    uint32_t id = (uint32_t)reg + bias;
++    if (id < 256 && g_proxy[id]) {
++        static uint8_t seen[256][8];
++        unsigned site = (unsigned)(ctx->rip & 0xfff) % 8;
++        if (!seen[id][site]++)
++            fprintf(stderr, "[p3d-config] switch at 0x%llx: id 0x%x -> proxy 0x%x\n", (unsigned long long)ctx->rip, id, g_proxy[id]);
++        return (uint32_t)(g_proxy[id] - bias);
++    }
++    return reg;
++}
++void p3d_config_switch_create(GuestContext *ctx) { ctx->rdx = proxy_index(ctx, ctx->rdx, 3); } // 0x134b5e
++void p3d_config_switch_a(GuestContext *ctx) { ctx->rcx = proxy_index(ctx, ctx->rcx, 6); }      // 0x136b06
++void p3d_config_switch_b(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 6); }      // 0x136f32
++void p3d_config_switch_input(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 3); }  // 0x137306
++void p3d_config_switch_change(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 5); } // 0x137be1
++void p3d_config_switch_row(GuestContext *ctx) { ctx->rax = proxy_index(ctx, ctx->rax, 3); }     // 0x13ae7b
++void p3d_config_switch_refresh(GuestContext *ctx) { ctx->rdx = proxy_index(ctx, ctx->rdx, 3); } // 0x13b3b6
++
++// The flag store (0x1fa1d0 get, 0x1fa1f0 set, 0x1fa240 clear;
++// edi = id): reserved ids are the port's rows (flags only so far; the value store is not replaced).
++void p3d_flag_get(GuestContext *ctx) {
++    int i = port_var(ctx, (uint32_t)ctx->rdi);
++    if (i < 0) {
++        orig_fn_0x1fa1d0(ctx);
++        return;
++    }
++    ctx->rax = setting_get(i) != 0;
++    p3d_guest_return(ctx);
++}
++static void flag_store(GuestContext *ctx, int value, void (*orig)(GuestContext *)) {
++    int i = port_var(ctx, (uint32_t)ctx->rdi);
++    if (i < 0) {
++        orig(ctx);
++        return;
++    }
++    setting_set(i, value);
++    p3d_guest_return(ctx);
++}
++void p3d_flag_set(GuestContext *ctx) { flag_store(ctx, 1, orig_fn_0x1fa1f0); }
++void p3d_flag_clear(GuestContext *ctx) { flag_store(ctx, 0, orig_fn_0x1fa240); }
++// Defaults (0xd1970: dil = 1 for a value, 0 for a flag; esi = id): the settings' defaults.
++void p3d_config_default(GuestContext *ctx) {
++    int i = port_var(ctx, (uint32_t)ctx->rsi);
++    if (i < 0) {
++        orig_fn_0xd1970(ctx);
++        return;
++    }
++    Ps4Settings defaults;
++    ps4_config_defaults(&defaults);
++    ctx->rax = (uint32_t)*setting_field(&defaults, i);
++    p3d_guest_return(ctx);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_config_menu.h b/pkg/runtime/games/p3d/p3d_config_menu.h
+new file mode 100644
+index 0000000..d4c48b1
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_config_menu.h
+@@ -0,0 +1,31 @@
++// P3D (CUSA12636 01.00) config menu, mainmenu/config/configMenu.c: typed view of the row table and
++// the host replacement of its create function. Evidence: docs/decisions/0011-game-integration-layer.md.
++#pragma once
++
++#include <stdint.h>
++
++#include "recomp_context.h"
++
++// One row of the menu's row table (24 bytes in writable data; create 0x134870 reads 28 of them).
++typedef struct {
++    uint32_t id;       // widget state index: menu object + 0x420 + id * 36; widget picked by id (0x43bc9c)
++    uint8_t kind;      // P3D_ROW_*
++    uint8_t max;       // a value row's largest value
++    uint16_t variable; // value store id (0x1fa360) or flag id (0x1fa1d0)
++    uint64_t label;    // guest address of a NUL-terminated label
++    uint32_t help;
++    uint32_t pad;
++} P3dConfigRow;
++_Static_assert(sizeof(P3dConfigRow) == 24, "config row is 24 bytes");
++
++enum { P3D_ROW_SPLIT = 0, P3D_ROW_FLAG = 1, P3D_ROW_VALUE = 2, P3D_ROW_TAB = 3, P3D_ROW_HEADER = 4 };
++
++#define P3D_CONFIG_ROWS 28
++#define P3D_CONFIG_LANGUAGE 0x906620ULL // u32; 1..4 select the first four tables, others the English one
++
++// A host replacement that answers without calling the original function returns like the guest's
++// ret: the caller pushed the return address, the callee pops it.
++static inline void p3d_guest_return(GuestContext *ctx) { ctx->rsp += 8; }
++
++// Host replacements (hooks profile kind "replace") and instruction hooks, see p3d_config_menu.c.
++void p3d_config_menu_create(GuestContext *ctx);
+diff --git a/pkg/runtime/games/p3d/p3d_intro.c b/pkg/runtime/games/p3d/p3d_intro.c
+new file mode 100644
+index 0000000..72fca36
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_intro.c
+@@ -0,0 +1,97 @@
++// P3D boot sequence (games/p3d/p3d_intro.h).
++//
++// Boot: the boot task (update 0x21d9a0; state at work+0) fades in, then in state 2 either runs the logo
++// task (title/logo.c, 0x217af0) and the opening movie (movie/p3d000.usm through the shared movie
++// player, states 3-5) or, when byte 0x916ed8 is set, goes straight to state 6, which creates the title
++// task (title/title.c, 0x218370) and clears the byte. The game itself only sets the byte through
++// 0x21d8f0, which nothing in this executable calls.
++//
++// Skipping ([system] skipIntro): the first time state 2 runs after launch, the byte is set, so the game
++// takes its own path to the title. The opening that the title screen plays when left idle still plays.
++//
++// P3D_DEV_START=config (development, for probes): skips the intro, then, each screen having been shown
++// for ROUTE_SETTLE_FRAMES frames, answers the title's "any button" and chooses CONFIG in the main menu.
++#include "p3d_intro.h"
++
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "ps4_config.h"
++
++#define P3D_BOOT_TO_TITLE 0x916ed8ULL
++
++static int dev_start_config(void) {
++    static int value = -1;
++    if (value < 0) {
++        const char *v = getenv("P3D_DEV_START");
++        value = v && !strcmp(v, "config");
++        if (v && *v && !value) fprintf(stderr, "[p3d] unknown P3D_DEV_START '%s' (known: config)\n", v);
++    }
++    return value;
++}
++
++static int skip_intro(void) {
++    return ps4_config_get()->launch.skip_intro || dev_start_config();
++}
++
++// The development route: where it is, and how many frames it has waited there for the screen to settle.
++enum { ROUTE_OFF, ROUTE_TITLE, ROUTE_MAIN_MENU, ROUTE_CONFIG, ROUTE_DONE };
++static pthread_mutex_t g_route_lock = PTHREAD_MUTEX_INITIALIZER;
++static int g_route = ROUTE_OFF;
++static int g_route_wait;
++
++#define ROUTE_SETTLE_FRAMES 30
++
++// Advances the route from `at` once the screen has been polled for ROUTE_SETTLE_FRAMES frames.
++static int route_step(int at, int next, const char *what) {
++    int go = 0;
++    pthread_mutex_lock(&g_route_lock);
++    if (g_route == at && ++g_route_wait >= ROUTE_SETTLE_FRAMES) {
++        g_route = next;
++        g_route_wait = 0;
++        go = 1;
++    }
++    pthread_mutex_unlock(&g_route_lock);
++    if (go) fprintf(stderr, "[p3d] dev route: %s\n", what);
++    return go;
++}
++
++// Before 0x21da62 `cmp byte ptr [rip+0x6f946f], 0x0` (boot task state 2; the byte is 0x916ed8).
++void p3d_hook_boot_intro(GuestContext *ctx) {
++    static int done;
++    if (done || !skip_intro()) return;
++    done = 1;
++    if (P3D_BOOT_TO_TITLE >= ctx->mem_size) {
++        fprintf(stderr, "FATAL: [p3d] boot-to-title flag 0x%llx is outside guest memory\n", P3D_BOOT_TO_TITLE);
++        abort();
++    }
++    MEM_U8(P3D_BOOT_TO_TITLE) = 1;
++    fprintf(stderr, "[p3d] intro: logos and opening movie skipped\n");
++    if (dev_start_config()) {
++        pthread_mutex_lock(&g_route_lock);
++        g_route = ROUTE_TITLE;
++        pthread_mutex_unlock(&g_route_lock);
++    }
++}
++
++int p3d_intro_route_title(void) {
++    return route_step(ROUTE_TITLE, ROUTE_MAIN_MENU, "title: press");
++}
++
++// Main menu (mainmenu task, state 8), before 0x153d9f `test al, al`: al = Cross pressed.
++void p3d_hook_main_menu_confirm(GuestContext *ctx) {
++    if (route_step(ROUTE_MAIN_MENU, ROUTE_CONFIG, "main menu: CONFIG")) ctx->rax |= 1;
++}
++
++// Main menu, before 0x153db9 `cmp eax, 0x5`: eax = the chosen item (4 = CONFIG, which opens the config
++// menu through 0x134800(4)).
++void p3d_hook_main_menu_item(GuestContext *ctx) {
++    pthread_mutex_lock(&g_route_lock);
++    if (g_route == ROUTE_CONFIG) {
++        g_route = ROUTE_DONE;
++        ctx->rax = 4;
++    }
++    pthread_mutex_unlock(&g_route_lock);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_intro.h b/pkg/runtime/games/p3d/p3d_intro.h
+new file mode 100644
+index 0000000..0322515
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_intro.h
+@@ -0,0 +1,16 @@
++// P3D (CUSA12636 01.00) boot sequence: skipping the publisher logos and the opening movie
++// ([system] skipIntro), and a development route that opens a menu straight after boot.
++#pragma once
++
++#include <stdint.h>
++
++#include "recomp_context.h"
++
++// Instruction hooks (runtime/boot/p3d-cusa12636-hooks.json).
++void p3d_hook_boot_intro(GuestContext *ctx);        // boot task state 2: straight to the title (0x21da62)
++void p3d_hook_main_menu_confirm(GuestContext *ctx); // main menu: Cross pressed (0x153d9f)
++void p3d_hook_main_menu_item(GuestContext *ctx);    // main menu: chosen item (0x153db9)
++
++// P3D_DEV_START route at the title's "any button" test (called by ps4_hook_p3d_title_press, 0x218cd4):
++// nonzero once, when the route presses.
++int p3d_intro_route_title(void);
 diff --git a/pkg/runtime/kernel/aio/ps4_aio.c b/pkg/runtime/kernel/aio/ps4_aio.c
 index c30c8fe..b12e655 100644
 --- a/pkg/runtime/kernel/aio/ps4_aio.c
@@ -11094,7 +11686,7 @@ index 6801285..006defd 100644
      }
  
 diff --git a/pkg/runtime/kernel/syscalls/ps4_syscalls.c b/pkg/runtime/kernel/syscalls/ps4_syscalls.c
-index e3771ab..a4f7fa4 100644
+index e3771ab..152bca1 100644
 --- a/pkg/runtime/kernel/syscalls/ps4_syscalls.c
 +++ b/pkg/runtime/kernel/syscalls/ps4_syscalls.c
 @@ -1,11 +1,13 @@
@@ -11164,7 +11756,110 @@ index e3771ab..a4f7fa4 100644
    }
  
    ssize_t ret = preadv(fd, host_iov, iovcnt, offset);
-@@ -444,8 +456,10 @@ static void fill_ps4_stat(struct ps4_stat *gst, const struct stat *st) {
+@@ -330,12 +342,93 @@ void shim_sceKernelPreadv(GuestContext *ctx) {
+ }
+ 
+ 
++#ifdef PS4_LINUX_CPU
++// FreeBSD (Orbis) open and status flags to Linux. -1 for bits without a safe
++// equivalent (O_SHLOCK, O_EXLOCK, unknown), so the call fails with EINVAL.
++#define GUEST_O_NONBLOCK 0x4
++#define GUEST_O_APPEND 0x8
++#define GUEST_O_FSYNC 0x80
++#define GUEST_O_NOFOLLOW 0x100
++#define GUEST_O_CREAT 0x200
++#define GUEST_O_TRUNC 0x400
++#define GUEST_O_EXCL 0x800
++#define GUEST_O_NOCTTY 0x8000
++#define GUEST_O_DIRECT 0x10000
++#define GUEST_O_DIRECTORY 0x20000
++#define GUEST_O_CLOEXEC 0x100000
++static int guest_open_flags(int guest) {
++  static const struct { int guest, host; } map[] = {
++      {GUEST_O_NONBLOCK, O_NONBLOCK}, {GUEST_O_APPEND, O_APPEND},   {GUEST_O_FSYNC, O_SYNC},
++      {GUEST_O_NOFOLLOW, O_NOFOLLOW}, {GUEST_O_CREAT, O_CREAT},     {GUEST_O_TRUNC, O_TRUNC},
++      {GUEST_O_EXCL, O_EXCL},         {GUEST_O_NOCTTY, O_NOCTTY},   {GUEST_O_DIRECT, O_DIRECT},
++      {GUEST_O_DIRECTORY, O_DIRECTORY}, {GUEST_O_CLOEXEC, O_CLOEXEC},
++  };
++  int host = guest & O_ACCMODE, rest = guest & ~O_ACCMODE;
++  for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
++    if (rest & map[i].guest) {
++      host |= map[i].host;
++      rest &= ~map[i].guest;
++    }
++  }
++  if (rest) {
++    fprintf(stderr, "[ps4-sys] unsupported guest open flags 0x%x (of 0x%x)\n", rest, guest);
++    return -1;
++  }
++  return host;
++}
++
++static int linux_status_to_guest(int host) {
++  int guest = host & O_ACCMODE;
++  if (host & O_NONBLOCK) guest |= GUEST_O_NONBLOCK;
++  if (host & O_APPEND) guest |= GUEST_O_APPEND;
++  if (host & O_DIRECT) guest |= GUEST_O_DIRECT;
++  return guest;
++}
++
++static int host_open(const char *path, int guest_flags, mode_t mode) {
++  const int flags = guest_open_flags(guest_flags);
++  if (flags < 0) {
++    errno = EINVAL;
++    return -1;
++  }
++  return open(path, flags, mode);
++}
++#else
++static int host_open(const char *path, int guest_flags, mode_t mode) {
++  return open(path, guest_flags, mode);
++}
++#endif
++
+ // fcntl
+ void shim_fcntl(GuestContext *ctx) {
+   int fd = (int)ctx->rdi;
+   int cmd = (int)ctx->rsi;
+   uint64_t arg = ctx->rdx;
++#ifdef PS4_LINUX_CPU
++  // F_DUPFD..F_SETFL share numbers with FreeBSD; status flags are translated. Locks and
++  // other commands use different numbers and layouts: fail them visibly.
++  int ret;
++  if (cmd == F_GETFL) {
++    ret = fcntl(fd, F_GETFL);
++    if (ret >= 0) ret = linux_status_to_guest(ret);
++  } else if (cmd == F_SETFL) {
++    const int flags = guest_open_flags((int)arg & ~O_ACCMODE);
++    if (flags < 0) {
++      errno = EINVAL;
++      ret = -1;
++    } else {
++      ret = fcntl(fd, F_SETFL, flags);
++    }
++  } else if (cmd >= F_DUPFD && cmd <= F_SETFD) {
++    ret = fcntl(fd, cmd, arg);
++  } else {
++    fprintf(stderr, "[ps4-sys] unsupported guest fcntl command %d on fd %d\n", cmd, fd);
++    errno = EINVAL;
++    ret = -1;
++  }
++#else
+   int ret = fcntl(fd, cmd, arg);
++#endif
+   if (ret < 0) {
+     set_guest_errno(ctx, errno);
+   }
+@@ -354,7 +447,7 @@ void shim_open(GuestContext *ctx) {
+   if (ps4_vfs_resolve(path, resolved_path, sizeof(resolved_path)) == 0) {
+     actual_path = resolved_path;
+   }
+-  int ret = open(actual_path, flags, mode);
++  int ret = host_open(actual_path, flags, mode);
+   if (ret < 0) {
+     set_guest_errno(ctx, errno);
+   }
+@@ -444,8 +537,10 @@ static void fill_ps4_stat(struct ps4_stat *gst, const struct stat *st) {
    gst->st_size = (int64_t)st->st_size;
    gst->st_blocks = (int64_t)st->st_blocks;
    gst->st_blksize = (uint32_t)st->st_blksize;
@@ -11175,7 +11870,7 @@ index e3771ab..a4f7fa4 100644
    gst->st_lspare = 0;
  }
  
-@@ -787,6 +801,9 @@ void shim_mlock(GuestContext *ctx) {
+@@ -787,6 +882,9 @@ void shim_mlock(GuestContext *ctx) {
    SHIM_RETURN();
  }
  
@@ -11185,7 +11880,7 @@ index e3771ab..a4f7fa4 100644
  // getdents
  void shim_getdents(GuestContext *ctx) {
    int fd = (int)ctx->rdi;
-@@ -875,6 +892,8 @@ void shim_sceKernelGetdirentries(GuestContext *ctx) {
+@@ -875,6 +973,8 @@ void shim_sceKernelGetdirentries(GuestContext *ctx) {
    SHIM_RETURN();
  }
  
@@ -11194,7 +11889,7 @@ index e3771ab..a4f7fa4 100644
  void shim_sceKernelSleep(GuestContext *ctx) {
    unsigned int seconds = (unsigned int)ctx->rdi;
    sleep(seconds);
-@@ -977,6 +996,9 @@ void shim_sigaction(GuestContext *ctx) {
+@@ -977,6 +1077,9 @@ void shim_sigaction(GuestContext *ctx) {
    SHIM_RETURN();
  }
  
@@ -11204,7 +11899,7 @@ index e3771ab..a4f7fa4 100644
  // sigprocmask
  void shim_sigprocmask(GuestContext *ctx) {
    int how = (int)ctx->rdi;
-@@ -1020,6 +1042,8 @@ void shim_raise(GuestContext *ctx) {
+@@ -1020,6 +1123,8 @@ void shim_raise(GuestContext *ctx) {
    SHIM_RETURN();
  }
  
@@ -11213,7 +11908,7 @@ index e3771ab..a4f7fa4 100644
  // syscall — numbers must match emitter.ImplementedSyscalls.
  void shim_syscall(GuestContext *ctx) {
    int num = (int)ctx->rdi;
-@@ -1033,6 +1057,7 @@ void shim_syscall(GuestContext *ctx) {
+@@ -1033,6 +1138,7 @@ void shim_syscall(GuestContext *ctx) {
      int fd = (int)ctx->rsi;
      uint64_t buf = ctx->rdx;
      size_t count = (size_t)ctx->rcx;
@@ -11221,7 +11916,16 @@ index e3771ab..a4f7fa4 100644
      ssize_t ret = read(fd, ctx->mem_base + buf, count);
      if (ret < 0) set_guest_errno(ctx, errno);
      ctx->rax = (uint64_t)ret;
-@@ -1145,6 +1170,7 @@ void shim_syscall(GuestContext *ctx) {
+@@ -1057,7 +1163,7 @@ void shim_syscall(GuestContext *ctx) {
+     if (ps4_vfs_resolve(path, resolved_path, sizeof(resolved_path)) == 0) {
+       actual_path = resolved_path;
+     }
+-    int ret = open(actual_path, flags, mode);
++    int ret = host_open(actual_path, flags, mode);
+     if (ret < 0) set_guest_errno(ctx, errno);
+     printf("[ps4-sys] syscall 5 (SYS_open): '%s' (resolved='%s', flags=0x%x) -> fd=%d\n",
+            path ? path : "(null)", actual_path ? actual_path : "(null)", flags, ret);
+@@ -1145,6 +1251,7 @@ void shim_syscall(GuestContext *ctx) {
        ctx->rax = (uint64_t)-1;
      } else {
        if (!(flags & 0x1000) && fd >= 0) {
@@ -11229,7 +11933,7 @@ index e3771ab..a4f7fa4 100644
          ssize_t nread = pread(fd, ctx->mem_base + alloc_addr, len, offset);
          if (nread < 0) {
            fprintf(stderr, "[ps4-sys] syscall 477 file read FAILED: fd=%d offset=%lld len=%zu errno=%d (%s)\n",
-@@ -1223,6 +1249,24 @@ void shim_clock_gettime(GuestContext *ctx) {
+@@ -1223,6 +1330,24 @@ void shim_clock_gettime(GuestContext *ctx) {
  
    struct timespec host_ts;
    int ret = clock_gettime(host_clk, &host_ts);
@@ -23453,10 +24157,10 @@ index 0000000..44f3f27
 +#endif /* PS4_GPU_REPLAY_H */
 diff --git a/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c b/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c
 new file mode 100644
-index 0000000..77d875e
+index 0000000..ed8dcfa
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,265 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// shadPS4 GPU backend glue (see ps4_gpu_shadps4.h).
 +#include "ps4_gpu_shadps4.h"
@@ -23603,7 +24307,9 @@ index 0000000..77d875e
 +    recomp_set_gpu_hooks(proc, &hooks);
 +    const uint32_t every = ps4_scanout_dump_every();
 +    if (every) ps4gpu_set_frame_dump(every, on_frame, NULL);
-+#ifndef PS4_LINUX_GAME
++#ifdef PS4_LINUX_GAME
++    ps4_settings_menu_attach(NULL); // runtime/linux/settings_menu.c
++#else
 +    ps4_settings_menu_attach(layer);
 +#endif
 +    static const Ps4HostPauseClient pause_client = {"GPU backend", gpu_host_pause, gpu_host_resume, NULL};
@@ -24843,10 +25549,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..7d4f889
+index 0000000..bf85612
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2172 @@
+@@ -0,0 +1,2174 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -24864,6 +25570,7 @@ index 0000000..7d4f889
 +#include "ps4_frame_time.h"
 +#include "ps4_config.h"
 +#include "ps4_settings_menu.h"
++#include "p3d_intro.h"
 +
 +// The song screen's pause button needs the settings menu layer (shadPS4 GPU backend): its geometry and
 +// hold durations are shared with the presenter that draws it. Without that backend there is no button.
@@ -26372,6 +27079,7 @@ index 0000000..7d4f889
 +// Square, Triangle, L1, R1, OPTIONS, touch pad pressed ("PRESS ANY BUTTON").
 +void ps4_hook_p3d_title_press(GuestContext *ctx) {
 +    static Ps4GameMouseSite site = PS4_GAME_MOUSE_SITE("title screen");
++    if (p3d_intro_route_title()) ctx->rax |= 1; // games/p3d/p3d_intro.h: the development route starts
 +    click_anywhere(ctx, &site, "start", 1);
 +}
 +
@@ -29463,10 +30171,10 @@ index c3b2677..bb270d7 100644
  }
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
 new file mode 100644
-index 0000000..fb14082
+index 0000000..001a21f
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,78 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (see ps4_frame_time.h).
 +#include "ps4_frame_time.h"
@@ -29489,7 +30197,13 @@ index 0000000..fb14082
 +static double g_dt_sum, g_dt_min, g_dt_max;
 +
 +static uint64_t now_ns(void) {
++#if defined(__APPLE__)
 +    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++#else
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
++#endif
 +}
 +
 +void ps4_hook_p3d_frame_dt(GuestContext *ctx) {

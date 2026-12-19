@@ -5,12 +5,17 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "ps4_config.h"
 #include "ps4_host_pause.h"
 #include "ps4_pad.h"
+#include "ps4_settings_menu.h"
+#include "ps4gpu.h"
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static Ps4InputRaw held, tapped;
@@ -160,19 +165,49 @@ static void set_axis(SDL_GamepadAxis axis, Sint16 value) {
     }
 }
 
+// Product category stored with a chosen controller, in the macOS names where
+// they exist (GCController.productCategory), so config.toml stays portable.
+static const char *category(SDL_JoystickID id) {
+    switch (SDL_GetGamepadTypeForID(id)) {
+    case SDL_GAMEPAD_TYPE_PS5: return "DualSense";
+    case SDL_GAMEPAD_TYPE_PS4: return "DualShock 4";
+    case SDL_GAMEPAD_TYPE_PS3: return "DualShock 3";
+    case SDL_GAMEPAD_TYPE_XBOX360:
+    case SDL_GAMEPAD_TYPE_XBOXONE: return "Xbox";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return "Switch Pro";
+    default: return "Gamepad";
+    }
+}
+
+static const char *gamepad_name(SDL_JoystickID id) {
+    const char *name = SDL_GetGamepadNameForID(id);
+    return name && *name ? name : "Unnamed controller";
+}
+
+// The controller the current choice selects: a saved one by name and category,
+// then by name, else the first connected one (*missing = 1 when it was saved).
+static SDL_JoystickID choose_controller(const Ps4InputSettings *input, const SDL_JoystickID *ids, int count,
+                                        int *missing) {
+    *missing = 0;
+    if (input->controller_mode == PS4_CONTROLLER_KEYBOARD || count <= 0) return 0;
+    if (input->controller_mode == PS4_CONTROLLER_DEVICE) {
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < count; ++i)
+                if (!strcmp(gamepad_name(ids[i]), input->controller_name) &&
+                    (pass || !strcmp(category(ids[i]), input->controller_category)))
+                    return ids[i];
+        *missing = 1;
+    }
+    return ids[0];
+}
+
 // SDL enumerates already connected pads with ADDED events at startup.
 static void select_controller(void) {
     Ps4InputSettings input = settings();
-    int count = 0;
+    int count = 0, missing;
     SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    SDL_JoystickID choice = count > 0 && input.controller_mode != PS4_CONTROLLER_KEYBOARD ? ids[0] : 0;
-    for (int i = 0; i < count && input.controller_mode == PS4_CONTROLLER_DEVICE; ++i) {
-        const char *name = SDL_GetGamepadNameForID(ids[i]);
-        if (name && !strcmp(name, input.controller_name)) {
-            choice = ids[i];
-            break;
-        }
-    }
+    SDL_JoystickID choice = choose_controller(&input, ids, count, &missing);
     SDL_free(ids);
     if (choice == controller_id) return;
     if (controller) SDL_CloseGamepad(controller);
@@ -299,6 +334,318 @@ int32_t scePadClose(int32_t handle) {
     return slot >= 0 ? 0 : -EINVAL;
 }
 
+// ---- Press-to-bind capture and the settings menu's Controls page ----
+// A port of ps4_pad.m. Bindings and the controller choice live in config.toml
+// ([input]); every pad read takes them from the configuration.
+
+enum { CAPTURE_TIMEOUT_MS = 5000 };
+#define CAPTURE_PRESS 0.6f   // a controller input counts as pressed for capture from here
+#define CAPTURE_RELEASE 0.3f // and as released below this
+
+static struct {
+    int active, device, action, add;
+    uint64_t start_ms;
+    int armed;      // every input was released after the capture started
+    int menu_block; // a controller input was captured: the menu gets no pad input until release
+    int question, q_device, q_action, q_source, q_other, q_add;
+    char question_text[256];
+    char message[256];
+    int message_error;
+    int playstation_labels;
+} cap = {.action = -1};
+
+static char choice_names[PS4GPU_CONTROLS_MAX_CHOICES][128];
+static char choice_categories[PS4GPU_CONTROLS_MAX_CHOICES][64];
+static int choice_count;
+
+static uint64_t uptime_ms(void) {
+    return ps4_host_clock_ns() / 1000000;
+}
+
+static const char *device_name(int device) {
+    return device == PS4_INPUT_KEYBOARD ? "keyboard" : "controller";
+}
+
+static const char *source_label(int device, int source) {
+    const char *label = device == PS4_INPUT_KEYBOARD ? ps4_input_key_name(source)
+                                                     : ps4_input_pad_label(source, cap.playstation_labels);
+    return label ? label : "?";
+}
+
+static void message_locked(int error, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void message_locked(int error, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(cap.message, sizeof(cap.message), fmt, ap);
+    va_end(ap);
+    cap.message_error = error;
+    fprintf(stderr, "[pad] controls: %s\n", cap.message);
+}
+
+// Applies the input settings and saves config.toml. 0, or an explanation in why.
+static int input_save(const Ps4InputSettings *input, char *why, size_t size) {
+    Ps4Config *cfg = ps4_config_get();
+    ps4_config_lock();
+    cfg->effective.input = cfg->file.input = *input;
+    const int rc = ps4_config_save(cfg);
+    if (rc != 0)
+        snprintf(why, size, "%s",
+                 cfg->file_error ? "applied for this run; not saved (the settings file has an error)" : cfg->error);
+    ps4_config_unlock();
+    return rc;
+}
+
+static void capture_apply_locked(int device, int action, int source, int add, int move) {
+    Ps4InputSettings input = settings();
+    Ps4InputBindings next = input.bindings;
+    if (move) ps4_input_unbind_others(&next, device, source, action);
+    if (ps4_input_bind(&next, device, action, source, add) != 0) {
+        message_locked(1, "%s (%s) already has %d inputs; set it instead of adding", ps4_input_action_label(action),
+                       device_name(device), PS4_INPUT_MAX_SOURCES);
+        return;
+    }
+    input.bindings = next;
+    char list[160], why[512] = "";
+    ps4_input_describe(&input.bindings, device, action, cap.playstation_labels, list, sizeof(list));
+    const int saved = input_save(&input, why, sizeof(why)) == 0;
+    message_locked(!saved, "%s (%s) = %s%s%s", ps4_input_action_label(action), device_name(device), list,
+                   saved ? "" : "; ", why);
+}
+
+static void capture_finish_locked(int source) {
+    const int device = cap.device, action = cap.action, add = cap.add;
+    cap.active = 0;
+    Ps4InputSettings input = settings();
+    const int other = ps4_input_find_conflict(&input.bindings, device, source, action);
+    if (other >= 0) {
+        cap.question = 1;
+        cap.q_device = device;
+        cap.q_action = action;
+        cap.q_source = source;
+        cap.q_other = other;
+        cap.q_add = add;
+        snprintf(cap.question_text, sizeof(cap.question_text), "%s is already bound to %s. Use it for %s?",
+                 source_label(device, source), ps4_input_action_label(other), ps4_input_action_label(action));
+        fprintf(stderr, "[pad] controls: conflict: %s\n", cap.question_text);
+        return;
+    }
+    capture_apply_locked(device, action, source, add, 0);
+}
+
+static void capture_cancel_locked(const char *why) {
+    if (!cap.active && !cap.question) return;
+    cap.active = 0;
+    cap.question = 0;
+    message_locked(0, "%s; nothing changed", why);
+}
+
+static bool all_released(const float *pad) {
+    for (int e = 0; e < PS4_PAD_ELEM_COUNT; e++)
+        if (pad[e] >= CAPTURE_RELEASE) return false;
+    return true;
+}
+
+// Every pad read: controller capture and timeouts. Keyboard captures come as key events.
+static void capture_poll_locked(const float *pad) {
+    if (!cap.active) {
+        if (cap.menu_block && all_released(pad)) cap.menu_block = 0;
+        return;
+    }
+    if (!ps4_settings_menu_is_open()) {
+        capture_cancel_locked("The menu closed");
+        return;
+    }
+    if (uptime_ms() - cap.start_ms > CAPTURE_TIMEOUT_MS) {
+        capture_cancel_locked("No input within 5 seconds");
+        return;
+    }
+    if (cap.device != PS4_INPUT_PAD) return;
+    if (!cap.armed) {
+        cap.armed = all_released(pad);
+        return;
+    }
+    for (int e = 0; e < PS4_PAD_ELEM_COUNT; e++) {
+        if (pad[e] >= CAPTURE_PRESS) {
+            cap.menu_block = 1;
+            capture_finish_locked(e);
+            return;
+        }
+    }
+}
+
+// Window thread, every key event while the menu is open, before the menu's own handling.
+int ps4_pad_capture_key(unsigned short code, int is_down, int is_repeat) {
+    pthread_mutex_lock(&mutex);
+    int consumed = 0;
+    if (cap.active && cap.device == PS4_INPUT_KEYBOARD && is_down) {
+        // Key releases still reach the menu: it saw the press that started the capture.
+        consumed = 1;
+        if (is_repeat) {
+        } else if (code == 53) {
+            capture_cancel_locked("Cancelled");
+        } else if (code >= PS4_INPUT_KEY_CODES || !ps4_input_key_name(code) || ps4_input_key_reserved(code)) {
+            message_locked(1, "That key cannot be bound (Escape, F1 and Super are reserved); press another key");
+        } else {
+            capture_finish_locked(code);
+        }
+    }
+    pthread_mutex_unlock(&mutex);
+    return consumed;
+}
+
+void ps4_pad_capture_poll(void) {}
+
+// The menu opened: keys held now must not stay pressed for the game.
+void ps4_pad_release_keys(void) {
+    pthread_mutex_lock(&mutex);
+    memset(held.keys, 0, sizeof(held.keys));
+    memset(tapped.keys, 0, sizeof(tapped.keys));
+    pthread_mutex_unlock(&mutex);
+}
+
+static bool playstation_labels(const char *category_name) {
+    return ps4_config_get()->effective.button_icons == PS4_BUTTON_ICONS_DS4 ||
+           !strcmp(category_name, "DualSense") || !strcmp(category_name, "DualShock 4");
+}
+
+void ps4_pad_controls_view(void *view_ptr, void *user) {
+    (void)user;
+    Ps4GpuControlsView *v = view_ptr;
+    memset(v, 0, sizeof(*v));
+    const Ps4InputSettings input = settings();
+    int count = 0, missing;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    const SDL_JoystickID selected = choose_controller(&input, ids, count, &missing);
+    pthread_mutex_lock(&mutex);
+    if (cap.active && uptime_ms() - cap.start_ms > CAPTURE_TIMEOUT_MS) capture_cancel_locked("No input within 5 seconds");
+    snprintf(v->choices[0], sizeof(v->choices[0]), "Automatic (first connected controller)");
+    snprintf(v->choices[1], sizeof(v->choices[1]), "Keyboard only (ignore controllers)");
+    int n = 2;
+    v->choice = input.controller_mode == PS4_CONTROLLER_KEYBOARD ? 1 : 0;
+    for (int i = 0; i < count && n < PS4GPU_CONTROLS_MAX_CHOICES; ++i, ++n) {
+        snprintf(choice_names[n], sizeof(choice_names[n]), "%s", gamepad_name(ids[i]));
+        snprintf(choice_categories[n], sizeof(choice_categories[n]), "%s", category(ids[i]));
+        snprintf(v->choices[n], sizeof(v->choices[n]), "%s (%s)", choice_names[n], choice_categories[n]);
+        if (input.controller_mode == PS4_CONTROLLER_DEVICE && ids[i] == selected && !missing) v->choice = n;
+    }
+    if (input.controller_mode == PS4_CONTROLLER_DEVICE && missing && n < PS4GPU_CONTROLS_MAX_CHOICES) {
+        snprintf(choice_names[n], sizeof(choice_names[n]), "%s", input.controller_name);
+        snprintf(choice_categories[n], sizeof(choice_categories[n]), "%s", input.controller_category);
+        snprintf(v->choices[n], sizeof(v->choices[n]), "%s (%s) - not connected", input.controller_name,
+                 input.controller_category);
+        v->choice = n++;
+    }
+    v->choice_count = choice_count = n;
+    if (selected) {
+        snprintf(v->active, sizeof(v->active), "%s%s (%s) and the keyboard",
+                 missing ? "Saved controller not connected; using " : "", gamepad_name(selected), category(selected));
+    } else {
+        snprintf(v->active, sizeof(v->active), "%s",
+                 input.controller_mode == PS4_CONTROLLER_KEYBOARD ? "The keyboard (controllers are ignored)"
+                 : missing ? "The keyboard (the saved controller is not connected)"
+                           : "The keyboard (no controller connected)");
+    }
+    cap.playstation_labels = playstation_labels(selected ? category(selected) : input.controller_category);
+    SDL_free(ids);
+    snprintf(v->pad_column, sizeof(v->pad_column), "Controller (%s labels)",
+             cap.playstation_labels ? "PlayStation" : "Xbox");
+    v->row_count = PS4_ACT_COUNT;
+    for (int a = 0; a < PS4_ACT_COUNT; a++) {
+        snprintf(v->rows[a].label, sizeof(v->rows[a].label), "%s", ps4_input_action_label(a));
+        for (int d = 0; d < PS4_INPUT_DEVICE_COUNT; d++) {
+            ps4_input_describe(&input.bindings, d, a, cap.playstation_labels, v->rows[a].binding[d],
+                               sizeof(v->rows[a].binding[d]));
+            for (int i = 0; i < PS4_INPUT_MAX_SOURCES && input.bindings.source[d][a][i] >= 0; i++)
+                if (ps4_input_find_conflict(&input.bindings, d, input.bindings.source[d][a][i], a) >= 0)
+                    v->rows[a].conflict[d] = 1;
+        }
+    }
+    v->capture_row = cap.active ? cap.action : -1;
+    v->capture_device = cap.device;
+    v->capture_add = cap.add;
+    if (cap.active) {
+        const uint64_t elapsed = uptime_ms() - cap.start_ms;
+        v->capture_ms_left = elapsed >= CAPTURE_TIMEOUT_MS ? 0 : (int)(CAPTURE_TIMEOUT_MS - elapsed);
+    }
+    v->question = cap.question;
+    snprintf(v->question_text, sizeof(v->question_text), "%s", cap.question_text);
+    snprintf(v->message, sizeof(v->message), "%s", cap.message);
+    v->message_error = cap.message_error;
+    pthread_mutex_unlock(&mutex);
+}
+
+// Window thread: a new controller choice takes effect.
+static void SDLCALL reselect(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&mutex);
+    select_controller();
+    sample_controller();
+    pthread_mutex_unlock(&mutex);
+}
+
+void ps4_pad_controls_command(int command, int row, int device, int arg, void *user) {
+    (void)user;
+    pthread_mutex_lock(&mutex);
+    Ps4InputSettings input = settings();
+    const bool valid_row = row >= 0 && row < PS4_ACT_COUNT && (device == PS4_INPUT_KEYBOARD || device == PS4_INPUT_PAD);
+    char why[512] = "";
+    bool choose = false;
+    switch (command) {
+    case PS4GPU_CONTROLS_CAPTURE:
+        if (!valid_row || cap.question) break;
+        cap.active = 1;
+        cap.device = device;
+        cap.action = row;
+        cap.add = arg != 0;
+        cap.start_ms = uptime_ms();
+        cap.armed = 0;
+        cap.message[0] = '\0';
+        fprintf(stderr, "[pad] controls: waiting for a %s input for %s (%s)\n", device_name(device),
+                ps4_input_action_label(row), arg ? "add" : "replace");
+        break;
+    case PS4GPU_CONTROLS_CANCEL:
+        capture_cancel_locked("Cancelled");
+        break;
+    case PS4GPU_CONTROLS_RESOLVE:
+        if (!cap.question) break;
+        cap.question = 0;
+        capture_apply_locked(cap.q_device, cap.q_action, cap.q_source, cap.q_add, arg != 0);
+        break;
+    case PS4GPU_CONTROLS_CLEAR:
+        if (!valid_row) break;
+        ps4_input_clear(&input.bindings, device, row);
+        message_locked(input_save(&input, why, sizeof(why)) != 0, "%s (%s) unbound%s%s", ps4_input_action_label(row),
+                       device_name(device), why[0] ? "; " : "", why);
+        break;
+    case PS4GPU_CONTROLS_RESET:
+        if (device == PS4_INPUT_KEYBOARD || device == PS4_INPUT_PAD) ps4_input_default_bindings(&input.bindings, device);
+        else ps4_input_defaults(&input);
+        message_locked(input_save(&input, why, sizeof(why)) != 0, "%s reset to defaults%s%s",
+                       device == PS4_INPUT_KEYBOARD ? "Keyboard bindings"
+                       : device == PS4_INPUT_PAD    ? "Controller bindings"
+                                                    : "All bindings and the controller choice",
+                       why[0] ? "; " : "", why);
+        choose = device != PS4_INPUT_KEYBOARD && device != PS4_INPUT_PAD;
+        break;
+    case PS4GPU_CONTROLS_CHOOSE:
+        if (arg < 0 || arg >= choice_count) break;
+        input.controller_mode = arg == 0 ? PS4_CONTROLLER_AUTO : arg == 1 ? PS4_CONTROLLER_KEYBOARD : PS4_CONTROLLER_DEVICE;
+        snprintf(input.controller_name, sizeof(input.controller_name), "%s", arg >= 2 ? choice_names[arg] : "");
+        snprintf(input.controller_category, sizeof(input.controller_category), "%s",
+                 arg >= 2 ? choice_categories[arg] : "");
+        message_locked(input_save(&input, why, sizeof(why)) != 0, "Game controller: %s%s%s",
+                       arg == 0 ? "automatic" : arg == 1 ? "keyboard only" : input.controller_name,
+                       why[0] ? "; " : "", why);
+        choose = true;
+        break;
+    default:
+        break;
+    }
+    pthread_mutex_unlock(&mutex);
+    if (choose && !SDL_RunOnMainThread(reselect, NULL, false))
+        fprintf(stderr, "[pad] controller choice applies at the next hot-plug: %s\n", SDL_GetError());
+}
+
 int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
     if (!data) return -EINVAL;
     pthread_mutex_lock(&mutex);
@@ -330,6 +677,17 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
     data->rightStick = (stick){mapped.rx, mapped.ry};
     data->analogButtons.l2 = (logical & ORBIS_PAD_BUTTON_L2) ? 255 : mapped.l2;
     data->analogButtons.r2 = (logical & ORBIS_PAD_BUTTON_R2) ? 255 : mapped.r2;
+    // The settings menu takes the pad (and the L3+R3 chord) while it is open. While the
+    // Controls page waits for a controller input, and until it is released, it sees none.
+    pthread_mutex_lock(&mutex);
+    capture_poll_locked(raw.pad);
+    const bool blocked = (cap.active && cap.device == PS4_INPUT_PAD) || cap.menu_block;
+    pthread_mutex_unlock(&mutex);
+    if (blocked || ps4_settings_menu_filter_pad(data->buttons, data->leftStick.x, data->leftStick.y)) {
+        data->buttons = 0;
+        data->leftStick = data->rightStick = (stick){128, 128};
+        data->analogButtons.l2 = data->analogButtons.r2 = 0;
+    }
     data->connected = data->count = 1;
     data->timestamp = ps4_host_clock_ns() / 1000;
     return 0;

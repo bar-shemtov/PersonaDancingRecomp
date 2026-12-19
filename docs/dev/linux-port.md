@@ -4,8 +4,9 @@ Experimental developer build of P3D US CUSA12636 01.00 for Linux x86-64. It
 uses the same ahead-of-time translator, [overlay](translator-overlay.md) and
 [hook profile](../../runtime/boot/p3d-cusa12636-hooks.json) as the Apple
 builds. Guest AMD64 state, imports, stack, TLS and address translation stay
-explicit even though the host is also AMD64. There is no package, launcher or
-settings screen yet. The Apple builds are unchanged.
+explicit even though the host is also AMD64. There is no package or settings
+screen yet; a developer [launcher](#launcher) builds and starts the game. The
+Apple builds are unchanged.
 
 ## Status (2026-12-19)
 
@@ -86,6 +87,55 @@ Nth presented frame as BMP. `PS4_AUDIO_CAPTURE_DIR` records the mix, and
 [GPU guide](../../runtime/gpu/README.md). Closing the window ends the process
 immediately, since the guest has no stop protocol yet.
 
+## Launcher
+
+`apps/linux-launcher` is the Linux counterpart of the macOS launcher, with the
+same screens: choose and check the decrypted game folder and optional DLC and
+save folders, build, then Play, Stop Game, Change Folders, Rebuild and Show
+Files. It is C++ with SDL3 and Dear ImGui (SDL renderer) and follows
+[ui-design.md](ui-design.md). Folder choosers are the desktop's portal dialogs.
+
+```sh
+cmake -S apps/linux-launcher -B build/linux-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release
+ninja -C build/linux-launcher
+build/linux-launcher/persona-dancing-launcher   # or --repo /path/to/checkout
+```
+
+It needs the [local inputs](#local-inputs) above: Dear ImGui from
+`build/linux/gpu/deps/imgui` and SDL3 headers from `build/linux/sdl`; it links
+the system `libSDL3.so.0`. There is no bundled builder, so the launcher runs
+this checkout's tools. It finds the checkout by walking up from its own
+executable, and puts `build/linux/go/bin` on `PATH` with `GOCACHE` under
+`build/linux` when present.
+
+- Settings: `launcher.json` in the data root (`gameFolder`, `dlcFolder`,
+  `savesFolder`). DLC and save folders chosen here are passed as
+  `PS4_ADDCONT_DIR` and `PS4_SAVEDATA_DIR` and override `config.toml`.
+  Without them the game uses its own settings.
+- Building: `linux_preflight.py --stage translator` first; missing tools show
+  the "Build tools needed" screen. Then `linux_build.py --game <folder> --output
+  <root>/CUSA12636/app-build/staging --jobs <cores>`. The log goes to
+  `app-build/build.log`. On success the staging folder replaces
+  `app-build/current` with a `stamp.json` that records the game folder and
+  `git describe --dirty`. A failed or cancelled build leaves the previous one in
+  place. The launcher builds automatically only when no build exists. A changed
+  game folder or source revision shows a note that suggests Rebuild. An
+  uncommitted edit after a `-dirty` build is not detected.
+- The built game links `build/linux` through absolute symbolic links, so it
+  runs only while that folder stays in place.
+- Playing: `app-build/current/translated/ps4_app`, started in its own folder with
+  `PS4_APP_DIR`. Output goes to `CUSA12636/logs/game.log`, with the previous
+  run in `game.previous.log`. The launcher stays open, offers Stop Game
+  (SIGTERM, then SIGKILL after 5 s) and shows the log tail if the game ends
+  with a signal or a non-zero status. Only one game instance may run at a time.
+- `apps/linux-launcher/persona-dancing-recomp.desktop.in` is a menu entry
+  template; it is not installed automatically.
+- Development: `--preview DIR [--scale N]` renders every screen with sample
+  content to PNG files without showing a window or running anything.
+  `PS4RECOMP_LAUNCHER_SHOTS=DIR` saves the window's own frame on each screen
+  change and on `SIGUSR1`. `PS4RECOMP_LAUNCHER_AUTOPLAY=1` plays once the game
+  is ready.
+
 ## Next steps
 
 1. Play a complete song with a physical controller and confirm audio by ear.
@@ -94,4 +144,4 @@ immediately, since the guest has no stop protocol yet.
    Compare against the same chart on a working Apple build.
 3. Repeat on X11 and the Intel GPU.
 4. Script the dependency acquisition in `build/linux/` with pinned
-   checksums, and add a settings path and launcher.
+   checksums, so the launcher can build on a machine without them.

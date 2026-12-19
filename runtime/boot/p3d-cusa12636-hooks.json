@@ -234,6 +234,119 @@
       "function": "ps4_hook_p3d_frame_dt",
       "expect": "vmovss dword ptr [r14+0x8], xmm0",
       "reason": "frame time: the main loop (0x295a40) stores the frame's dt (sceKernelGetProcessTime delta / 1e6, xmm0) at 0x983d50+8; checks r14 = 0x983d50 (fail closed) and with PS4_FRAME_TIME_TRACE=1 logs frames and dt per second (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x134870",
+      "function": "p3d_config_menu_create",
+      "expect": "push rbp",
+      "reason": "config menu create (mainmenu/config/configMenu.c): builds the menu's list from the language's 28-row table (0x1349f0, loop bound 0x134c6d); the host sets up the port's rows and calls the original (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x134896",
+      "function": "p3d_config_menu_size",
+      "expect": "xor esi, esi",
+      "reason": "config menu create: edi = 0x8a8, the menu object's size, for the allocation at 0x1348a2; enlarged for the widget state of the port's row ids (object + 0x420 + id * 36) (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x134946",
+      "function": "p3d_config_menu_loop",
+      "expect": "mov qword ptr [rbp+0xfffffe80], rax",
+      "reason": "config menu create, before its row loop (r15 = 0, ends at r15 == 0x1c at 0x134c6d): starts r15 below 0 so the loop also visits the port's rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x134a60",
+      "function": "p3d_config_menu_row",
+      "expect": "lea r14, ptr [rcx+8*rax]",
+      "reason": "config menu create row loop: rcx = the language's row table, rax = r15 * 3; points rcx at the extended table (a copy of the language's rows followed by the port's rows) (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x134b5e",
+      "function": "p3d_config_switch_create",
+      "expect": "cmp edx, 0x1b",
+      "reason": "config menu create: per-id widget setup switch (edx = id - 3, table 0x43bc9c); a port row answers with its proxy id of the same class (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x136b06",
+      "function": "p3d_config_switch_a",
+      "expect": "cmp ecx, 0x12",
+      "reason": "config menu update: per-id switch (ecx = id - 6, table 0x43c0a4); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x136f32",
+      "function": "p3d_config_switch_b",
+      "expect": "cmp eax, 0x12",
+      "reason": "config menu update: per-id switch (eax = id - 6, table 0x43bf98); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x137306",
+      "function": "p3d_config_switch_input",
+      "expect": "cmp eax, 0x15",
+      "reason": "config menu update: per-id input switch after the generic value change (eax = id - 3, table 0x43bfe4); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x137be1",
+      "function": "p3d_config_switch_change",
+      "expect": "cmp eax, 0x19",
+      "reason": "config menu update: per-id effect of a changed value (eax = id - 5, table 0x43c03c); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fa1d0",
+      "function": "p3d_flag_get",
+      "expect": "mov rcx, qword ptr [rip+0x5f0af9]",
+      "reason": "flag store get (edi = id, bit array at [0x7eacd0]); reserved ids 0xff00+ are the port's config rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fa1f0",
+      "function": "p3d_flag_set",
+      "expect": "push rbp",
+      "reason": "flag store set (edi = id, bound [0x7eacd8]); reserved ids 0xff00+ are the port's config rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fa240",
+      "function": "p3d_flag_clear",
+      "expect": "push rbp",
+      "reason": "flag store clear (edi = id); reserved ids 0xff00+ are the port's config rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x13ae7b",
+      "function": "p3d_config_switch_row",
+      "expect": "cmp eax, 0x1b",
+      "reason": "config menu row draw (0x13ade0, called per visible item by the list draw 0x13a0e0): per-id drawing switch (eax = id - 3, table 0x43c200); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x13b3b6",
+      "function": "p3d_config_switch_refresh",
+      "expect": "cmp edx, 0x19",
+      "reason": "config menu refresh of every item's value (0x13b330 loop; Default reads defaults through 0xd1970): per-id switch (edx = id - 3); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xd1970",
+      "function": "p3d_config_default",
+      "expect": "test dil, dil",
+      "reason": "config defaults (dil = 1 value / 0 flag, esi = id; unknown ids give 0); reserved ids 0xff00+ answer the port rows' defaults (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x21da62",
+      "function": "p3d_hook_boot_intro",
+      "expect": "cmp byte ptr [rip+0x6f946f], 0x0",
+      "reason": "boot sequence (task update 0x21d9a0, state 2): byte 0x916ed8 nonzero skips the logo task and the opening movie (p3d000.usm) and goes straight to the title (state 6, which clears it); with [system] skipIntro the first boot sets it (pkg/runtime/games/p3d/p3d_intro.c)"
+    },
+    {
+      "address": "0x153d9f",
+      "function": "p3d_hook_main_menu_confirm",
+      "expect": "test al, al",
+      "reason": "main menu (task state 8): al = Cross pressed; the P3D_DEV_START=config development route confirms here (pkg/runtime/games/p3d/p3d_intro.c)"
+    },
+    {
+      "address": "0x153db9",
+      "function": "p3d_hook_main_menu_item",
+      "expect": "cmp eax, 0x5",
+      "reason": "main menu: eax = the confirmed item (4 = CONFIG, opened through 0x134800); the P3D_DEV_START=config development route answers CONFIG (pkg/runtime/games/p3d/p3d_intro.c)"
     }
   ]
 }
