@@ -105,7 +105,7 @@ by counting back from the end. Keep the action block last.
 
 ## Verified scope
 
-On Linux x86-64, revision `14bd345`, pinned PS4Recomp
+On Linux x86-64, using the code published in `0fc7dda`, pinned PS4Recomp
 `63510f6384ba362af89491900f631172483b5eea`, Go 1.27.2 and GCC,
 `tools/linux_build.py --game … --output … --jobs 16` ran the translator with
 `-compile=false -linux-cpu … -opt 2 -hooks …`. Discovery reported 19,264 functions,
