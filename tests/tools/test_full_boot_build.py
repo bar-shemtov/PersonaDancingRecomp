@@ -14,6 +14,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import full_boot_build as full
+import game_profiles
 import ps4_intake as intake
 from test_ps4_intake import elf_fixture, self_fixture
 
@@ -34,7 +35,7 @@ class PrepareGameTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.game = self.root / "game"
         (self.game / "sce_sys").mkdir(parents=True)
-        (self.game / "sce_sys/param.sfo").write_bytes(sfo(full.TITLE_ID))
+        (self.game / "sce_sys/param.sfo").write_bytes(sfo("CUSA12636"))
         self.hooks = self.root / "hooks.json"
 
     def tearDown(self):
@@ -62,7 +63,7 @@ class PrepareGameTest(unittest.TestCase):
     def test_other_executable_version_is_refused(self):
         (self.game / "eboot.bin").write_bytes(elf_fixture())
         self.pin(b"another executable")
-        with self.assertRaisesRegex(ValueError, "only version 01.00"):
+        with self.assertRaisesRegex(ValueError, "only Persona 3: Dancing in Moonlight 01.00"):
             full.prepare_game(self.game, self.root / "out", self.hooks)
 
     def test_other_title_is_refused(self):
@@ -71,6 +72,19 @@ class PrepareGameTest(unittest.TestCase):
         self.pin(elf_fixture())
         with self.assertRaisesRegex(ValueError, "CUSA00001"):
             full.prepare_game(self.game, self.root / "out", self.hooks)
+
+    def test_title_selects_its_profile(self):
+        # Without explicit hooks the folder's title picks the profile; each profile pins its own executable.
+        (self.game / "eboot.bin").write_bytes(elf_fixture())
+        for title, key in (("CUSA12636", "p3d"), ("CUSA12380", "p5d")):
+            with self.subTest(title=title):
+                (self.game / "sce_sys/param.sfo").write_bytes(sfo(title))
+                profile = game_profiles.for_title(title)
+                with self.assertRaisesRegex(ValueError, profile.hooks.name):
+                    full.prepare_game(self.game, self.root / key)  # the fixture is not the pinned executable
+                self.pin(elf_fixture())
+                _, record = full.prepare_game(self.game, self.root / key, self.hooks)
+                self.assertEqual((record["game"], record["title_id"], record["hooks"]), (key, title, str(self.hooks)))
 
     def test_folder_without_eboot_is_refused(self):
         self.pin(b"")

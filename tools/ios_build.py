@@ -336,7 +336,7 @@ def main() -> int:
     parser.add_argument("--sdk", choices=tuple(PLATFORMS), default="iphoneos")
     parser.add_argument("--opt", choices=("0", "1", "2"), default="2")
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--hooks", type=Path, default=full.DEFAULT_HOOKS)
+    parser.add_argument("--hooks", type=Path, help="default: the profile of the game folder's title")
     parser.add_argument("--gpu-backend", choices=("metal-compute", "shadps4"), default="shadps4",
                         help="shadps4 (default: decision 0004 on KosmicKrisp, the playable build; iphoneos only, "
                              "after `tools/build_ps4gpu.py build-ios`) or metal-compute (decision 0003, slow: "
@@ -367,11 +367,12 @@ def main() -> int:
         environment = full.go_environment()
         source = output / "src"
         source.mkdir(parents=True)
-        elf, game_dir, prepared = full.ELF, full.APP_DIR, None
+        elf, game_dir, prepared, hooks = full.ELF, full.APP_DIR, None, args.hooks or full.DEFAULT_HOOKS
         if args.game:
             game_dir = args.game.resolve()
             elf, prepared = full.prepare_game(game_dir, output / "input", args.hooks)
-        command = full.translate(source, args.opt, args.hooks, environment, elf, game_dir)
+            hooks = Path(prepared["hooks"])
+        command = full.translate(source, args.opt, hooks, environment, elf, game_dir)
         neutral_app_root(source / "main.c", game_dir)
         stage = "translate"
         atrac9 = build_libatrac9(args.sdk, args.jobs, output)
@@ -382,7 +383,7 @@ def main() -> int:
         if not gpu:  # the app's screens use ui_theme.h with either backend; libps4gpu's include brings it
             text = re.sub(r"(?m)^(\s*cflags = .*)$", lambda m: f"{m[1]} -I{ROOT}/runtime/gpu/ps4gpu", text)
         ninja.write_text(text)
-        manifest = full.provenance(command, args.opt, None, args.gpu_backend, args.hooks)
+        manifest = full.provenance(command, args.opt, None, args.gpu_backend, hooks)
         manifest.update({"sdk": args.sdk, "sdk_version": subprocess.check_output(
                              ["xcrun", "--sdk", args.sdk, "--show-sdk-version"], text=True).strip(),
                          "target": PLATFORMS[args.sdk][2], "bundle_id": args.bundle_id,

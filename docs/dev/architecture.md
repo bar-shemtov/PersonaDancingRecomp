@@ -10,7 +10,7 @@ your decrypted dump (eboot.bin, modules, sce_sys)      never tracked, never ship
         |  tools/ps4_intake.py            validate an extracted folder; encrypted input is refused
         v
 PS4Recomp translator (pinned revision + runtime/boot/p3d-boot.patch overlay)
-        |  AMD64 -> C, ahead of time; hooks from runtime/boot/p3d-cusa12636-hooks.json
+        |  AMD64 -> C, ahead of time; hooks from runtime/boot/<game>-<title>-hooks.json
         v
 generated C + host runtime (PS4Recomp runtime + overlay, runtime/modules)
         |  tools/full_boot_build.py       Apple clang, native arm64; no emulator, no JIT

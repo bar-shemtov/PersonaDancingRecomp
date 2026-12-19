@@ -380,9 +380,9 @@ def assemble(translator_record: dict) -> dict:
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(name, copy)
     copy_tree(ROOT / "runtime/linux", APP / "runtime/linux")
-    for name in ("p3d-cusa12636-hooks.json", "p3d-boot.patch"):
-        (APP / "runtime/boot").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "runtime/boot" / name, APP / "runtime/boot" / name)
+    (APP / "runtime/boot").mkdir(parents=True, exist_ok=True)
+    for path in (*sorted((ROOT / "runtime/boot").glob("*-hooks.json")), ROOT / "runtime/boot/p3d-boot.patch"):
+        shutil.copy2(path, APP / "runtime/boot" / path.name)
     copy_tree(ROOT / "runtime/gpu/ps4gpu", APP / "runtime/gpu/ps4gpu", "*.h")
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(ROOT / name, APP / name)
