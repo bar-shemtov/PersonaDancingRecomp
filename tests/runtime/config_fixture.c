@@ -226,6 +226,11 @@ static void parse_checks(void) {
           ps4_config_parse("[display]\ntouchControls = \"on\"\nbuttonIcons = \"ds4\"\n", &s, err, sizeof(err)) == 0 &&
               s.touch_controls == PS4_TOUCH_CONTROLS_ON && s.button_icons == PS4_BUTTON_ICONS_DS4,
           err);
+    s = d;
+    check("buttonIcons parses \"xbox\"",
+          ps4_config_parse("[display]\nbuttonIcons = \"xbox\"\n", &s, err, sizeof(err)) == 0 &&
+              s.button_icons == PS4_BUTTON_ICONS_XBOX,
+          err);
     static const int aniso_ok[] = {0, 2, 4, 8, 16};
     int aniso_all = 1;
     for (size_t i = 0; i < sizeof(aniso_ok) / sizeof(aniso_ok[0]); i++) {
@@ -275,7 +280,7 @@ static void parse_checks(void) {
         {"pauseButton in [system]", "[system]\npauseButton = \"on\"\n", "unknown key 'system.pauseButton'"},
         {"duplicate pauseButton", "[display]\npauseButton = \"on\"\npauseButton = \"off\"\n", "line 3: duplicate key"},
         {"touchControls yes", "[display]\ntouchControls = \"yes\"\n", "touchControls must be \"auto\", \"on\" or \"off\", got 'yes'"},
-        {"buttonIcons on", "[display]\nbuttonIcons = \"on\"\n", "buttonIcons must be \"auto\" or \"ds4\", got 'on'"},
+        {"buttonIcons on", "[display]\nbuttonIcons = \"on\"\n", "buttonIcons must be \"auto\", \"ds4\" or \"xbox\", got 'on'"},
         {"buttonIcons in [system]", "[system]\nbuttonIcons = \"ds4\"\n", "unknown key 'system.buttonIcons'"},
         {"fullscreen in [system]", "[system]\nfullscreen = true\n", "unknown key 'system.fullscreen'"},
         {"missing equals", "[display]\nmetalHud\n", "expected key = value"},

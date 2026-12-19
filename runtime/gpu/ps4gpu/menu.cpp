@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ps4gpu: in-game settings menu (see menu.h and ps4gpu.h). Phase 2 adds the Controls page:
-// controller choice and press-to-bind remapping, with the data and the capture in the host.
+// ps4gpu: in-game settings menu (see menu.h and ps4gpu.h), one menu for macOS, Linux, iPhone and iPad in
+// the game's own style (docs/dev/ui-design.md, "In-game settings menu"). Dear ImGui provides the font, the
+// input state and the renderer; rows, values, focus, dialogs and the prompt bar are drawn with its draw
+// lists (menu_draw.h) instead of ImGui widgets, so every platform gets the same look and rules. The data
+// (settings, bindings, DLC and save folders) stays with the host callbacks.
 #include "menu.h"
 
 #include <algorithm>
@@ -12,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -21,10 +25,10 @@
 #endif
 
 #include <imgui.h>
-#include <imgui_internal.h> // SetKeyOwner: left/right step the render-resolution slider
 
 #include "imgui/renderer/imgui_impl_vulkan.h"
 #include "ps4gpu.h"
+#include "menu_draw.h"
 #include "menu_gesture.h"
 #include "menu_theme.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -72,13 +76,25 @@ struct HostCopy {
     void (*save_view)(Ps4GpuSaveView*, void*) = nullptr;
     int (*save_set_folder)(const char*, char*, size_t, void*) = nullptr;
     void* save_user = nullptr;
+    void (*actions_view)(Ps4GpuMenuActions*, void*) = nullptr;
+    void (*action)(int, void*) = nullptr;
+    void* actions_user = nullptr;
+    int no_typed_folders = 0;
+    void (*input_changed)(int, void*) = nullptr;
 };
+
+// The last kind of input that reached the menu: the prompt bar draws its glyphs (controller buttons, key
+// caps, or plain labels for touch).
+enum class Source { Pad, Keyboard, Mouse, Touch };
 
 std::mutex g_mutex; // guards everything below except g_open
 std::atomic<bool> g_open{false};
 std::atomic<bool> g_quit_prompt{false}; // "Quit the game?" is up (set under g_mutex)
 std::atomic<bool> g_dlc_stale{true};   // the DLC snapshot is taken again before the page is drawn
 std::atomic<bool> g_save_stale{true};  // the save folder snapshot is taken again before the System page is drawn
+// The settings menu shows a question of its own or a folder is being typed: Escape answers that first.
+std::atomic<bool> g_inner_modal{false};
+std::atomic<int> g_source{static_cast<int>(Source::Keyboard)};
 void (*g_quit_handler)() = nullptr;     // host: the player confirmed Quit (set under g_mutex)
 void (*g_restart_handler)() = nullptr;  // host: restart the game to apply launch-only settings (g_mutex)
 std::vector<InputEvent> g_events;
@@ -95,29 +111,12 @@ struct RenderState {
     std::array<vk::Format, 1> formats{};
     std::chrono::steady_clock::time_point last;
     ImDrawData* draw_data = nullptr;
-    std::string status;     // last save result shown in the footer
-    bool status_error = false;
-    bool focus_next = false;       // focus the menu window (it was opened)
-    bool focus_first_item = false; // put the navigation cursor on the page's first setting
-    bool restart_confirm = false;  // "Restart now" was pressed: ask before restarting
-    bool restart_focus = false;    // put the navigation cursor on the confirming Restart button
-    int page = 0;                  // selected page (Display, System, Controls)
-    bool quit_shown = false;       // the quit prompt was drawn last frame (focus it when it opens)
-    bool dlc_text_active = false;  // a folder field (DLC or save) is being edited (page keys type instead)
-    bool popup_open_last = false;  // a popup was open last frame (the Circle that closed it must not close the menu)
-    bool touch_source = false;     // the latest pointer event came from a finger (iOS host, button bit 2)
-    ImGuiStyle base_style;         // the style after InitImGui; iOS sizes are scaled from it each frame
-    // A press that may become a touch scroll (iOS): see UpdateTouchScroll.
-    struct TouchScroll {
-        bool pending = false;  // the press is a candidate scroll (it started from a finger)
-        bool engaged = false;  // the press has moved vertically: it is a scroll, not a click
-        ImVec2 start{};
-        ImVec2 last{};
-        float velocity = 0.f;  // finger speed in pixels per second, decays after release
-    } touch;
+    bool opened = false;          // the menu (re)opened this frame: reset focus and play the opening
+    bool quit_shown = false;      // the quit prompt was drawn last frame
+    bool touch_source = false;    // the latest pointer event came from a finger (iOS host, button bit 2)
 } g_render;
 
-// Drawable pixels per point, set by the iOS host (0 on macOS, where the layout follows the drawable height).
+// Drawable pixels per point, set by the iOS host (0 on macOS and Linux, where the layout follows the drawable).
 std::atomic<float> g_pixels_per_point{0.f};
 // Screen corners the system may cover in points (the notch or Dynamic Island side), set by the iOS host.
 std::atomic<float> g_inset_left{0.f};
@@ -140,8 +139,8 @@ std::atomic<float> g_hold_progress{-1.f}; // two fingers (iOS host)
 std::atomic<uint64_t> g_hold_stamp_us{0};
 std::atomic<float> g_chord_progress{-1.f}; // L3+R3 (ps4gpu_menu_pad)
 std::atomic<uint64_t> g_chord_stamp_us{0};
-// Development only: PS4_MENU_FAKE_DEVICE=phone|tablet makes macOS take the iOS touch layout (1 point per
-// pixel) with the device class forced. Unset, nothing changes.
+// Development only: PS4_MENU_FAKE_DEVICE=phone|tablet lays the menu out as on a touch screen of that
+// class (a 390 or 820 point tall screen filling the drawable) with touch prompts. Unset, nothing changes.
 enum class FakeDevice { None, Phone, Tablet };
 FakeDevice FakeDeviceClass() {
     static const FakeDevice device = [] {
@@ -156,124 +155,46 @@ FakeDevice FakeDeviceClass() {
     }();
     return device;
 }
-float PixelsPerPoint() {
-    return FakeDeviceClass() != FakeDevice::None ? 1.f : g_pixels_per_point.load();
+// Drawable pixels per point of a touch screen, 0 for a desktop window.
+float PixelsPerPoint(float drawable_height) {
+    switch (FakeDeviceClass()) {
+    case FakeDevice::Phone:
+        return drawable_height / 390.f;
+    case FakeDevice::Tablet:
+        return drawable_height / 820.f;
+    default:
+        return g_pixels_per_point.load();
+    }
 }
-// Font size in pixels at FontScaleMain 1 (the atlas is rasterized at this size).
+// Font size in pixels the atlas starts with (ImGui rasterizes other sizes when they are drawn).
 constexpr float kBaseFontPx = 26.f;
-
-struct MenuLayout {
-    float scale; // font and layout scale (ImGui FontScaleMain): pixels per layout unit
-    float top;   // window top, pixels
-    ImVec2 size; // window size, pixels
-};
-
-// Laid out for a 1280x720 surface (the window's default drawable) and scaled with its height. The
-// top margin keeps the performance overlay (top-left corner) visible.
-// iOS: the drawable is in device pixels, so the layout is worked out in points. The text size is set
-// for the device class: a phone (short side under 500 points) gets 17.5 point text and nearly the whole
-// screen (96% of the width, less the notch side, and 92% of the height); a tablet gets 21 point text,
-// at most 70% of the width and 80% of the height. The window stays scrollable.
-MenuLayout ComputeLayout(vk::Extent2D extent) {
-    const float w = static_cast<float>(extent.width);
-    const float h = static_cast<float>(extent.height);
-    const float ppp = PixelsPerPoint();
-    if (ppp <= 0.f) {
-        const float scale = std::clamp(h / 720.f, 0.75f, 3.f);
-        const float top = 64.f * scale;
-        return {scale, top,
-                ImVec2{std::min(1152.f * scale, w * 0.94f),
-                       std::max(200.f, std::min(632.f * scale, h - top - 16.f * scale))}};
-    }
-    const FakeDevice fake = FakeDeviceClass();
-    const bool phone = fake != FakeDevice::None ? fake == FakeDevice::Phone : std::min(w, h) / ppp < 500.f;
-    const float scale = (phone ? 17.5f : 21.f) * ppp / kBaseFontPx;
-    if (phone) {
-        const float inset = fake != FakeDevice::None
-                                ? 44.f * ppp
-                                : std::max(g_inset_left.load(), g_inset_right.load()) * ppp;
-        const float height = 0.92f * h;
-        const float width = std::min(0.96f * w, w - 2.f * (inset + 8.f * ppp));
-        return {scale, (h - height) * 0.5f, ImVec2{width, height}};
-    }
-    const float top = 40.f * ppp;
-    return {scale, top,
-            ImVec2{0.70f * w, std::max(200.f * ppp, std::min(0.80f * h, h - top - 16.f * ppp))}};
-}
-
-// iOS touch rows: a tab is 42 points tall (its own frame padding; widgets keep the normal padding).
-ImVec2 TabFramePadding() {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float ppp = PixelsPerPoint();
-    if (ppp <= 0.f) {
-        return style.FramePadding;
-    }
-    const float font_px = kBaseFontPx * style.FontScaleMain;
-    return ImVec2(style.FramePadding.x, std::max(style.FramePadding.y, (42.f * ppp - font_px) * 0.5f));
-}
-
-// iOS: a finger that moves mostly vertically (more than 8 points) scrolls the settings window instead
-// of pressing what it started on. A press that stays still is a click, as before; a mostly horizontal
-// drag still moves sliders. After a scroll is released it keeps moving and slows over about half a second.
-void UpdateTouchScroll(const ImGuiIO& io, float ppp) {
-    auto& t = g_render.touch;
-    auto scroll_by = [](float delta) {
-        ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() + delta, 0.f, ImGui::GetScrollMaxY()));
-    };
-    if (io.MouseClicked[0]) {
-        t = {};
-        t.pending = g_render.touch_source;
-        t.start = t.last = io.MousePos;
-    }
-    if (io.MouseDown[0] && t.pending) {
-        const float dx = io.MousePos.x - t.start.x;
-        const float dy = io.MousePos.y - t.start.y;
-        if (!t.engaged && std::fabs(dy) > 8.f * ppp && std::fabs(dy) >= std::fabs(dx)) {
-            t.engaged = true;
-            t.last = io.MousePos;
-        }
-        if (t.engaged) {
-            ImGui::ClearActiveID(); // the press is no longer a click or a slider drag
-            const float move = io.MousePos.y - t.last.y;
-            t.last = io.MousePos;
-            if (io.DeltaTime > 0.f) {
-                t.velocity = 0.5f * t.velocity + 0.5f * (move / io.DeltaTime);
-            }
-            scroll_by(-move);
-        }
-    }
-    if (io.MouseReleased[0]) {
-        t.pending = false;
-        t.engaged = false;
-    }
-    if (!t.pending && std::fabs(t.velocity) > 4.f && io.DeltaTime > 0.f) {
-        scroll_by(-t.velocity * io.DeltaTime);
-        t.velocity *= std::exp(-io.DeltaTime / 0.17f); // about 5% left after half a second
-    } else if (!t.pending) {
-        t.velocity = 0.f;
-    }
-}
-
-// Called right after a page's first widget.
-void FocusFirstItem() {
-    if (g_render.focus_first_item) {
-        ImGui::SetKeyboardFocusHere(-1);
-        ImGui::SetNavCursorVisible(true);
-        g_render.focus_first_item = false;
-    }
-}
 
 void CheckVk(vk::Result result) {
     std::fprintf(stderr, "[ps4gpu] FATAL menu Vulkan error %s\n", vk::to_string(result).c_str());
     std::abort();
 }
 
+bool InputActive();
+
+// The host learns when the game loses or gets back the input (ps4gpu.h, input_changed).
+void NotifyInputLocked(bool was_active) {
+    const bool active = InputActive();
+    if (active != was_active && g_host.input_changed) {
+        g_host.input_changed(active ? 1 : 0, g_host.user);
+    }
+}
+
 void SetOpenLocked(bool open) {
     if (g_open.load() == open) {
         return;
     }
+    const bool was_active = InputActive();
     g_open = open;
-    if (!open) g_requested_page = -1;
+    NotifyInputLocked(was_active);
+    if (!open) {
+        g_requested_page = -1;
+        g_inner_modal = false;
+    }
     g_events.clear();
     if (open) {
         g_clear_input = true;
@@ -292,7 +213,9 @@ void SetQuitPromptLocked(bool open) {
     if (g_quit_prompt.load() == open) {
         return;
     }
+    const bool was_active = InputActive();
     g_quit_prompt = open;
+    NotifyInputLocked(was_active);
     g_events.clear();
     if (open) {
         g_clear_input = true;
@@ -312,15 +235,18 @@ void InitImGui(const Vulkan::Instance& instance, vk::Format format, u32 frames_i
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    // The menu navigates itself; ImGui only reports keys (with its repeat: 0.4 s, then every 0.1 s).
+    io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     io.BackendPlatformName = "ps4gpu_menu";
+    io.KeyRepeatDelay = 0.4f;
+    io.KeyRepeatRate = 0.1f;
 
     ImFontConfig font_cfg;
     font_cfg.FontDataOwnedByAtlas = true;
     ImFont* font = io.Fonts->AddFontFromMemoryCompressedTTF(
         ps4gpu_menu_font_compressed_data, static_cast<int>(ps4gpu_menu_font_compressed_size),
-        26.0f, &font_cfg);
+        kBaseFontPx, &font_cfg);
     if (!font) {
         std::fprintf(stderr, "[ps4gpu] FATAL menu font could not be loaded\n");
         std::abort();
@@ -329,9 +255,7 @@ void InitImGui(const Vulkan::Instance& instance, vk::Format format, u32 frames_i
 
     ImGuiStyle& style = ImGui::GetStyle();
     ps4gpu_theme::ApplyStyle(style);
-    style.FontSizeBase = 26.0f;
-    style.ScaleAllSizes(1.4f);
-    g_render.base_style = style;
+    style.FontSizeBase = kBaseFontPx;
 
     g_render.format = format;
     g_render.formats[0] = format;
@@ -375,37 +299,74 @@ void DrainInput(ImGuiIO& io) {
     if (clear) {
         io.ClearInputKeys();
         io.ClearInputMouse();
-        g_render.focus_next = true;
-        g_render.focus_first_item = true;
+        g_render.opened = true;
     }
     for (const auto& e : events) {
         switch (e.type) {
         case InputEvent::Key:
+            io.AddKeyEvent(static_cast<ImGuiKey>(e.key), e.down);
+            if (e.down && e.key != ImGuiKey_Escape) {
+                g_source = static_cast<int>(Source::Keyboard);
+            }
+            break;
         case InputEvent::PadKey:
             io.AddKeyEvent(static_cast<ImGuiKey>(e.key), e.down);
+            if (e.down) {
+                g_source = static_cast<int>(Source::Pad);
+            }
             break;
         case InputEvent::Char:
             io.AddInputCharacter(static_cast<unsigned int>(e.key));
+            g_source = static_cast<int>(Source::Keyboard);
             break;
         case InputEvent::PadAnalog:
             io.AddKeyAnalogEvent(static_cast<ImGuiKey>(e.key), e.down, e.x);
+            if (e.down) {
+                g_source = static_cast<int>(Source::Pad);
+            }
             break;
-        case InputEvent::MousePos:
+        case InputEvent::MousePos: {
             g_render.touch_source = e.key != 0;
             if (e.x < 0.f || e.y < 0.f) {
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-            } else {
-                io.AddMousePosEvent(e.x * io.DisplaySize.x, e.y * io.DisplaySize.y);
+                break;
+            }
+            const ImVec2 p(e.x * io.DisplaySize.x, e.y * io.DisplaySize.y);
+            const ImVec2 was = io.MousePos;
+            io.AddMousePosEvent(p.x, p.y);
+            // A pointer that rests does not take the prompts from the keyboard or a controller.
+            if (g_render.touch_source || !ImGui::IsMousePosValid(&was) || std::fabs(was.x - p.x) + std::fabs(was.y - p.y) > 2.f) {
+                g_source = static_cast<int>(g_render.touch_source ? Source::Touch : Source::Mouse);
             }
             break;
+        }
         case InputEvent::MouseButton:
             io.AddMouseButtonEvent(e.key, e.down);
+            if (e.down) {
+                g_source = static_cast<int>(g_render.touch_source ? Source::Touch : Source::Mouse);
+            }
             break;
         case InputEvent::Wheel:
             io.AddMouseWheelEvent(0.f, e.y);
+            g_source = static_cast<int>(Source::Mouse);
             break;
         }
     }
+}
+
+// Present thread: the result of the last change, shown on the help line (errors stay until the next change).
+struct Status {
+    std::string text;
+    bool error = false;
+    double at = -1.0; // seconds (UI clock) when it was set
+};
+Status g_status;
+double g_ui_time = 0.0; // seconds since the renderer started (UI clock)
+
+void SetStatus(std::string text, bool error) {
+    g_status.text = std::move(text);
+    g_status.error = error;
+    g_status.at = g_ui_time;
 }
 
 // Applies a changed setting: overlay and cap here, the rest (HUD, saving) by the host.
@@ -422,663 +383,39 @@ void Commit(HostCopy& host, const Ps4GpuMenuSettings& next) {
     }
     char error[512] = "";
     if (!host.on_change) {
-        g_render.status = "Applied for this run (no settings file attached)";
-        g_render.status_error = true;
+        SetStatus("Applied for this run only: no settings file is attached.", true);
     } else if (host.on_change(&next, error, sizeof(error), host.user) != 0) {
-        g_render.status = host.config_error.empty()
-                              ? std::string("Not saved: ") + error
-                              : std::string("Applied for this run; not saved (the settings file has "
-                                            "an error, see above)");
-        g_render.status_error = true;
+        SetStatus(host.config_error.empty() ? std::string("Not saved: ") + error
+                                            : std::string("Applied for this run only: the settings file has an error."),
+                  true);
     } else {
-        g_render.status = "Saved to " + host.config_path;
-        g_render.status_error = false;
+        SetStatus("Saved", false);
     }
     std::fprintf(stderr,
                  "[ps4gpu] menu settings: showFpsCounter=%d metalHud=%d frameRateCap=%d isPS4Pro=%d "
                  "renderHeight=%d mouse=%d (%s)\n",
                  next.show_fps_counter, next.metal_hud, next.frame_rate_cap, next.is_ps4_pro,
                  next.render_height, next.game_mouse,
-                 g_render.status.c_str());
+                 g_status.error ? g_status.text.c_str() : ("saved to " + host.config_path).c_str());
     std::fprintf(stderr,
                  "[ps4gpu] menu graphics: scalingFilter=%d sharpness=%d anisotropicFiltering=%d "
-                 "antiAliasing=%d pauseButton=%d\n",
+                 "antiAliasing=%d pauseButton=%d touchControls=%d buttonIcons=%d skipIntro=%d fullscreen=%d "
+                 "windowHeight=%d\n",
                  next.scaling_filter, next.sharpness, next.anisotropy, next.anti_aliasing,
-                 next.pause_button);
+                 next.pause_button, next.touch_controls, next.button_icons, next.skip_intro, next.fullscreen,
+                 next.window_height);
 }
 
-void EnvNote(const HostCopy& host, unsigned bit) {
-    for (int i = 0; i < PS4GPU_MENU_ENV_COUNT; ++i) {
-        if (bit == (1u << i) && (host.env_mask & bit)) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(%s was set at launch; it overrides the file)",
-                                host.env_names[i].empty() ? "an environment variable"
-                                                          : host.env_names[i].c_str());
-        }
-    }
-}
-
-// Launch-only settings (render resolution, PS4 Pro mode) that differ from this run: offers to restart the
-// game (the host re-executes it with the same arguments; nothing is applied to the running game).
-void DrawRestartForLaunchSettings(const HostCopy& host, const Ps4GpuMenuSettings& next) {
-    const int next_height = next.render_height ? next.render_height : (next.is_ps4_pro ? 2160 : 1080);
-    const bool size_pending = host.render_size_known && next_height != host.render_height;
-    const bool pro_pending = (next.is_ps4_pro != 0) != (host.ps4_pro_at_launch != 0);
-    if (!size_pending && !pro_pending) {
-        g_render.restart_confirm = false;
-        return;
-    }
-    void (*restart)() = nullptr;
-    {
-        std::scoped_lock lk{g_mutex};
-        restart = g_restart_handler;
-    }
-    ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_YELLOW), "    Saved; takes effect when the game restarts (%s%s%s).",
-                       size_pending ? "render resolution" : "", size_pending && pro_pending ? ", " : "",
-                       pro_pending ? "PS4 Pro mode" : "");
-    if (!restart) {
-#if TARGET_OS_IPHONE
-        // An iOS app cannot start itself again: the host offers no restart (ps4_settings_menu.m).
-        ImGui::TextUnformatted("    Close and reopen the app to apply.");
-#endif
-        return;
-    }
-    if (!g_render.restart_confirm) {
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 1.2f);
-        if (ImGui::Button("Restart now to apply")) {
-            g_render.restart_confirm = true;
-            g_render.restart_focus = true;
-        }
-        return;
-    }
-    ImGui::TextUnformatted("    Restart the game now? It boots again from the start; progress since your last");
-    ImGui::TextUnformatted("    in-game save is lost.");
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 1.2f);
-    if (g_render.restart_focus) {
-        ImGui::SetKeyboardFocusHere(0);
-        ImGui::SetNavCursorVisible(true);
-        g_render.restart_focus = false;
-    }
-    if (ImGui::Button("Restart")) {
-        std::fprintf(stderr, "[ps4gpu] restart requested from the settings menu\n");
-        restart();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel##restart")) {
-        g_render.restart_confirm = false;
-    }
-}
-
-// Render resolution ([display] renderHeight): 0 = the game's choice, else 540..2160 in steps of 180.
-constexpr int RenderHeightMin = 540, RenderHeightMax = 2160, RenderHeightStep = 180;
-constexpr int RenderSteps = (RenderHeightMax - RenderHeightMin) / RenderHeightStep + 1; // 10 sizes
-
-void DrawRenderResolution(const HostCopy& host, Ps4GpuMenuSettings& next) {
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Render resolution (applies when the game restarts)");
-    EnvNote(host, PS4GPU_MENU_ENV_RENDER_HEIGHT);
-    int step = 0;
-    if (next.render_height >= RenderHeightMin && next.render_height <= RenderHeightMax) {
-        step = (next.render_height - RenderHeightMin) / RenderHeightStep + 1;
-    }
-    char label[96];
-    if (step == 0) {
-        std::snprintf(label, sizeof(label), "Game default: %s",
-                      next.is_ps4_pro ? "3840x2160 (PS4 Pro mode)" : "1920x1080 (base PS4)");
-    } else {
-        const int h = RenderHeightMin + (step - 1) * RenderHeightStep;
-        std::snprintf(label, sizeof(label), "%dx%d", h * 16 / 9, h);
-    }
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 20.f);
-    bool changed = ImGui::SliderInt("##render_resolution", &step, 0, RenderSteps, label,
-                                    ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
-    // Left/right (d-pad or arrows) step the slider while it has the navigation cursor, without
-    // first activating it with Cross. Owning the keys keeps navigation from moving the cursor
-    // sideways (it only moves on keys without an owner).
-    if (ImGui::IsItemFocused() && !ImGui::IsItemActive()) {
-        const ImGuiID id = ImGui::GetItemID();
-        for (const ImGuiKey key : {ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, ImGuiKey_GamepadDpadRight,
-                                   ImGuiKey_RightArrow}) {
-            ImGui::SetKeyOwner(key, id);
-        }
-        if ((ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) &&
-            step > 0) {
-            --step;
-            changed = true;
-        }
-        if ((ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow)) &&
-            step < RenderSteps) {
-            ++step;
-            changed = true;
-        }
-    }
-    if (changed) {
-        next.render_height = step == 0 ? 0 : RenderHeightMin + (step - 1) * RenderHeightStep;
-    }
-    if (!host.render_size_known) {
-        ImGui::TextDisabled("    This run: not reported. This build has no render-size hook, so the setting");
-        ImGui::TextDisabled("    has no effect (rebuild with tools/full_boot_build.py).");
-    } else if (host.render_width == host.game_render_width &&
-               host.render_height == host.game_render_height) {
-        ImGui::Text("    This run: %dx%d (the game's choice).", host.render_width, host.render_height);
-    } else {
-        ImGui::Text("    This run: %dx%d (the game chose %dx%d).", host.render_width, host.render_height,
-                    host.game_render_width, host.game_render_height);
-    }
-    DrawRestartForLaunchSettings(host, next);
-}
-
-// Window (live, [display] fullscreen and windowHeight): native full screen, and the content height of the
-// window at 16:9 (Default = the launch size). The host applies both at once (on_change); sizes that do not
-// fit the screen are shown disabled and the host clamps any saved value.
-constexpr int WindowHeights[] = {0, 540, 720, 900, 1080, 1440};
-
-void DrawWindowMode(const HostCopy& host, Ps4GpuMenuSettings& next) {
-    ImGui::Spacing();
-    bool full = next.fullscreen != 0;
-    if (ImGui::Checkbox("Fullscreen", &full)) {
-        next.fullscreen = full;
-    }
-    EnvNote(host, PS4GPU_MENU_ENV_FULLSCREEN);
-    ImGui::TextUnformatted("Window size (16:9)");
-    EnvNote(host, PS4GPU_MENU_ENV_WINDOW_HEIGHT);
-    for (size_t i = 0; i < sizeof(WindowHeights) / sizeof(WindowHeights[0]); ++i) {
-        const int h = WindowHeights[i];
-        const bool too_big = h > 0 && host.window_max_height > 0 && h > host.window_max_height;
-        char label[16];
-        if (h == 0) {
-            std::snprintf(label, sizeof(label), "Default");
-        } else {
-            std::snprintf(label, sizeof(label), "%dp", h);
-        }
-        if (i) {
-            ImGui::SameLine();
-        }
-        ImGui::BeginDisabled(too_big);
-        if (ImGui::RadioButton(label, next.window_height == h)) {
-            next.window_height = h;
-        }
-        ImGui::EndDisabled();
-    }
-    if (host.window_max_height > 0) {
-        ImGui::TextDisabled("    Largest that fits this screen: %dx%d. Larger sizes are off.",
-                            host.window_max_height * 16 / 9, host.window_max_height);
-    }
-}
-
-// Left/right (d-pad or arrows) step an integer slider while it has the navigation cursor (as the
-// render-resolution slider does). Returns whether the value changed.
-bool StepFocusedSlider(int& value, int min, int max) {
-    if (!ImGui::IsItemFocused() || ImGui::IsItemActive()) {
-        return false;
-    }
-    const ImGuiID id = ImGui::GetItemID();
-    for (const ImGuiKey key :
-         {ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow}) {
-        ImGui::SetKeyOwner(key, id);
-    }
-    const int old = value;
-    if ((ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) &&
-        value > min) {
-        --value;
-    }
-    if ((ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow)) &&
-        value < max) {
-        ++value;
-    }
-    return value != old;
-}
-
-// Graphics options (decision 0007; live, [display] scalingFilter, sharpness, anisotropicFiltering,
-// antiAliasing): how the game image is scaled into the window, texture filtering and anti-aliasing.
-void DrawGraphicsOptions(const HostCopy& host, Ps4GpuMenuSettings& next) {
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Scaling filter");
-    if (ImGui::RadioButton("Linear", next.scaling_filter == 0)) {
-        next.scaling_filter = 0;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("FSR 1", next.scaling_filter == 1)) {
-        next.scaling_filter = 1;
-    }
-    ImGui::BeginDisabled(next.scaling_filter != 1);
-    ImGui::TextUnformatted("Sharpness");
-    ImGui::SameLine();
-    char label[32];
-    std::snprintf(label, sizeof(label), next.sharpness ? "%d" : "0 (off)", next.sharpness);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.f);
-    int sharpness = next.sharpness;
-    bool changed = ImGui::SliderInt("##sharpness", &sharpness, 0, 10, label,
-                                    ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
-    changed |= StepFocusedSlider(sharpness, 0, 10);
-    if (changed) {
-        next.sharpness = sharpness;
-    }
-    ImGui::EndDisabled();
-    // What the filter does with this run's sizes: the frame is letterboxed at 16:9 into the drawable.
-    const ImVec2 drawable = ImGui::GetIO().DisplaySize;
-    if (host.render_size_known && drawable.x > 0.f && drawable.y > 0.f) {
-        const float fit_h = std::min(drawable.y, drawable.x * 9.f / 16.f);
-        const int out_h = static_cast<int>(fit_h);
-        const char* what = out_h > host.render_height ? "upscaled"
-                           : out_h < host.render_height ? "downscaled"
-                                                        : "shown 1:1";
-        ImGui::Text("    This run: %dx%d rendered, %s to %dx%d.", host.render_width,
-                    host.render_height, what, out_h * 16 / 9, out_h);
-    }
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Anisotropic filtering");
-    static constexpr int AnisoLevels[] = {0, 2, 4, 8, 16};
-    for (size_t i = 0; i < sizeof(AnisoLevels) / sizeof(AnisoLevels[0]); ++i) {
-        const int level = AnisoLevels[i];
-        char name[16];
-        std::snprintf(name, sizeof(name), level ? "%dx" : "Game", level);
-        if (i) {
-            ImGui::SameLine();
-        }
-        if (ImGui::RadioButton(name, next.anisotropy == level)) {
-            next.anisotropy = level;
-        }
-    }
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Anti-aliasing");
-    if (ImGui::RadioButton("Off", next.anti_aliasing == 0)) {
-        next.anti_aliasing = 0;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("FXAA", next.anti_aliasing == 1)) {
-        next.anti_aliasing = 1;
-    }
-}
-
-void DrawDisplayTab(HostCopy& host) {
-    Ps4GpuMenuSettings next = host.settings;
-    bool fps = next.show_fps_counter != 0;
-    if (ImGui::Checkbox("FPS counter and frame time", &fps)) {
-        next.show_fps_counter = fps;
-    }
-    FocusFirstItem();
-    EnvNote(host, PS4GPU_MENU_ENV_SHOW_FPS_COUNTER);
-
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
-    // iOS: the host never enables Apple's Metal HUD (it can lock up the GPU; decision 0009), so the
-    // checkbox is left out there instead of doing nothing.
-    bool hud = next.metal_hud != 0;
-    if (ImGui::Checkbox("Apple Metal HUD", &hud)) {
-        next.metal_hud = hud;
-    }
-    EnvNote(host, PS4GPU_MENU_ENV_METAL_HUD);
-    if (!host.metal_hud_live) {
-        ImGui::TextDisabled("    The HUD was off at launch: turning it on takes effect after a restart.");
-    }
-#endif
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Pause button during songs");
-    if (ImGui::RadioButton("Automatic (touch screens)", next.pause_button == 0)) {
-        next.pause_button = 0;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("On##pause", next.pause_button == 1)) {
-        next.pause_button = 1;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Off##pause", next.pause_button == 2)) {
-        next.pause_button = 2;
-    }
-
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Frame-rate cap");
-    EnvNote(host, PS4GPU_MENU_ENV_FRAME_RATE_CAP);
-    if (ImGui::RadioButton("30 (game runs at half speed)", next.frame_rate_cap == 30)) {
-        next.frame_rate_cap = 30;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("60 FPS", next.frame_rate_cap == 60)) {
-        next.frame_rate_cap = 60;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("120 FPS", next.frame_rate_cap == 120)) {
-        next.frame_rate_cap = 120;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("240 FPS", next.frame_rate_cap == 240)) {
-        next.frame_rate_cap = 240;
-    }
-    ImGui::TextDisabled("120 and 240 FPS apply during songs only.");
-
-    DrawWindowMode(host, next);
-    DrawRenderResolution(host, next);
-    DrawGraphicsOptions(host, next);
-
-    if (std::memcmp(&next, &host.settings, sizeof(next)) != 0) {
-        Commit(host, next);
-    }
-}
-
-// Present thread only: the save folder snapshot (taken when the menu opens and after a save) and the text
-// that the field edits.
+// Present thread only: the folder snapshots (taken when the menu opens and after a save) and the text that
+// the folder fields edit.
 Ps4GpuSaveView g_save_view;
 char g_save_edit[1024] = "";
-
-// System page, below the launch settings: the save-data root and a field to change it (saved to config.toml;
-// applies at next launch; existing saves are never moved, copied or deleted).
-void DrawSaveFolder(const HostCopy& host) {
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Save folder (applies at next launch; existing saves are not moved)");
-    EnvNote(host, PS4GPU_MENU_ENV_SAVE_FOLDER);
-    if (!host.save_view || !host.save_set_folder) {
-        ImGui::TextDisabled("    The save folder is not available: the host attached no save provider.");
-        return;
-    }
-    if (g_save_stale.exchange(false)) {
-        std::memset(&g_save_view, 0, sizeof(g_save_view));
-        host.save_view(&g_save_view, host.save_user);
-        std::snprintf(g_save_edit, sizeof(g_save_edit), "%s", g_save_view.folder_value);
-    }
-    ImGui::PushTextWrapPos(0.f);
-    ImGui::Text("This run saves to: %s", g_save_view.folder);
-    ImGui::TextDisabled("    Source: %s", g_save_view.source);
-    ImGui::PopTextWrapPos();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 34.f);
-    const bool entered = ImGui::InputText("##save_folder", g_save_edit, sizeof(g_save_edit),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
-    g_render.dlc_text_active = g_render.dlc_text_active || ImGui::IsItemActive();
-    ImGui::SameLine();
-    if (ImGui::Button("Save##save_folder") || entered) {
-        char error[256] = "";
-        if (host.save_set_folder(g_save_edit, error, sizeof(error), host.save_user) != 0) {
-            g_render.status = host.config_error.empty()
-                                  ? std::string("Not saved: ") + error
-                                  : std::string("Not saved (the settings file has an error, see above)");
-            g_render.status_error = true;
-        } else {
-            g_render.status = "Saved to " + host.config_path + " (the save folder applies at next launch)";
-            g_render.status_error = false;
-            g_save_stale = true;
-        }
-    }
-    ImGui::TextDisabled("    Leave blank for the default. Relative paths start beside config.toml.");
-    if (g_save_view.env_fixed) {
-        ImGui::TextDisabled("    PS4_SAVEDATA_DIR is set for this run: it overrides the saved folder.");
-    }
-}
-
-void DrawSystemTab(HostCopy& host) {
-    Ps4GpuMenuSettings next = host.settings;
-    g_render.dlc_text_active = false; // set again by DrawSaveFolder if its field is being edited
-    bool skip = next.skip_intro != 0;
-    if (ImGui::Checkbox("Skip intro", &skip)) next.skip_intro = skip;
-    FocusFirstItem();
-    bool pro = next.is_ps4_pro != 0;
-    if (ImGui::Checkbox("PS4 Pro (Neo) mode", &pro)) {
-        next.is_ps4_pro = pro;
-    }
-    FocusFirstItem();
-    EnvNote(host, PS4GPU_MENU_ENV_IS_PS4_PRO);
-    ImGui::TextDisabled("    Both take effect on the next launch.");
-    ImGui::Text("    This run: %s.", host.ps4_pro_at_launch ? "PS4 Pro (Neo) mode" : "base PS4");
-    DrawRestartForLaunchSettings(host, next);
-    if (std::memcmp(&next, &host.settings, sizeof(next)) != 0) {
-        Commit(host, next);
-    }
-    DrawSaveFolder(host);
-}
-
-// Present thread only: the Controls page snapshot (large; rebuilt every frame the page is shown).
-Ps4GpuControlsView g_controls_view;
-
-// Controls page, first row: [input] mouse. The host applies it at once (the game's menu hooks read the
-// setting at every poll) and saves it.
-void DrawGameMouse(HostCopy& host) {
-    Ps4GpuMenuSettings next = host.settings;
-    bool mouse = next.game_mouse != 0;
-    if (ImGui::Checkbox("Mouse and touch input", &mouse)) {
-        next.game_mouse = mouse;
-    }
-    FocusFirstItem();
-    if (std::memcmp(&next, &host.settings, sizeof(next)) != 0) {
-        Commit(host, next);
-    }
-    ImGui::Spacing();
-}
-
-void DrawControlsTab(HostCopy& host) {
-    DrawGameMouse(host);
-    if (!host.controls_view || !host.controls_command) {
-        ImGui::TextUnformatted("Controls are not available: the host attached no controls provider.");
-        g_render.focus_first_item = false;
-        return;
-    }
-    Ps4GpuControlsView& view = g_controls_view;
-    host.controls_view(&view, host.controls_user);
-    const auto command = [&host](int cmd, int row, int device, int arg) {
-        host.controls_command(cmd, row, device, arg, host.controls_user);
-    };
-
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.f);
-    const char* preview =
-        view.choice >= 0 && view.choice < view.choice_count ? view.choices[view.choice] : "";
-    if (ImGui::BeginCombo("Game controller", preview)) {
-        for (int i = 0; i < view.choice_count; ++i) {
-            ImGui::PushID(i);
-            if (ImGui::Selectable(view.choices[i], i == view.choice)) {
-                command(PS4GPU_CONTROLS_CHOOSE, 0, 0, i);
-            }
-            if (i == view.choice) {
-                ImGui::SetItemDefaultFocus();
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-    FocusFirstItem();
-    ImGui::TextDisabled("Driving the game now: %s", view.active);
-    if (ImGui::Button("Reset all to defaults")) {
-        command(PS4GPU_CONTROLS_RESET, 0, -1, 0);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Reset keyboard")) {
-        command(PS4GPU_CONTROLS_RESET, 0, PS4GPU_CONTROLS_KEYBOARD, 0);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Reset controller")) {
-        command(PS4GPU_CONTROLS_RESET, 0, PS4GPU_CONTROLS_PAD, 0);
-    }
-    ImGui::TextDisabled("Cross / Enter / click: set.  Square / right-click: add another.  "
-                        "Triangle / Backspace: unbind.");
-    if (view.message[0]) {
-        ImGui::TextColored(view.message_error ? ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE)
-                                              : ps4gpu_theme::Color(PS4_UI_MUTED),
-                           "%s", view.message);
-    }
-
-    const ImVec4 conflict_color = ps4gpu_theme::Color(PS4_UI_YELLOW);
-    const float table_height =
-        std::max(ImGui::GetFrameHeight() * 3.f,
-                 ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.5f);
-    // Header in its own table; the rows scroll in a navigation-flattened child so the d-pad moves
-    // straight from the reset buttons into the cells (a ScrollY table's own child window would
-    // first take the cursor as a whole and need an extra Cross to enter). Navigation keeps the
-    // focused cell visible, which is how the pad scrolls the page.
-    const auto setup_columns = [&view]() {
-        ImGui::TableSetupColumn("PS4 input", ImGuiTableColumnFlags_WidthStretch, 0.8f);
-        ImGui::TableSetupColumn("Keyboard", ImGuiTableColumnFlags_WidthStretch, 1.f);
-        ImGui::TableSetupColumn(view.pad_column, ImGuiTableColumnFlags_WidthStretch, 1.f);
-    };
-    if (ImGui::BeginTable("controls_header", 3, ImGuiTableFlags_None,
-                          ImVec2(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize, 0.f))) {
-        setup_columns();
-        // Plain text: TableHeadersRow() cells would take the pad cursor.
-        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-        for (int col = 0; col < 3; ++col) {
-            ImGui::TableSetColumnIndex(col);
-            ImGui::TextUnformatted(ImGui::TableGetColumnName(col));
-        }
-        ImGui::EndTable();
-    }
-    const bool scroll_open = ImGui::BeginChild("controls_rows", ImVec2(0.f, table_height),
-                                               ImGuiChildFlags_NavFlattened);
-    if (scroll_open && ImGui::BeginTable("controls", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
-        setup_columns();
-        for (int row = 0; row < view.row_count && row < PS4GPU_CONTROLS_MAX_ROWS; ++row) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(view.rows[row].label);
-            for (int device = 0; device < 2; ++device) {
-                ImGui::TableSetColumnIndex(1 + device);
-                ImGui::PushID(row * 2 + device);
-                const bool conflict = view.rows[row].conflict[device] != 0;
-                if (conflict) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, conflict_color);
-                }
-                if (ImGui::Button(view.rows[row].binding[device], ImVec2(-FLT_MIN, 0.f))) {
-                    command(PS4GPU_CONTROLS_CAPTURE, row, device, 0);
-                }
-                if (conflict) {
-                    ImGui::PopStyleColor();
-                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
-                        ImGui::SetTooltip("An input here also drives another PS4 input of the same kind.");
-                    }
-                }
-                const bool focused = ImGui::IsItemFocused();
-                if ((ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ||
-                    (focused && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false))) {
-                    command(PS4GPU_CONTROLS_CAPTURE, row, device, 1);
-                } else if (focused && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) ||
-                                       ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) {
-                    command(PS4GPU_CONTROLS_CLEAR, row, device, 0);
-                }
-                ImGui::PopID();
-            }
-        }
-        ImGui::EndTable();
-    }
-    ImGui::EndChild();
-    ImGui::TextDisabled("Yellow: the input also drives another button (or another stick direction).");
-
-    // Press-to-bind: the host captures the next key or controller input.
-    if (view.capture_row >= 0 && !ImGui::IsPopupOpen("Bind input")) {
-        ImGui::OpenPopup("Bind input");
-    }
-    if (ImGui::BeginPopupModal("Bind input", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        if (view.capture_row < 0) {
-            ImGui::CloseCurrentPopup();
-        } else {
-            const bool keyboard = view.capture_device == PS4GPU_CONTROLS_KEYBOARD;
-            ImGui::Text("%s %s %s", keyboard ? "Press a key" : "Press a controller button or move a stick",
-                        view.capture_add ? "to add to" : "for",
-                        view.rows[view.capture_row].label);
-            ImGui::TextDisabled("%d s left.  %s", view.capture_ms_left / 1000 + 1,
-                                keyboard ? "Escape cancels." : "Escape, Cancel or waiting cancels.");
-            if (ImGui::Button("Cancel")) {
-                command(PS4GPU_CONTROLS_CANCEL, 0, 0, 0);
-            }
-        }
-        ImGui::EndPopup();
-    }
-    // A captured input that is already bound elsewhere.
-    if (view.question && !ImGui::IsPopupOpen("Binding conflict")) {
-        ImGui::OpenPopup("Binding conflict");
-    }
-    if (ImGui::BeginPopupModal("Binding conflict", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
-        if (!view.question) {
-            ImGui::CloseCurrentPopup();
-        } else {
-            ImGui::TextUnformatted(view.question_text);
-            if (ImGui::Button("Move it here")) {
-                command(PS4GPU_CONTROLS_RESOLVE, 0, 0, 1);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Keep both")) {
-                command(PS4GPU_CONTROLS_RESOLVE, 0, 0, 0);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
-                command(PS4GPU_CONTROLS_CANCEL, 0, 0, 0);
-            }
-        }
-        ImGui::EndPopup();
-    }
-}
-
-// "Quit the game?" (Quit / Cancel). Enter, Cross or a click on Quit quits; Escape or Cancel stays.
-// Present thread only: the DLC snapshot (taken when the menu opens and after a save) and the folder
-// text that the field edits.
 Ps4GpuDlcView g_dlc_view;
 char g_dlc_edit[1024] = "";
-
-void DrawDlcTab(const HostCopy& host) {
-    g_render.dlc_text_active = false;
-    // No automatic focus on the field: a page switch must not start editing the folder.
-    g_render.focus_first_item = false;
-    if (!host.dlc_view || !host.dlc_set_folder) {
-        ImGui::TextUnformatted("DLC is not available: the host attached no DLC provider.");
-        return;
-    }
-    if (g_dlc_stale.exchange(false)) {
-        std::memset(&g_dlc_view, 0, sizeof(g_dlc_view));
-        host.dlc_view(&g_dlc_view, host.dlc_user);
-        std::snprintf(g_dlc_edit, sizeof(g_dlc_edit), "%s", g_dlc_view.folder_value);
-    }
-    ImGui::TextUnformatted("DLC folder (applies at next launch)");
-    EnvNote(host, PS4GPU_MENU_ENV_DLC_FOLDER);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 34.f);
-    const bool entered = ImGui::InputText("##dlc_folder", g_dlc_edit, sizeof(g_dlc_edit),
-                                          ImGuiInputTextFlags_EnterReturnsTrue);
-    g_render.dlc_text_active = ImGui::IsItemActive();
-    ImGui::SameLine();
-    if (ImGui::Button("Save folder") || entered) {
-        char error[256] = "";
-        if (host.dlc_set_folder(g_dlc_edit, error, sizeof(error), host.dlc_user) != 0) {
-            g_render.status = host.config_error.empty()
-                                  ? std::string("Not saved: ") + error
-                                  : std::string("Not saved (the settings file has an error, see above)");
-            g_render.status_error = true;
-        } else {
-            g_render.status = "Saved to " + host.config_path + " (the DLC folder applies at next launch)";
-            g_render.status_error = false;
-            g_dlc_stale = true;
-        }
-    }
-    ImGui::TextDisabled("    Leave blank for addcont beside config.toml.");
-    if (g_dlc_view.env_fixed) {
-        ImGui::TextDisabled("    PS4_ADDCONT_DIR is set for this run: it overrides the saved folder.");
-    }
-    ImGui::Spacing();
-    ImGui::PushTextWrapPos(0.f);
-    if (g_dlc_view.error[0]) {
-        ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE), "This run reads: %s (%s)", g_dlc_view.folder,
-                           g_dlc_view.error);
-    } else {
-        ImGui::Text("This run reads: %s", g_dlc_view.folder);
-        ImGui::TextDisabled("    Source: %s%s", g_dlc_view.source,
-                            g_dlc_view.folder_exists ? "" : " (missing: created at launch if it is the default)");
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::Text("Add-ons found: %d. Skipped folder entries: %d (one WARNING each in the log at launch).",
-                g_dlc_view.entry_count, g_dlc_view.skipped_count);
-    ImGui::Spacing();
-    if (ImGui::BeginChild("##dlc_entries", ImVec2(0.f, ImGui::GetTextLineHeightWithSpacing() * 9.f), true)) {
-        if (g_dlc_view.shown == 0) {
-            ImGui::TextDisabled("No add-ons yet. Copy add-on folders (each with sce_sys/param.sfo) into the folder.");
-        }
-        for (int i = 0; i < g_dlc_view.shown; ++i) {
-            const auto& e = g_dlc_view.entries[i];
-            ImGui::Text("%d. %s", i + 1, e.title[0] ? e.title : "(no title)");
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", e.content_id);
-        }
-        if (g_dlc_view.entry_count > g_dlc_view.shown) {
-            ImGui::TextDisabled("... and %d more (all are listed to the game)", g_dlc_view.entry_count - g_dlc_view.shown);
-        }
-    }
-    ImGui::EndChild();
-}
+// The Controls page snapshot (large; taken every frame the menu is open: the prompts follow its labels).
+Ps4GpuControlsView g_controls_view;
+bool g_controls_valid = false;
+Ps4GpuMenuActions g_actions;
 
 // ---- Over the game image while the menu is closed: the pause button and hold progress ----
 
@@ -1201,55 +538,1650 @@ void DrawGestureOverlay(vk::Extent2D extent) {
     }
 }
 
-void BuildQuitPrompt(vk::Extent2D extent) {
-    const bool first = !g_render.quit_shown;
-    g_render.quit_shown = true;
-    ImGui::SetNextWindowPos(ImVec2(extent.width * 0.5f, extent.height * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    if (first) {
-        ImGui::SetNextWindowFocus();
+// ---- The settings menu ----
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+constexpr bool kIos = true;
+#else
+constexpr bool kIos = false;
+#endif
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+constexpr bool kMac = true;
+#else
+constexpr bool kMac = false;
+#endif
+
+namespace ui {
+using namespace ps4gpu_draw;
+
+constexpr int PageCount = PS4GPU_MENU_PAGE_COUNT;
+constexpr const char* PageNames[PageCount] = {"DISPLAY", "SYSTEM", "CONTROLS", "DLC"};
+
+// Layout units (docs/dev/ui-design.md): the drawable is a canvas at least 1280 units wide or 720 high.
+constexpr float kHeaderH = 76.f, kBarH = 56.f, kRowH = 54.f, kSectionH = 44.f, kBindHeaderH = 40.f;
+
+enum class RowKind { Section, Toggle, Choice, Slider, Action, Field, Info, BindHeader, Binding };
+
+struct Row {
+    RowKind kind = RowKind::Info;
+    std::string label;
+    std::string value;          // Info and Action: the text at the row's end; Field: the placeholder
+    std::string note;           // help line while the row has the focus (consequences only)
+    bool warning = false;       // the note is a warning (yellow)
+    bool locked = false;        // fixed by an environment variable for this run
+    bool dim = false;           // has no effect now (sharpness without FSR)
+    bool primary = false;       // Action: the amber button of the page
+    bool path = false;          // Info: a path, shortened at its start
+    bool on = false;            // Toggle
+    std::vector<std::string> options; // Choice
+    std::vector<bool> allowed;  // Choice: selectable options (empty: all)
+    int index = 0;              // Choice: the option; Slider: the value
+    int min = 0, max = 0;       // Slider
+    int default_value = -1;     // Toggle, Choice, Slider: Square restores it (-1: none)
+    std::function<void(int)> set;       // Toggle (0/1), Choice (option), Slider (value)
+    std::function<void()> activate;     // Action
+    int field = -1;             // Field: 0 save folder, 1 DLC folder
+    int bind = -1;              // Binding: the Controls view row
+};
+
+bool Focusable(const Row& r) {
+    return r.kind != RowKind::Section && r.kind != RowKind::BindHeader;
+}
+
+enum class HitKind { Row, ArrowLeft, ArrowRight, SwitchOn, SwitchOff, Track, Tab, PagePrev, PageNext, Prompt, DialogButton, Cell };
+struct Hit {
+    ImVec2 a, b; // pixels
+    HitKind kind;
+    int i = 0, j = 0;
+    bool Contains(ImVec2 p) const { return p.x >= a.x && p.x < b.x && p.y >= a.y && p.y < b.y; }
+};
+
+enum PromptAct { PChange, PConfirm, PSquare, PTriangle, PPages, PBack };
+struct Prompt {
+    PromptAct act;
+    std::string label;
+};
+
+// Semantic input of one frame.
+struct Input {
+    bool up = false, down = false, left = false, right = false;
+    bool confirm = false, back = false, square = false, triangle = false;
+    bool prev = false, next = false, backspace = false, enter = false;
+    int dialog_click = -1; // a dialog button was clicked or tapped
+};
+
+enum class Dialog { None, Restart };
+
+struct State {
+    int page = 0;
+    std::array<int, PageCount> focus{};
+    int bind_col = 0;               // Controls table: 0 keyboard, 1 controller
+    float scroll = 0.f, scroll_target = 0.f, velocity = 0.f; // units
+    float band = -1.f;              // focus band, list units (animated)
+    double open_t = -10.0, page_t = -10.0, dialog_t = -10.0;
+    int page_dir = 0;
+    Dialog dialog = Dialog::None;
+    int dialog_focus = 0;
+    int editing = -1;               // the folder field being typed (0 saves, 1 DLC), -1 none
+    std::string edit_backup;
+    bool question_up = false;       // the Controls conflict question was shown last frame
+    bool capture_up = false;
+    // Pointer: a press, a possible drag (scroll, or a slider track), the release that clicks.
+    bool down = false, dragging = false, on_track = false;
+    ImVec2 press{};
+    Hit pressed{};
+    bool has_pressed = false;
+    float drag_scroll = 0.f, drag_last = 0.f;
+    std::vector<Hit> hits;          // this frame's targets, topmost last (used by the next frame)
+    float list_top = 0.f, list_bottom = 0.f;
+    bool close = false, close_by_pad = false;
+    bool keep_visible = false;      // a key or button moved the focus: scroll it into view
+};
+State g_ui;
+
+// Per-frame drawing context: units to pixels.
+struct Frame {
+    ImDrawList* dl = nullptr;
+    ImFont* font = nullptr;
+    float s = 1.f;              // pixels per unit
+    float cw = 1280.f, ch = 720.f; // canvas, units
+    float x0 = 24.f, x1 = 1256.f;  // content edges inside the safe insets, units
+    bool touch = false;
+    Source source = Source::Keyboard;
+    GlyphStyle style = GlyphStyle::PlayStation;
+    ImVec2 P(float x, float y) const { return ImVec2(x * s, y * s); }
+    float U(float v) const { return v * s; }
+    float TextW(float size, const char* t) const { return TextSize(font, size * s, t).x / s; }
+    void Label(float size, float x, float y, ImU32 col, const char* t, bool bold = false, float outline = 0.f,
+               float alpha = 1.f) const {
+        Text(dl, font, size * s, P(x, y), col, t, outline * s, Col(PS4_UI_INK, alpha), bold);
     }
-    // A light dialogue box with a blue title bar; the title is drawn by Begin, in white.
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ps4gpu_theme::Color(PS4_UI_PAPER));
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ps4gpu_theme::Color(PS4_UI_INK));
-    ImGui::PushStyleColor(ImGuiCol_Border, ps4gpu_theme::Color(PS4_UI_ROW));
-    ImGui::Begin("QUIT THE GAME?###ps4gpu_quit", nullptr,
-                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
-    if (first) {
-        ImGui::SetKeyboardFocusHere(0); // the Quit button
-        ImGui::SetNavCursorVisible(true);
+};
+
+Frame MakeFrame(vk::Extent2D extent) {
+    Frame f;
+    const float w = static_cast<float>(extent.width), h = static_cast<float>(extent.height);
+    const float ppp = PixelsPerPoint(h);
+    f.s = std::max(0.25f, std::min(w / 1280.f, h / 720.f));
+    float inset_l = 0.f, inset_r = 0.f;
+    if (ppp > 0.f) {
+        f.touch = true;
+        f.s = std::max(f.s, 0.85f * ppp); // a 54 unit row is at least 46 points
+        inset_l = g_inset_left.load() * ppp / f.s;
+        inset_r = g_inset_right.load() * ppp / f.s;
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, ps4gpu_theme::Color(PS4_UI_INK));
-    for (ImGuiCol slot : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive}) {
-        ImGui::PushStyleColor(slot, ps4gpu_theme::Color(PS4_UI_ORANGE)); // the primary answer
+    f.cw = w / f.s;
+    f.ch = h / f.s;
+    f.x0 = std::max(28.f, inset_l + 14.f);
+    f.x1 = f.cw - std::max(28.f, inset_r + 14.f);
+    f.dl = ImGui::GetForegroundDrawList();
+    f.font = ImGui::GetFont();
+    f.source = static_cast<Source>(g_source.load());
+    if (f.touch && f.source == Source::Mouse) {
+        f.source = Source::Touch; // a pointer on a touch screen is a finger
     }
-    const ImVec2 answer(ImGui::GetFontSize() * 9.f, ImGui::GetFontSize() * 1.9f);
-    const bool quit_pressed = ImGui::Button("Quit", answer);
-    ImGui::PopStyleColor(3);
-    if (quit_pressed) {
-        void (*quit)() = nullptr;
-        {
-            std::scoped_lock lk{g_mutex};
-            quit = g_quit_handler;
-            SetQuitPromptLocked(false);
+    return f;
+}
+
+GlyphStyle PadStyle(const HostCopy& host) {
+    if (host.settings.button_icons == 1) {
+        return GlyphStyle::PlayStation;
+    }
+    if (host.settings.button_icons == 2) {
+        return GlyphStyle::Xbox;
+    }
+    return g_controls_valid && !g_controls_view.playstation_labels ? GlyphStyle::Xbox : GlyphStyle::PlayStation;
+}
+
+// ---- Rows of the pages ----
+
+std::string LockNote(const HostCopy& host, unsigned bit) {
+    if (!(host.env_mask & bit)) {
+        return {};
+    }
+    for (int i = 0; i < PS4GPU_MENU_ENV_COUNT; ++i) {
+        if (bit == (1u << i)) {
+            return "Set by " + (host.env_names[i].empty() ? std::string("an environment variable") : host.env_names[i]) +
+                   " for this run.";
         }
-        if (quit) {
-            quit();
+    }
+    return "Set by an environment variable for this run.";
+}
+
+Row Section(std::string label) {
+    Row r;
+    r.kind = RowKind::Section;
+    r.label = std::move(label);
+    return r;
+}
+
+Row Toggle(std::string label, bool on, std::function<void(int)> set, int default_value) {
+    Row r;
+    r.kind = RowKind::Toggle;
+    r.label = std::move(label);
+    r.on = on;
+    r.set = std::move(set);
+    r.default_value = default_value;
+    return r;
+}
+
+Row Choice(std::string label, std::vector<std::string> options, int index, std::function<void(int)> set,
+           int default_value) {
+    Row r;
+    r.kind = RowKind::Choice;
+    r.label = std::move(label);
+    r.options = std::move(options);
+    r.index = std::clamp(index, 0, static_cast<int>(r.options.size()) - 1);
+    r.set = std::move(set);
+    r.default_value = default_value;
+    return r;
+}
+
+Row Info(std::string label, std::string value, std::string note = {}) {
+    Row r;
+    r.kind = RowKind::Info;
+    r.label = std::move(label);
+    r.value = std::move(value);
+    r.note = std::move(note);
+    return r;
+}
+
+Row Action(std::string label, std::function<void()> activate, bool primary = false) {
+    Row r;
+    r.kind = RowKind::Action;
+    r.label = std::move(label);
+    r.activate = std::move(activate);
+    r.primary = primary;
+    return r;
+}
+
+template <size_t N>
+int IndexOf(const int (&values)[N], int value, int fallback) {
+    for (size_t i = 0; i < N; ++i) {
+        if (values[i] == value) {
+            return static_cast<int>(i);
         }
     }
-    ImGui::SameLine();
-    for (ImGuiCol slot : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive}) {
-        ImGui::PushStyleColor(slot, ps4gpu_theme::Color(PS4_UI_WHITE));
+    return fallback;
+}
+
+void (*RestartHandler())() {
+    std::scoped_lock lk{g_mutex};
+    return g_restart_handler;
+}
+
+// Launch-only settings that differ from this run (render resolution, PS4 Pro mode).
+bool LaunchPending(const HostCopy& host, const Ps4GpuMenuSettings& next) {
+    const int next_height = next.render_height ? next.render_height : (next.is_ps4_pro ? 2160 : 1080);
+    const bool size_pending = host.render_size_known && next_height != host.render_height;
+    const bool pro_pending = (next.is_ps4_pro != 0) != (host.ps4_pro_at_launch != 0);
+    return size_pending || pro_pending;
+}
+
+void AddRestart(const HostCopy& host, const Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
+    if (!LaunchPending(host, next) || !RestartHandler()) {
+        return;
     }
-    const bool cancel_pressed = ImGui::Button("Cancel", answer);
-    ImGui::PopStyleColor(3);
-    if (cancel_pressed) {
-        std::scoped_lock lk{g_mutex};
-        SetQuitPromptLocked(false);
+    Row r = Action("Restart now to apply", [] {
+        g_ui.dialog = Dialog::Restart;
+        g_ui.dialog_focus = 0;
+        g_ui.dialog_t = g_ui_time;
+    }, true);
+    r.note = "The game boots again with the new settings.";
+    rows.push_back(std::move(r));
+}
+
+const char* RestartNote(const HostCopy& host, const Ps4GpuMenuSettings& next) {
+    return LaunchPending(host, next) && !RestartHandler() ? " Close and reopen the app to apply." : "";
+}
+
+void BuildDisplay(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
+    rows.push_back(Section("Screen"));
+    if (!kIos) {
+        Row full = Toggle("Fullscreen", next.fullscreen != 0, [&next](int v) { next.fullscreen = v; }, 0);
+        full.note = LockNote(host, PS4GPU_MENU_ENV_FULLSCREEN);
+        full.locked = !full.note.empty();
+        rows.push_back(std::move(full));
+        static constexpr int heights[] = {0, 540, 720, 900, 1080, 1440};
+        std::vector<std::string> names;
+        std::vector<bool> allowed;
+        for (int h : heights) {
+            names.push_back(h ? std::to_string(h * 16 / 9) + "x" + std::to_string(h) : "Default");
+            allowed.push_back(h == 0 || host.window_max_height <= 0 || h <= host.window_max_height);
+        }
+        Row size = Choice("Window size", names, IndexOf(heights, next.window_height, 0),
+                          [&next](int v) { next.window_height = heights[v]; }, 0);
+        size.allowed = allowed;
+        size.note = LockNote(host, PS4GPU_MENU_ENV_WINDOW_HEIGHT);
+        size.locked = !size.note.empty();
+        rows.push_back(std::move(size));
     }
-    ImGui::PopStyleColor(); // dialogue box ink
-    ImGui::End();
-    ImGui::PopStyleColor(3);
+    static constexpr int caps[] = {30, 60, 120, 240};
+    Row cap = Choice("Frame rate", {"30 (half speed)", "60", "120", "240"}, IndexOf(caps, next.frame_rate_cap, 1),
+                     [&next](int v) { next.frame_rate_cap = caps[v]; }, 1);
+    cap.note = LockNote(host, PS4GPU_MENU_ENV_FRAME_RATE_CAP);
+    cap.locked = !cap.note.empty();
+    if (!cap.locked) {
+        cap.note = "120 and 240 apply during songs. 30 halves the game speed.";
+    }
+    rows.push_back(std::move(cap));
+    Row fps = Toggle("FPS counter", next.show_fps_counter != 0, [&next](int v) { next.show_fps_counter = v; }, 0);
+    fps.note = LockNote(host, PS4GPU_MENU_ENV_SHOW_FPS_COUNTER);
+    fps.locked = !fps.note.empty();
+    rows.push_back(std::move(fps));
+    if (kMac) {
+        // iOS never enables Apple's Metal HUD (decision 0009); Linux has none.
+        Row hud = Toggle("Metal HUD", next.metal_hud != 0, [&next](int v) { next.metal_hud = v; }, 0);
+        hud.note = LockNote(host, PS4GPU_MENU_ENV_METAL_HUD);
+        hud.locked = !hud.note.empty();
+        if (!hud.locked && !host.metal_hud_live) {
+            hud.note = "Turning it on takes effect after a restart.";
+        }
+        rows.push_back(std::move(hud));
+    }
+    rows.push_back(Choice("Pause button", {"Automatic", "On", "Off"}, next.pause_button,
+                          [&next](int v) { next.pause_button = v; }, 0));
+    if (kIos) {
+        rows.push_back(Choice("Touch controls", {"Automatic", "Always", "Off"}, next.touch_controls,
+                              [&next](int v) { next.touch_controls = v; }, 0));
+    }
+    rows.push_back(Choice("Button icons", {"Automatic", "PlayStation", "Xbox"}, next.button_icons,
+                          [&next](int v) { next.button_icons = v; }, 0));
+
+    rows.push_back(Section("Graphics"));
+    std::vector<std::string> sizes{next.is_ps4_pro ? "Game default (3840x2160)" : "Game default (1920x1080)"};
+    int size_index = 0;
+    for (int h = 540, i = 1; h <= 2160; h += 180, ++i) {
+        sizes.push_back(std::to_string(h * 16 / 9) + "x" + std::to_string(h));
+        if (h == next.render_height) {
+            size_index = i;
+        }
+    }
+    Row res = Choice("Render resolution", sizes, size_index,
+                     [&next](int v) { next.render_height = v == 0 ? 0 : 540 + (v - 1) * 180; }, 0);
+    res.note = LockNote(host, PS4GPU_MENU_ENV_RENDER_HEIGHT);
+    res.locked = !res.note.empty();
+    if (!res.locked) {
+        char note[160];
+        if (!host.render_size_known) {
+            std::snprintf(note, sizeof(note), "This build cannot change the render size.");
+        } else {
+            std::snprintf(note, sizeof(note), "Applies when the game restarts. This run: %dx%d.%s", host.render_width,
+                          host.render_height, RestartNote(host, next));
+        }
+        res.note = note;
+    }
+    rows.push_back(std::move(res));
+    rows.push_back(Choice("Scaling filter", {"Linear", "FSR 1"}, next.scaling_filter,
+                          [&next](int v) { next.scaling_filter = v; }, 0));
+    Row sharp;
+    sharp.kind = RowKind::Slider;
+    sharp.label = "Sharpness";
+    sharp.min = 0;
+    sharp.max = 10;
+    sharp.index = std::clamp(next.sharpness, 0, 10);
+    sharp.set = [&next](int v) { next.sharpness = v; };
+    sharp.default_value = 8;
+    sharp.dim = next.scaling_filter != 1;
+    if (sharp.dim) {
+        sharp.note = "Sharpness applies with FSR 1.";
+    }
+    rows.push_back(std::move(sharp));
+    static constexpr int aniso[] = {0, 2, 4, 8, 16};
+    rows.push_back(Choice("Anisotropic filtering", {"Game", "2\xc3\x97", "4\xc3\x97", "8\xc3\x97", "16\xc3\x97"},
+                          IndexOf(aniso, next.anisotropy, 0), [&next](int v) { next.anisotropy = aniso[v]; }, 0));
+    rows.push_back(Choice("Anti-aliasing", {"Off", "FXAA"}, next.anti_aliasing,
+                          [&next](int v) { next.anti_aliasing = v; }, 0));
+    AddRestart(host, next, rows);
+}
+
+// Host action rows of a page, each under its section (an existing section of the page, or a new one at the end).
+void AddHostActions(const HostCopy& host, int page, std::vector<Row>& rows) {
+    if (!host.actions_view || !host.action) {
+        return;
+    }
+    for (int i = 0; i < g_actions.count && i < PS4GPU_MENU_MAX_ACTIONS; ++i) {
+        const auto& item = g_actions.items[i];
+        if (item.page != page) {
+            continue;
+        }
+        Row r = Action(item.label, [&host, i] {
+            std::fprintf(stderr, "[ps4gpu] settings action %d\n", i);
+            host.action(i, host.actions_user);
+        });
+        r.value = item.value;
+        r.path = std::strchr(item.value, '/') != nullptr;
+        r.dim = item.disabled != 0;
+        size_t at = rows.size();
+        if (item.section[0]) {
+            const auto section = std::find_if(rows.begin(), rows.end(), [&item](const Row& row) {
+                return row.kind == RowKind::Section && row.label == item.section;
+            });
+            if (section == rows.end()) {
+                rows.push_back(Section(item.section));
+                at = rows.size();
+            } else {
+                at = static_cast<size_t>(section - rows.begin()) + 1;
+                while (at < rows.size() && rows[at].kind != RowKind::Section) {
+                    ++at;
+                }
+            }
+        }
+        rows.insert(rows.begin() + static_cast<long>(at), std::move(r));
+    }
+}
+
+void BuildSystem(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
+    rows.push_back(Section("Game"));
+    Row skip = Toggle("Skip intro", next.skip_intro != 0, [&next](int v) { next.skip_intro = v; }, 0);
+    skip.note = "Applies on next launch.";
+    rows.push_back(std::move(skip));
+    Row pro = Toggle("PS4 Pro mode", next.is_ps4_pro != 0, [&next](int v) { next.is_ps4_pro = v; }, 0);
+    pro.note = LockNote(host, PS4GPU_MENU_ENV_IS_PS4_PRO);
+    pro.locked = !pro.note.empty();
+    if (!pro.locked) {
+        pro.note = std::string("Applies when the game restarts. This run: ") +
+                   (host.ps4_pro_at_launch ? "PS4 Pro." : "base PS4.") + RestartNote(host, next);
+    }
+    rows.push_back(std::move(pro));
+    AddRestart(host, next, rows);
+
+    rows.push_back(Section("Saves"));
+    if (host.save_view && host.save_set_folder) {
+        if (g_save_stale.exchange(false)) {
+            std::memset(&g_save_view, 0, sizeof(g_save_view));
+            host.save_view(&g_save_view, host.save_user);
+            if (g_ui.editing != 0) {
+                std::snprintf(g_save_edit, sizeof(g_save_edit), "%s", g_save_view.folder_value);
+            }
+        }
+        if (!host.no_typed_folders) {
+            Row field;
+            field.kind = RowKind::Field;
+            field.label = "Save folder";
+            field.value = "Default";
+            field.field = 0;
+            field.note = LockNote(host, PS4GPU_MENU_ENV_SAVE_FOLDER);
+            if (field.note.empty() && g_save_view.env_fixed) {
+                field.note = "Set by PS4_SAVEDATA_DIR for this run.";
+            }
+            field.locked = !field.note.empty();
+            if (!field.locked) {
+                field.note = "Applies on next launch. Saves are not moved. Relative paths start beside config.toml.";
+            }
+            rows.push_back(std::move(field));
+        }
+        Row now = Info("This run saves to", g_save_view.folder, std::string("From ") + g_save_view.source + ".");
+        now.path = true;
+        rows.push_back(std::move(now));
+    } else {
+        rows.push_back(Info("Save folder", "Not available"));
+    }
+    AddHostActions(host, PS4GPU_MENU_PAGE_SYSTEM, rows);
+    rows.push_back(Section("About"));
+    rows.push_back(Info("Game", host.title.empty() ? "Unknown" : host.title));
+    Row file = Info("Settings file", host.config_path.empty() ? "None" : host.config_path);
+    file.path = true;
+    rows.push_back(std::move(file));
+}
+
+void BuildControls(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
+    rows.push_back(Section("Input"));
+    rows.push_back(Toggle("Mouse and touch in game menus", next.game_mouse != 0, [&next](int v) { next.game_mouse = v; }, 1));
+    if (!host.controls_view || !host.controls_command || !g_controls_valid) {
+        rows.push_back(Info("Controls", "Not available"));
+        return;
+    }
+    Ps4GpuControlsView& view = g_controls_view;
+    auto command = [&host](int cmd, int row, int device, int arg) {
+        host.controls_command(cmd, row, device, arg, host.controls_user);
+    };
+    std::vector<std::string> choices;
+    for (int i = 0; i < view.choice_count && i < PS4GPU_CONTROLS_MAX_CHOICES; ++i) {
+        choices.emplace_back(view.choices[i]);
+    }
+    if (!choices.empty()) {
+        Row choice = Choice("Controller", choices, view.choice, [command](int v) { command(PS4GPU_CONTROLS_CHOOSE, 0, 0, v); }, 0);
+        choice.note = std::string("Now: ") + view.active;
+        rows.push_back(std::move(choice));
+    }
+    Row header;
+    header.kind = RowKind::BindHeader;
+    header.label = "Button";
+    rows.push_back(std::move(header));
+    for (int i = 0; i < view.row_count && i < PS4GPU_CONTROLS_MAX_ROWS; ++i) {
+        Row r;
+        r.kind = RowKind::Binding;
+        r.label = view.rows[i].label;
+        r.bind = i;
+        if (view.rows[i].conflict[0] || view.rows[i].conflict[1]) {
+            r.note = "An input marked here also drives another button.";
+            r.warning = true;
+        }
+        rows.push_back(std::move(r));
+    }
+    rows.push_back(Section("Reset"));
+    rows.push_back(Action("Reset keyboard", [command] { command(PS4GPU_CONTROLS_RESET, 0, PS4GPU_CONTROLS_KEYBOARD, 0); }));
+    rows.push_back(Action("Reset controller", [command] { command(PS4GPU_CONTROLS_RESET, 0, PS4GPU_CONTROLS_PAD, 0); }));
+    rows.push_back(Action("Reset all", [command] { command(PS4GPU_CONTROLS_RESET, 0, -1, 0); }));
+}
+
+void BuildDlc(HostCopy& host, std::vector<Row>& rows) {
+    if (!host.dlc_view || !host.dlc_set_folder) {
+        rows.push_back(Info("DLC", "Not available"));
+        return;
+    }
+    if (g_dlc_stale.exchange(false)) {
+        std::memset(&g_dlc_view, 0, sizeof(g_dlc_view));
+        host.dlc_view(&g_dlc_view, host.dlc_user);
+        if (g_ui.editing != 1) {
+            std::snprintf(g_dlc_edit, sizeof(g_dlc_edit), "%s", g_dlc_view.folder_value);
+        }
+    }
+    rows.push_back(Section("Folder"));
+    if (!host.no_typed_folders) {
+        Row field;
+        field.kind = RowKind::Field;
+        field.label = "DLC folder";
+        field.value = "Default (addcont beside config.toml)";
+        field.field = 1;
+        field.note = LockNote(host, PS4GPU_MENU_ENV_DLC_FOLDER);
+        if (field.note.empty() && g_dlc_view.env_fixed) {
+            field.note = "Set by PS4_ADDCONT_DIR for this run.";
+        }
+        field.locked = !field.note.empty();
+        if (!field.locked) {
+            field.note = "Applies on next launch. Relative paths start beside config.toml.";
+        }
+        rows.push_back(std::move(field));
+    }
+    Row now = Info("This run reads", g_dlc_view.folder);
+    now.path = true;
+    if (g_dlc_view.error[0]) {
+        now.note = g_dlc_view.error;
+        now.warning = true;
+    } else {
+        now.note = std::string("From ") + g_dlc_view.source + (g_dlc_view.folder_exists ? "." : " (missing).");
+    }
+    rows.push_back(std::move(now));
+    AddHostActions(host, PS4GPU_MENU_PAGE_DLC, rows);
+    rows.push_back(Section("Add-ons (" + std::to_string(g_dlc_view.entry_count) + ")"));
+    if (g_dlc_view.shown == 0) {
+        rows.push_back(Info("No add-ons found", "", "Copy add-on folders, each with sce_sys/param.sfo, into the DLC folder."));
+    }
+    for (int i = 0; i < g_dlc_view.shown && i < PS4GPU_DLC_MAX_ENTRIES; ++i) {
+        const auto& e = g_dlc_view.entries[i];
+        rows.push_back(Info(e.title[0] ? e.title : "(no title)", e.content_id));
+    }
+    if (g_dlc_view.entry_count > g_dlc_view.shown) {
+        rows.push_back(Info("More add-ons", std::to_string(g_dlc_view.entry_count - g_dlc_view.shown),
+                            "All of them are listed to the game."));
+    }
+    if (g_dlc_view.skipped_count > 0) {
+        rows.push_back(Info("Skipped folder entries", std::to_string(g_dlc_view.skipped_count),
+                            "Each one is named in a WARNING line of the log at launch."));
+    }
+}
+
+void BuildRows(HostCopy& host, Ps4GpuMenuSettings& next, int page, std::vector<Row>& rows) {
+    switch (page) {
+    case PS4GPU_MENU_PAGE_DISPLAY:
+        BuildDisplay(host, next, rows);
+        break;
+    case PS4GPU_MENU_PAGE_SYSTEM:
+        BuildSystem(host, next, rows);
+        break;
+    case PS4GPU_MENU_PAGE_CONTROLS:
+        BuildControls(host, next, rows);
+        break;
+    default:
+        BuildDlc(host, rows);
+        break;
+    }
+}
+
+float RowHeight(const Row& r) {
+    switch (r.kind) {
+    case RowKind::Section:
+        return kSectionH;
+    case RowKind::BindHeader:
+        return kBindHeaderH;
+    default:
+        return kRowH;
+    }
+}
+
+int FirstFocusable(const std::vector<Row>& rows) {
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (Focusable(rows[i])) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int StepFocus(const std::vector<Row>& rows, int from, int dir) {
+    for (int i = from + dir; i >= 0 && i < static_cast<int>(rows.size()); i += dir) {
+        if (Focusable(rows[i])) {
+            return i;
+        }
+    }
+    return from;
+}
+
+// ---- Acting on rows ----
+
+void StepChoice(Row& r, int dir, bool wrap) {
+    const int n = static_cast<int>(r.options.size());
+    if (n <= 0 || r.locked || r.dim || !r.set) {
+        return;
+    }
+    int i = r.index;
+    for (int k = 0; k < n; ++k) {
+        i += dir;
+        if (i < 0 || i >= n) {
+            if (!wrap) {
+                return;
+            }
+            i = (i + n) % n;
+        }
+        if (r.allowed.empty() || r.allowed[static_cast<size_t>(i)]) {
+            break;
+        }
+    }
+    if (i != r.index && (r.allowed.empty() || r.allowed[static_cast<size_t>(i)])) {
+        r.set(i);
+        r.index = i;
+    }
+}
+
+void SetToggle(Row& r, bool on) {
+    if (r.locked || r.dim || !r.set || r.on == on) {
+        return;
+    }
+    r.set(on ? 1 : 0);
+    r.on = on;
+}
+
+void SetSlider(Row& r, int value) {
+    value = std::clamp(value, r.min, r.max);
+    if (r.locked || r.dim || !r.set || value == r.index) {
+        return;
+    }
+    r.set(value);
+    r.index = value;
+}
+
+void BeginEdit(const Row& r) {
+    if (r.locked || r.field < 0) {
+        return;
+    }
+    g_ui.editing = r.field;
+    g_ui.edit_backup = r.field == 0 ? g_save_edit : g_dlc_edit;
+    std::fprintf(stderr, "[ps4gpu] settings: editing the %s folder\n", r.field == 0 ? "save" : "DLC");
+}
+
+void EndEdit(HostCopy& host, bool save) {
+    const int field = g_ui.editing;
+    g_ui.editing = -1;
+    char* buffer = field == 0 ? g_save_edit : g_dlc_edit;
+    const size_t size = field == 0 ? sizeof(g_save_edit) : sizeof(g_dlc_edit);
+    if (!save) {
+        std::snprintf(buffer, size, "%s", g_ui.edit_backup.c_str());
+        return;
+    }
+    char error[256] = "";
+    const int rc = field == 0 ? host.save_set_folder(buffer, error, sizeof(error), host.save_user)
+                              : host.dlc_set_folder(buffer, error, sizeof(error), host.dlc_user);
+    if (rc != 0) {
+        SetStatus(host.config_error.empty() ? std::string("Not saved: ") + error
+                                            : std::string("Not saved: the settings file has an error."),
+                  true);
+        std::snprintf(buffer, size, "%s", g_ui.edit_backup.c_str());
+    } else {
+        SetStatus("Saved. The folder applies on next launch.", false);
+        (field == 0 ? g_save_stale : g_dlc_stale) = true;
+    }
+}
+
+void Capture(const HostCopy& host, int bind, int device, bool add) {
+    if (host.controls_command && bind >= 0) {
+        host.controls_command(PS4GPU_CONTROLS_CAPTURE, bind, device, add ? 1 : 0, host.controls_user);
+    }
+}
+
+// Cross, Return or a click on the row.
+void Activate(HostCopy& host, Row& r) {
+    switch (r.kind) {
+    case RowKind::Toggle:
+        SetToggle(r, !r.on);
+        break;
+    case RowKind::Choice:
+        StepChoice(r, 1, true);
+        break;
+    case RowKind::Action:
+        if (!r.dim && r.activate) {
+            r.activate();
+        }
+        break;
+    case RowKind::Field:
+        BeginEdit(r);
+        break;
+    case RowKind::Binding:
+        Capture(host, r.bind, g_ui.bind_col, false);
+        break;
+    default:
+        break;
+    }
+}
+
+void SwitchPage(int page, int dir) {
+    page = (page % PageCount + PageCount) % PageCount;
+    if (page == g_ui.page) {
+        return;
+    }
+    g_ui.page = page;
+    g_ui.page_dir = dir;
+    g_ui.page_t = g_ui_time;
+    g_ui.scroll = g_ui.scroll_target = 0.f;
+    g_ui.velocity = 0.f;
+    g_ui.band = -1.f;
+    g_ui.keep_visible = true;
+    g_status = Status{};
+    std::fprintf(stderr, "[ps4gpu] settings page %s\n", PageNames[page]);
+}
+
+// ---- Reading input ----
+
+bool Pressed(ImGuiKey key, bool repeat = false) {
+    return ImGui::IsKeyPressed(key, repeat);
+}
+
+Input ReadInput(bool typing) {
+    Input in;
+    in.up = Pressed(ImGuiKey_GamepadDpadUp, true) || Pressed(ImGuiKey_GamepadLStickUp, true) ||
+            (!typing && Pressed(ImGuiKey_UpArrow, true));
+    in.down = Pressed(ImGuiKey_GamepadDpadDown, true) || Pressed(ImGuiKey_GamepadLStickDown, true) ||
+              (!typing && Pressed(ImGuiKey_DownArrow, true));
+    in.left = Pressed(ImGuiKey_GamepadDpadLeft, true) || Pressed(ImGuiKey_GamepadLStickLeft, true) ||
+              (!typing && Pressed(ImGuiKey_LeftArrow, true));
+    in.right = Pressed(ImGuiKey_GamepadDpadRight, true) || Pressed(ImGuiKey_GamepadLStickRight, true) ||
+               (!typing && Pressed(ImGuiKey_RightArrow, true));
+    in.enter = Pressed(ImGuiKey_Enter);
+    in.confirm = Pressed(ImGuiKey_GamepadFaceDown) || (!typing && (in.enter || Pressed(ImGuiKey_Space)));
+    in.back = Pressed(ImGuiKey_GamepadFaceRight) || Pressed(ImGuiKey_Escape);
+    in.square = Pressed(ImGuiKey_GamepadFaceLeft);
+    in.triangle = Pressed(ImGuiKey_GamepadFaceUp);
+    in.backspace = Pressed(ImGuiKey_Backspace, true);
+    in.prev = Pressed(ImGuiKey_GamepadL1) || (!typing && Pressed(ImGuiKey_PageUp));
+    in.next = Pressed(ImGuiKey_GamepadR1) || (!typing && Pressed(ImGuiKey_PageDown));
+    return in;
+}
+
+void ApplyPrompt(Input& in, int act) {
+    switch (act) {
+    case PChange:
+        in.right = true;
+        break;
+    case PConfirm:
+        in.confirm = true;
+        break;
+    case PSquare:
+        in.square = true;
+        break;
+    case PTriangle:
+        in.triangle = true;
+        break;
+    case PPages:
+        in.next = true;
+        break;
+    default:
+        in.back = true;
+        break;
+    }
+}
+
+const Hit* HitAt(ImVec2 p) {
+    for (auto it = g_ui.hits.rbegin(); it != g_ui.hits.rend(); ++it) {
+        if (it->Contains(p)) {
+            return &*it;
+        }
+    }
+    return nullptr;
+}
+
+bool Modal() {
+    return g_ui.dialog != Dialog::None || g_ui.capture_up || g_ui.question_up;
+}
+
+// Slider value under the pointer on its track.
+int TrackValue(const Hit& h, const Row& r, float x) {
+    const float t = std::clamp((x - h.a.x) / std::max(1.f, h.b.x - h.a.x), 0.f, 1.f);
+    return r.min + static_cast<int>(std::lround(t * static_cast<float>(r.max - r.min)));
+}
+
+void Click(HostCopy& host, std::vector<Row>& rows, const Hit& h, Input& in) {
+    const bool modal = Modal();
+    if (h.kind == HitKind::Prompt) {
+        ApplyPrompt(in, h.i);
+        return;
+    }
+    if (h.kind == HitKind::DialogButton) {
+        in.dialog_click = h.i;
+        return;
+    }
+    if (modal || g_ui.editing >= 0) {
+        if (g_ui.editing >= 0 && !(h.kind == HitKind::Row && h.i < static_cast<int>(rows.size()) &&
+                                   rows[h.i].field == g_ui.editing)) {
+            EndEdit(host, false); // a click elsewhere leaves the field unchanged
+        }
+        return;
+    }
+    switch (h.kind) {
+    case HitKind::Tab:
+        SwitchPage(h.i, h.i > g_ui.page ? 1 : -1);
+        return;
+    case HitKind::PagePrev:
+        SwitchPage(g_ui.page - 1, -1);
+        return;
+    case HitKind::PageNext:
+        SwitchPage(g_ui.page + 1, 1);
+        return;
+    default:
+        break;
+    }
+    if (h.i < 0 || h.i >= static_cast<int>(rows.size())) {
+        return;
+    }
+    Row& r = rows[h.i];
+    g_ui.focus[g_ui.page] = h.i;
+    switch (h.kind) {
+    case HitKind::Row:
+        Activate(host, r);
+        break;
+    case HitKind::ArrowLeft:
+        StepChoice(r, -1, false);
+        break;
+    case HitKind::ArrowRight:
+        StepChoice(r, 1, false);
+        break;
+    case HitKind::SwitchOn:
+        SetToggle(r, true);
+        break;
+    case HitKind::SwitchOff:
+        SetToggle(r, false);
+        break;
+    case HitKind::Cell:
+        g_ui.bind_col = h.j;
+        Capture(host, r.bind, h.j, false);
+        break;
+    default:
+        break;
+    }
+}
+
+void PointerInput(HostCopy& host, const Frame& f, std::vector<Row>& rows, Input& in) {
+    ImGuiIO& io = ImGui::GetIO();
+    const bool valid = ImGui::IsMousePosValid();
+    const ImVec2 p = io.MousePos;
+    const bool modal = Modal();
+    // Hover (a mouse that moved) puts the focus on the row under it.
+    if (valid && f.source == Source::Mouse && !g_ui.down && !modal && g_ui.editing < 0 &&
+        (io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f)) {
+        if (const Hit* h = HitAt(p)) {
+            if (h->kind == HitKind::Row || h->kind == HitKind::Cell || h->kind == HitKind::ArrowLeft ||
+                h->kind == HitKind::ArrowRight || h->kind == HitKind::SwitchOn || h->kind == HitKind::SwitchOff ||
+                h->kind == HitKind::Track) {
+                if (h->i >= 0 && h->i < static_cast<int>(rows.size()) && Focusable(rows[h->i])) {
+                    g_ui.focus[g_ui.page] = h->i;
+                    if (h->kind == HitKind::Cell) {
+                        g_ui.bind_col = h->j;
+                    }
+                }
+            } else if (h->kind == HitKind::DialogButton) {
+                g_ui.dialog_focus = h->i;
+            }
+        }
+    }
+    if (io.MouseClicked[0] && valid) {
+        g_ui.down = true;
+        g_ui.dragging = false;
+        g_ui.press = p;
+        g_ui.drag_scroll = g_ui.scroll;
+        g_ui.drag_last = p.y;
+        g_ui.velocity = 0.f;
+        const Hit* h = HitAt(p);
+        g_ui.has_pressed = h != nullptr;
+        if (h) {
+            g_ui.pressed = *h;
+        }
+        g_ui.on_track = h && h->kind == HitKind::Track && !modal;
+        if (g_ui.on_track && h->i < static_cast<int>(rows.size())) {
+            g_ui.focus[g_ui.page] = h->i;
+            SetSlider(rows[h->i], TrackValue(*h, rows[h->i], p.x));
+        }
+    }
+    if (g_ui.down && io.MouseDown[0] && valid) {
+        if (g_ui.on_track) {
+            if (g_ui.pressed.i < static_cast<int>(rows.size())) {
+                SetSlider(rows[g_ui.pressed.i], TrackValue(g_ui.pressed, rows[g_ui.pressed.i], p.x));
+            }
+        } else if (!modal) {
+            const float dy = p.y - g_ui.press.y;
+            if (!g_ui.dragging && std::fabs(dy) > f.U(12.f) && p.y > f.U(g_ui.list_top) &&
+                g_ui.press.y < f.U(g_ui.list_bottom)) {
+                g_ui.dragging = true;
+            }
+            if (g_ui.dragging) {
+                g_ui.scroll = g_ui.scroll_target = g_ui.drag_scroll - dy / f.s;
+                if (io.DeltaTime > 0.f) {
+                    g_ui.velocity = 0.6f * g_ui.velocity + 0.4f * (-(p.y - g_ui.drag_last) / f.s / io.DeltaTime);
+                }
+                g_ui.drag_last = p.y;
+            }
+        }
+    }
+    if (io.MouseReleased[0] && g_ui.down) {
+        g_ui.down = false;
+        if (!g_ui.dragging && !g_ui.on_track && g_ui.has_pressed && valid && g_ui.pressed.Contains(p)) {
+            const Hit h = g_ui.pressed;
+            Click(host, rows, h, in);
+        }
+        if (!g_ui.dragging) {
+            g_ui.velocity = 0.f;
+        }
+        g_ui.dragging = false;
+        g_ui.on_track = false;
+    }
+    if (io.MouseClicked[1] && valid && !modal && g_ui.editing < 0) {
+        if (const Hit* h = HitAt(p); h && h->kind == HitKind::Cell && h->i < static_cast<int>(rows.size())) {
+            g_ui.focus[g_ui.page] = h->i;
+            g_ui.bind_col = h->j;
+            Capture(host, rows[h->i].bind, h->j, true); // right click adds instead of replacing
+        }
+    }
+    if (io.MouseWheel != 0.f && !modal) {
+        g_ui.scroll_target -= io.MouseWheel * kRowH * 1.5f;
+        g_ui.velocity = 0.f;
+    }
+}
+
+// Typing into a folder field (desktop hosts): characters, Backspace, Return saves, Escape or Circle cancels.
+void TypeInput(HostCopy& host, Input& in) {
+    char* buffer = g_ui.editing == 0 ? g_save_edit : g_dlc_edit;
+    const size_t size = g_ui.editing == 0 ? sizeof(g_save_edit) : sizeof(g_dlc_edit);
+    ImGuiIO& io = ImGui::GetIO();
+    for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
+        const unsigned c = io.InputQueueCharacters[i];
+        char utf8[5] = {};
+        if (c < 0x80) {
+            utf8[0] = static_cast<char>(c);
+        } else if (c < 0x800) {
+            utf8[0] = static_cast<char>(0xC0 | (c >> 6));
+            utf8[1] = static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            utf8[0] = static_cast<char>(0xE0 | (c >> 12));
+            utf8[1] = static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            utf8[2] = static_cast<char>(0x80 | (c & 0x3F));
+        }
+        if (c >= 0x20 && std::strlen(buffer) + std::strlen(utf8) < size) {
+            std::strcat(buffer, utf8);
+        }
+    }
+    if (in.backspace) {
+        size_t n = std::strlen(buffer);
+        while (n > 0) {
+            --n;
+            const bool continuation = (static_cast<unsigned char>(buffer[n]) & 0xC0) == 0x80;
+            buffer[n] = '\0';
+            if (!continuation) {
+                break;
+            }
+        }
+    }
+    if (in.enter || Pressed(ImGuiKey_GamepadFaceDown)) {
+        EndEdit(host, true);
+    } else if (in.back) {
+        EndEdit(host, false);
+    }
+}
+
+void ListInput(HostCopy& host, std::vector<Row>& rows, Input& in) {
+    int& focus = g_ui.focus[g_ui.page];
+    if (focus < 0 || focus >= static_cast<int>(rows.size()) || !Focusable(rows[focus])) {
+        focus = FirstFocusable(rows);
+    }
+    if (focus < 0) {
+        if (in.back) {
+            g_ui.close = true;
+        }
+        return;
+    }
+    if (in.up) {
+        focus = StepFocus(rows, focus, -1);
+        g_ui.keep_visible = true;
+    }
+    if (in.down) {
+        focus = StepFocus(rows, focus, 1);
+        g_ui.keep_visible = true;
+    }
+    Row& r = rows[focus];
+    if (in.left || in.right) {
+        const int dir = in.right ? 1 : -1;
+        switch (r.kind) {
+        case RowKind::Toggle:
+            SetToggle(r, !r.on);
+            break;
+        case RowKind::Choice:
+            StepChoice(r, dir, false);
+            break;
+        case RowKind::Slider:
+            SetSlider(r, r.index + dir);
+            break;
+        case RowKind::Binding:
+            g_ui.bind_col = in.right ? 1 : 0;
+            break;
+        default:
+            break;
+        }
+    }
+    if (in.confirm) {
+        Activate(host, r);
+    }
+    if (r.kind == RowKind::Binding) {
+        if (in.square) {
+            Capture(host, r.bind, g_ui.bind_col, true);
+        } else if ((in.triangle || in.backspace) && host.controls_command) {
+            host.controls_command(PS4GPU_CONTROLS_CLEAR, r.bind, g_ui.bind_col, 0, host.controls_user);
+        }
+    } else if ((in.square || in.backspace) && r.default_value >= 0 && !r.locked && !r.dim && r.set) {
+        if (r.kind == RowKind::Toggle) {
+            SetToggle(r, r.default_value != 0);
+        } else if (r.kind == RowKind::Slider) {
+            SetSlider(r, r.default_value);
+        } else if (r.index != r.default_value) {
+            r.set(r.default_value);
+            r.index = r.default_value;
+        }
+    }
+    if (in.back) {
+        g_ui.close = true;
+    }
+}
+
+bool AtDefault(const Row& r) {
+    if (r.default_value < 0) {
+        return true;
+    }
+    return r.kind == RowKind::Toggle ? (r.on ? 1 : 0) == r.default_value : r.index == r.default_value;
+}
+
+// ---- Drawing ----
+
+// The backdrop: NIGHT to DEEP, still sparkles, confetti along the leading edge.
+void DrawBackdrop(const Frame& f, float k) {
+    ImDrawList* dl = f.dl;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    dl->AddRectFilledMultiColor(ImVec2(0, 0), size, Col(PS4_UI_NIGHT, 0.97f * k), Col(PS4_UI_NIGHT, 0.97f * k),
+                                Col(PS4_UI_DEEP, 0.97f * k), Col(PS4_UI_DEEP, 0.97f * k));
+    unsigned seed = 0x5eed;
+    auto rnd = [&seed] {
+        seed = seed * 1103515245u + 12345u;
+        return static_cast<float>((seed >> 8) & 0xFFFF) / 65535.f;
+    };
+    static constexpr unsigned sparkle_tints[] = {PS4_UI_WHITE, PS4_UI_LIME, PS4_UI_PURPLE, PS4_UI_CYAN};
+    for (int i = 0; i < 18; ++i) {
+        const float x = rnd() * f.cw, y = kHeaderH * 0.5f + rnd() * (f.ch - kHeaderH);
+        const float r = 5.f + rnd() * 9.f;
+        Sparkle(dl, f.P(x, y), f.U(r), Col(sparkle_tints[i % 4], (0.45f + 0.4f * rnd()) * k));
+    }
+    static constexpr unsigned confetti[] = {PS4_UI_CYAN, PS4_UI_PINK, PS4_UI_YELLOW, PS4_UI_LIME, PS4_UI_CYAN, PS4_UI_PURPLE};
+    for (int i = 0; i < 16; ++i) {
+        const float x = rnd() * std::max(60.f, f.cw * 0.15f), y = kHeaderH + rnd() * (f.ch - kHeaderH - kBarH);
+        const float r = 8.f + rnd() * 12.f, a = rnd() * 6.2831853f;
+        ImVec2 pts[3];
+        for (int v = 0; v < 3; ++v) {
+            const float ang = a + 2.0943951f * static_cast<float>(v);
+            pts[v] = f.P(x + std::cos(ang) * r, y + std::sin(ang) * r);
+        }
+        dl->AddTriangleFilled(pts[0], pts[1], pts[2], Col(confetti[i % 6], 0.9f * k));
+    }
+}
+
+void DrawHeader(const Frame& f, float k) {
+    ImDrawList* dl = f.dl;
+    float title = 40.f, tab = 21.f;
+    const auto tabs_width = [&](float size) {
+        float w = 0.f;
+        for (const char* name : PageNames) {
+            w += f.TextW(size, name) + 34.f;
+        }
+        return w + 2.f * 50.f;
+    };
+    while (title > 26.f && f.x0 + f.TextW(title, "SETTINGS") + 40.f + tabs_width(tab) > f.x1) {
+        title -= 2.f;
+        tab = std::max(16.f, tab - 1.f);
+    }
+    const float ty = (kHeaderH - title * 1.25f) * 0.5f + 4.f;
+    const float slide = (1.f - k) * -30.f;
+    f.Label(title, f.x0 + slide, ty, Col(PS4_UI_WHITE, k), "SETTINGS", true, 3.f, k);
+    const float tw = f.TextW(title, "SETTINGS");
+    Sparkle(dl, f.P(f.x0 + tw + 14.f + slide, ty + 6.f), f.U(9.f), Col(PS4_UI_YELLOW, k));
+
+    // Tabs: L1 / Q, the four pages, R1 / E.
+    float x = f.x0 + tw + 46.f;
+    const float cy = kHeaderH * 0.5f + 2.f, gh = 30.f;
+    auto page_mark = [&](bool next) {
+        const float w = 44.f;
+        const ImVec2 a = f.P(x, cy - 22.f), b = f.P(x + w, cy + 22.f);
+        if (f.source == Source::Pad) {
+            const Button btn = next ? Button::R1 : Button::L1;
+            const float gw = GlyphWidth(btn, gh);
+            Glyph(dl, f.font, f.P(x + (w - gw) * 0.5f, cy - gh * 0.5f), f.U(gh), btn, f.style);
+        } else if (f.source == Source::Touch) {
+            ArrowButton(dl, f.P(x + w * 0.5f, cy), f.U(15.f), next, true, false);
+        } else {
+            const char* key = next ? "E" : "Q";
+            const float kw = KeyCapWidth(f.font, f.U(gh), key) / f.s;
+            KeyCap(dl, f.font, f.P(x + (w - kw) * 0.5f, cy - gh * 0.5f), f.U(gh), key);
+        }
+        g_ui.hits.push_back({a, b, next ? HitKind::PageNext : HitKind::PagePrev});
+        x += w + 8.f;
+    };
+    page_mark(false);
+    for (int i = 0; i < PageCount; ++i) {
+        const float w = f.TextW(tab, PageNames[i]) + 34.f;
+        const float h = tab * 1.6f;
+        const ImVec2 a = f.P(x, cy - h * 0.5f), b = f.P(x + w, cy + h * 0.5f);
+        if (i == g_ui.page) {
+            NameTag(dl, a, b, Col(PS4_UI_WHITE, k));
+            f.Label(tab, x + 17.f, cy - tab * 0.62f, Col(PS4_UI_ROW, k), PageNames[i], true);
+        } else {
+            f.Label(tab, x + 17.f, cy - tab * 0.62f, Col(PS4_UI_WHITE, 0.92f * k), PageNames[i], true, 2.f, k);
+        }
+        g_ui.hits.push_back({f.P(x, cy - 24.f), f.P(x + w, cy + 24.f), HitKind::Tab, i});
+        x += w + 4.f;
+    }
+    x += 4.f;
+    page_mark(true);
+}
+
+// A path shortened at its start so that it fits max_w units.
+std::string FitPath(const Frame& f, float size, const std::string& text, float max_w) {
+    if (f.TextW(size, text.c_str()) <= max_w) {
+        return text;
+    }
+    size_t start = 0;
+    std::string out;
+    do {
+        ++start;
+        while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) {
+            ++start;
+        }
+        out = "..." + text.substr(start);
+    } while (start < text.size() && f.TextW(size, out.c_str()) > max_w);
+    return out;
+}
+
+struct ListGeometry {
+    ImVec2 c;       // disc centre, units
+    float r = 0.f;  // disc radius, units
+    float top = 0.f, bottom = 0.f; // visible list, units
+    float value_r = 0.f;            // trailing edge of the values, units
+};
+
+void DrawToggle(const Frame& f, float xr, float cy, const Row& r, int index, float alpha) {
+    const float w = 150.f, h = 36.f, x = xr - w;
+    const ImVec2 a = f.P(x, cy - h * 0.5f), b = f.P(xr, cy + h * 0.5f), m = f.P(x + w * 0.5f, cy + h * 0.5f);
+    ImDrawList* dl = f.dl;
+    const float round = f.U(h * 0.5f);
+    dl->AddRectFilled(ImVec2(a.x - f.U(2.f), a.y - f.U(2.f)), ImVec2(b.x + f.U(2.f), b.y + f.U(2.f)),
+                      Col(PS4_UI_WHITE, alpha), round + f.U(2.f));
+    dl->AddRectFilled(a, ImVec2(m.x, b.y), Col(r.on ? PS4_UI_ORANGE : PS4_UI_INK, (r.on ? 1.f : 0.35f) * alpha), round,
+                      ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(ImVec2(m.x, a.y), b, Col(PS4_UI_INK, (r.on ? 0.35f : 1.f) * alpha), round,
+                      ImDrawFlags_RoundCornersRight);
+    const float size = 18.f;
+    const float on_w = f.TextW(size, "ON"), off_w = f.TextW(size, "OFF");
+    f.Label(size, x + w * 0.25f - on_w * 0.5f, cy - size * 0.62f, Col(r.on ? PS4_UI_INK : PS4_UI_WHITE, (r.on ? 1.f : 0.55f) * alpha),
+            "ON", true);
+    f.Label(size, x + w * 0.75f - off_w * 0.5f, cy - size * 0.62f, Col(PS4_UI_WHITE, (r.on ? 0.55f : 1.f) * alpha), "OFF", true);
+    g_ui.hits.push_back({a, ImVec2(m.x, b.y), HitKind::SwitchOn, index});
+    g_ui.hits.push_back({ImVec2(m.x, a.y), b, HitKind::SwitchOff, index});
+}
+
+void DrawChoice(const Frame& f, float xr, float cy, const Row& r, int index, bool focused, float alpha) {
+    const float size = 20.f, rad = 16.f;
+    float widest = 0.f;
+    for (const auto& o : r.options) {
+        widest = std::max(widest, f.TextW(size, o.c_str()));
+    }
+    const float w = std::max(200.f, widest + 2.f * (2.f * rad + 16.f));
+    const float x = xr - w;
+    const int n = static_cast<int>(r.options.size());
+    auto can = [&](int dir) {
+        for (int i = r.index + dir; i >= 0 && i < n; i += dir) {
+            if (r.allowed.empty() || r.allowed[static_cast<size_t>(i)]) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool active = !r.locked && !r.dim;
+    ArrowButton(f.dl, f.P(x + rad, cy), f.U(rad), false, active && can(-1), focused);
+    ArrowButton(f.dl, f.P(xr - rad, cy), f.U(rad), true, active && can(1), focused);
+    const char* value = r.options[static_cast<size_t>(r.index)].c_str();
+    const float vw = f.TextW(size, value);
+    f.Label(size, x + (w - vw) * 0.5f, cy - size * 0.66f, Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha), value, true);
+    g_ui.hits.push_back({f.P(x - 6.f, cy - 26.f), f.P(x + 2.f * rad + 8.f, cy + 26.f), HitKind::ArrowLeft, index});
+    g_ui.hits.push_back({f.P(xr - 2.f * rad - 8.f, cy - 26.f), f.P(xr + 6.f, cy + 26.f), HitKind::ArrowRight, index});
+}
+
+void DrawSlider(const Frame& f, float xr, float cy, const Row& r, int index, bool focused, float alpha) {
+    const float num_w = 44.f, track_w = 220.f;
+    const float x0 = xr - num_w - 16.f - track_w, x1 = x0 + track_w;
+    const float t = r.max > r.min ? static_cast<float>(r.index - r.min) / static_cast<float>(r.max - r.min) : 0.f;
+    const float kx = x0 + (x1 - x0) * t;
+    ImDrawList* dl = f.dl;
+    dl->AddRectFilled(f.P(x0, cy - 4.f), f.P(x1, cy + 4.f), Col(PS4_UI_INK, 0.45f * alpha), f.U(4.f));
+    dl->AddRectFilled(f.P(x0, cy - 4.f), f.P(kx, cy + 4.f), Col(PS4_UI_ORANGE, alpha), f.U(4.f));
+    dl->AddCircleFilled(f.P(kx, cy), f.U(12.f), Col(PS4_UI_ORANGE, alpha), 20);
+    dl->AddCircleFilled(f.P(kx, cy), f.U(8.f), Col(PS4_UI_WHITE, alpha), 20);
+    const std::string num = std::to_string(r.index);
+    const float size = 20.f, w = f.TextW(size, num.c_str());
+    f.Label(size, xr - w, cy - size * 0.66f, Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha), num.c_str(), true);
+    g_ui.hits.push_back({f.P(x0 - 12.f, cy - 24.f), f.P(x1 + 12.f, cy + 24.f), HitKind::Track, index});
+}
+
+void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std::vector<float>& ys, const ListGeometry& g,
+              float k_open, float k_page) {
+    ImDrawList* dl = f.dl;
+    const ImVec2 cpx = f.P(g.c.x, g.c.y);
+    const float rpx = f.U(g.r);
+    // The disc: PANEL, a white rim and a dotted ring outside it.
+    dl->AddCircleFilled(cpx, rpx, Col(PS4_UI_PANEL, k_open), 0);
+    dl->AddCircle(cpx, rpx, Col(PS4_UI_WHITE, k_open), 0, f.U(6.f));
+    DottedRing(dl, cpx, rpx + f.U(26.f), f.U(10.f), f.U(14.f), f.U(5.f), Col(PS4_UI_WHITE, 0.9f * k_open), 2.2f, 4.1f);
+
+    const float slide = (1.f - k_page) * 48.f * static_cast<float>(g_ui.page_dir);
+    const float alpha = k_open * (0.25f + 0.75f * k_page);
+    const int focus = g_ui.focus[g_ui.page];
+    dl->PushClipRect(f.P(0.f, g.top), f.P(f.cw, g.bottom), true);
+    const float base = g.top + 10.f - g_ui.scroll;
+    // The focus band, gliding between rows.
+    if (focus >= 0 && focus < static_cast<int>(rows.size())) {
+        const float y0 = base + g_ui.band, y1 = y0 + RowHeight(rows[focus]);
+        ArcBand(dl, cpx, rpx, f.U(y0 + 2.f), f.U(y1 - 2.f), f.U(f.cw) + 2.f, Col(PS4_UI_WHITE, alpha), f.U(8.f));
+        const float bx = CircleLeftX(g.c, g.r, (y0 + y1) * 0.5f) + 22.f + slide;
+        dl->AddRectFilled(f.P(bx, y0 + 12.f), f.P(bx + 6.f, y1 - 12.f), Col(PS4_UI_INK, alpha), f.U(3.f));
+    }
+    const ImU32 white = Col(PS4_UI_WHITE, alpha);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        Row& r = rows[i];
+        const float y0 = base + ys[i], h = RowHeight(r), y1 = y0 + h, cy = (y0 + y1) * 0.5f;
+        if (y1 < g.top - 2.f || y0 > g.bottom + 2.f) {
+            continue;
+        }
+        const float arc = CircleLeftX(g.c, g.r, cy);
+        if (arc > 1e29f) {
+            continue;
+        }
+        const bool focused = static_cast<int>(i) == focus && g_ui.band >= 0.f && std::fabs(g_ui.band - ys[i]) < h * 0.5f;
+        const float lx = arc + 44.f + slide, xr = g.value_r + slide;
+        const float fade = (r.dim || r.locked) ? 0.5f : 1.f;
+        const ImU32 text = Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha * fade);
+        const int index = static_cast<int>(i);
+        if (Focusable(r) && !Modal() && y0 >= g.top - 4.f && y1 <= g.bottom + 4.f) {
+            g_ui.hits.push_back({f.P(arc, y0), f.P(xr, y1), HitKind::Row, index});
+        }
+        if (r.kind == RowKind::Section) {
+            const std::string label = "[" + r.label + "]";
+            f.Label(17.f, lx - 10.f, y1 - 28.f, white, label.c_str(), false);
+            const float lw = f.TextW(17.f, label.c_str());
+            dl->AddLine(f.P(lx + lw + 4.f, y1 - 18.f), f.P(xr, y1 - 18.f), Col(PS4_UI_WHITE, 0.35f * alpha), f.U(2.f));
+            continue;
+        }
+        if (!focused && i + 1 < rows.size() && rows[i + 1].kind != RowKind::Section) {
+            dl->AddLine(f.P(arc + 16.f, y1), f.P(xr, y1), Col(PS4_UI_WHITE, 0.14f * alpha), f.U(1.f));
+        }
+        const float size = 21.f;
+        const float ty = cy - size * 0.66f;
+        if (r.kind == RowKind::BindHeader) {
+            f.Label(16.f, lx, cy - 11.f, white, "Button", false);
+            continue;
+        }
+        if (r.kind == RowKind::Action && r.primary) {
+            const float w = f.TextW(size, r.label.c_str()) + 36.f;
+            dl->AddRectFilled(f.P(lx - 14.f, cy - 19.f), f.P(lx - 14.f + w, cy + 19.f), Col(PS4_UI_ORANGE, alpha), f.U(6.f));
+            if (focused) {
+                dl->AddRect(f.P(lx - 17.f, cy - 22.f), f.P(lx - 11.f + w, cy + 22.f), Col(PS4_UI_ROW, alpha), f.U(8.f), 0,
+                            f.U(3.f));
+            }
+            f.Label(size, lx + 4.f, ty, Col(PS4_UI_INK, alpha), r.label.c_str(), true);
+        } else {
+            f.Label(size, lx, ty, text, r.label.c_str(), focused);
+        }
+        // The value at the trailing end.
+        float value_left = xr;
+        switch (r.kind) {
+        case RowKind::Toggle:
+            DrawToggle(f, xr, cy, r, index, alpha * fade);
+            value_left = xr - 150.f;
+            break;
+        case RowKind::Choice:
+            DrawChoice(f, xr, cy, r, index, focused, alpha * fade);
+            value_left = xr - 260.f;
+            break;
+        case RowKind::Slider:
+            DrawSlider(f, xr, cy, r, index, focused, alpha * fade);
+            value_left = xr - 300.f;
+            break;
+        case RowKind::Info:
+        case RowKind::Action: {
+            if (r.kind == RowKind::Action && !r.primary) {
+                const float k = 8.f;
+                dl->AddTriangleFilled(f.P(xr - k * 0.2f, cy), f.P(xr - k * 1.4f, cy - k), f.P(xr - k * 1.4f, cy + k), text);
+            }
+            if (!r.value.empty()) {
+                const float vs = 18.f;
+                const float room = xr - (r.kind == RowKind::Action ? 26.f : 0.f) - (lx + f.TextW(size, r.label.c_str()) + 30.f);
+                const std::string v = r.path ? FitPath(f, vs, r.value, room) : r.value;
+                const float right = xr - (r.kind == RowKind::Action ? 26.f : 0.f);
+                const float vw = std::min(f.TextW(vs, v.c_str()), std::max(0.f, room));
+                TextFit(dl, f.font, f.U(vs), f.P(right - vw, cy - vs * 0.64f),
+                        Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, (focused ? 1.f : 0.9f) * alpha * (r.dim ? 0.5f : 1.f)),
+                        v.c_str(), f.U(std::max(0.f, room)));
+                value_left = right - vw;
+            }
+            break;
+        }
+        case RowKind::Field: {
+            const bool editing = g_ui.editing == r.field;
+            const char* buffer = r.field == 0 ? g_save_edit : g_dlc_edit;
+            const float x0 = std::max(lx + f.TextW(size, r.label.c_str()) + (r.locked ? 58.f : 30.f), xr - 600.f);
+            const ImVec2 a = f.P(x0, cy - 19.f), b = f.P(xr, cy + 19.f);
+            dl->AddRectFilled(a, b, editing ? Col(PS4_UI_WHITE, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_INK, (focused ? 0.12f : 0.35f) * alpha),
+                              f.U(6.f));
+            if (editing) {
+                dl->AddRect(f.P(x0 - 3.f, cy - 22.f), f.P(xr + 3.f, cy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
+            }
+            const float vs = 18.f, room = xr - x0 - 24.f;
+            const bool empty = buffer[0] == '\0';
+            std::string shown = empty && !editing ? r.value : FitPath(f, vs, buffer, room - 6.f);
+            const ImU32 col = editing ? Col(PS4_UI_INK, alpha)
+                                      : Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, (empty ? 0.7f : 1.f) * alpha * fade);
+            TextFit(dl, f.font, f.U(vs), f.P(x0 + 12.f, cy - vs * 0.64f), col, shown.c_str(), f.U(room));
+            if (editing) {
+                const float cx = x0 + 12.f + std::min(room, f.TextW(vs, shown.c_str())) + 2.f;
+                dl->AddRectFilled(f.P(cx, cy - 12.f), f.P(cx + 2.f, cy + 12.f), Col(PS4_UI_ROW, alpha));
+            }
+            value_left = x0;
+            break;
+        }
+        case RowKind::Binding: {
+            const auto& v = g_controls_view.rows[r.bind];
+            const float cell_w = std::min(320.f, (xr - (lx + 170.f)) * 0.5f - 8.f);
+            for (int d = 0; d < 2; ++d) {
+                const float cx0 = xr - (2 - d) * cell_w - (1 - d) * 12.f, cx1 = cx0 + cell_w;
+                const bool cell_focus = focused && g_ui.bind_col == d;
+                const ImVec2 a = f.P(cx0, cy - 19.f), b = f.P(cx1, cy + 19.f);
+                dl->AddRectFilled(a, b, cell_focus ? Col(PS4_UI_ROW, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_INK, (focused ? 0.1f : 0.3f) * alpha),
+                                  f.U(6.f));
+                if (cell_focus) {
+                    dl->AddRect(f.P(cx0 - 3.f, cy - 22.f), f.P(cx1 + 3.f, cy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
+                }
+                float tx = cx0 + 12.f;
+                if (v.conflict[d]) {
+                    Warning(dl, f.P(tx + 9.f, cy), f.U(18.f));
+                    tx += 26.f;
+                }
+                const ImU32 col = cell_focus ? Col(PS4_UI_WHITE, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha);
+                TextFit(dl, f.font, f.U(18.f), f.P(tx, cy - 18.f * 0.64f), col, v.binding[d], f.U(cx1 - tx - 8.f));
+                g_ui.hits.push_back({a, b, HitKind::Cell, index, d});
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        if (r.locked) {
+            Lock(dl, f.P(value_left - 22.f, cy - 2.f), f.U(20.f), text);
+        }
+    }
+    // Column titles of the binding table, over its cells.
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].kind != RowKind::BindHeader) {
+            continue;
+        }
+        const float y0 = base + ys[i], cy = y0 + kBindHeaderH * 0.5f;
+        const float arc = CircleLeftX(g.c, g.r, cy);
+        if (arc > 1e29f) {
+            break;
+        }
+        const float lx = arc + 44.f + slide, xr = g.value_r + slide;
+        const float cell_w = std::min(320.f, (xr - (lx + 170.f)) * 0.5f - 8.f);
+        const char* titles[2] = {"Keyboard", g_controls_view.pad_column};
+        for (int d = 0; d < 2; ++d) {
+            const float cx0 = xr - (2 - d) * cell_w - (1 - d) * 12.f;
+            TextFit(dl, f.font, f.U(16.f), f.P(cx0 + 12.f, cy - 11.f), white, titles[d], f.U(cell_w - 16.f));
+        }
+    }
+    dl->PopClipRect();
+    // Scroll position, when the list is longer than the disc.
+    const float content = ys.empty() ? 0.f : ys.back() + RowHeight(rows.back()) + 20.f;
+    const float view = g.bottom - g.top;
+    if (content > view + 1.f) {
+        const float x = std::min(g.value_r + 16.f, f.cw - 10.f);
+        const float t0 = g.top + 12.f, t1 = g.bottom - 12.f;
+        const float len = std::max(30.f, (t1 - t0) * view / content);
+        const float pos = t0 + (t1 - t0 - len) * std::clamp(g_ui.scroll / (content - view), 0.f, 1.f);
+        dl->AddRectFilled(f.P(x, t0), f.P(x + 5.f, t1), Col(PS4_UI_INK, 0.3f * alpha), f.U(3.f));
+        dl->AddRectFilled(f.P(x, pos), f.P(x + 5.f, pos + len), Col(PS4_UI_WHITE, alpha), f.U(3.f));
+    }
+}
+
+// Width of one prompt (glyphs, gap, label), units.
+struct PromptGlyphs {
+    Button buttons[2];
+    int count = 0;
+    const char* keys[2] = {nullptr, nullptr};
+    int key_count = 0;
+};
+
+PromptGlyphs GlyphsFor(const Frame& f, PromptAct act, bool binding) {
+    PromptGlyphs g;
+    if (f.source == Source::Pad) {
+        switch (act) {
+        case PChange:
+            g.buttons[g.count++] = Button::DpadLR;
+            break;
+        case PConfirm:
+            g.buttons[g.count++] = Button::Cross;
+            break;
+        case PSquare:
+            g.buttons[g.count++] = Button::Square;
+            break;
+        case PTriangle:
+            g.buttons[g.count++] = Button::Triangle;
+            break;
+        case PPages:
+            g.buttons[g.count++] = Button::L1;
+            g.buttons[g.count++] = Button::R1;
+            break;
+        case PBack:
+            g.buttons[g.count++] = Button::Circle;
+            break;
+        }
+    } else if (f.source != Source::Touch) {
+        switch (act) {
+        case PChange:
+            g.keys[g.key_count++] = "<";
+            g.keys[g.key_count++] = ">";
+            break;
+        case PConfirm:
+            g.keys[g.key_count++] = "Enter";
+            break;
+        case PSquare:
+            if (!binding) {
+                g.keys[g.key_count++] = "Backspace";
+            }
+            break;
+        case PTriangle:
+            g.keys[g.key_count++] = "Backspace";
+            break;
+        case PPages:
+            g.keys[g.key_count++] = "Q";
+            g.keys[g.key_count++] = "E";
+            break;
+        case PBack:
+            g.keys[g.key_count++] = "Esc";
+            break;
+        }
+    }
+    return g;
+}
+
+// Draws the prompts right-aligned at xr, vertically centred at cy; on_paper draws INK labels for a dialogue box.
+// Returns the leading x (units).
+float DrawPrompts(const Frame& f, const std::vector<Prompt>& prompts, float xr, float cy, bool on_paper, bool binding) {
+    ImDrawList* dl = f.dl;
+    const float gh = 30.f, size = 19.f;
+    float x = xr;
+    for (auto it = prompts.rbegin(); it != prompts.rend(); ++it) {
+        const PromptGlyphs g = GlyphsFor(f, it->act, binding);
+        if (f.source == Source::Touch) {
+            if (it->act == PChange || it->act == PConfirm || it->act == PPages) {
+                continue; // a finger taps the row, its arrows or the tabs
+            }
+            const float w = f.TextW(size, it->label.c_str()) + 36.f;
+            const ImVec2 a = f.P(x - w, cy - 21.f), b = f.P(x, cy + 21.f);
+            dl->AddRectFilled(a, b, on_paper ? Col(PS4_UI_ROW) : Col(PS4_UI_WHITE, 0.16f), f.U(21.f));
+            dl->AddRect(a, b, Col(PS4_UI_WHITE, on_paper ? 0.f : 0.6f), f.U(21.f), 0, f.U(1.5f));
+            f.Label(size, x - w + 18.f, cy - size * 0.64f, Col(PS4_UI_WHITE), it->label.c_str(), true);
+            g_ui.hits.push_back({a, b, HitKind::Prompt, it->act});
+            x -= w + 12.f;
+            continue;
+        }
+        if (g.count == 0 && g.key_count == 0) {
+            continue;
+        }
+        const float lw = f.TextW(size, it->label.c_str()) + 4.f;
+        float gw = 0.f;
+        for (int i = 0; i < g.count; ++i) {
+            gw += GlyphWidth(g.buttons[i], gh) + (i ? 4.f : 0.f);
+        }
+        for (int i = 0; i < g.key_count; ++i) {
+            gw += KeyCapWidth(f.font, f.U(gh), g.keys[i]) / f.s + (i ? 4.f : 0.f);
+        }
+        const float w = gw + 8.f + lw;
+        float gx = x - w;
+        const float start = gx;
+        for (int i = 0; i < g.count; ++i) {
+            Glyph(dl, f.font, f.P(gx, cy - gh * 0.5f), f.U(gh), g.buttons[i], f.style);
+            gx += GlyphWidth(g.buttons[i], gh) + 4.f;
+        }
+        for (int i = 0; i < g.key_count; ++i) {
+            KeyCap(dl, f.font, f.P(gx, cy - gh * 0.5f), f.U(gh), g.keys[i]);
+            gx += KeyCapWidth(f.font, f.U(gh), g.keys[i]) / f.s + 4.f;
+        }
+        if (on_paper) {
+            f.Label(size, gx + 4.f, cy - size * 0.66f, Col(PS4_UI_INK), it->label.c_str(), true);
+        } else {
+            f.Label(size, gx + 4.f, cy - size * 0.66f, Col(PS4_UI_WHITE), it->label.c_str(), true, 1.5f);
+        }
+        g_ui.hits.push_back({f.P(start - 4.f, cy - 24.f), f.P(x + 4.f, cy + 24.f), HitKind::Prompt, it->act});
+        x = start - 22.f;
+    }
+    return x;
+}
+
+void DrawBottomBar(const Frame& f, const std::vector<Prompt>& prompts, const std::string& help, unsigned help_color,
+                   bool binding, float k) {
+    ImDrawList* dl = f.dl;
+    const float y0 = f.ch - kBarH;
+    dl->AddRectFilled(f.P(0.f, y0), f.P(f.cw, f.ch), Col(PS4_UI_NIGHT, 0.94f * k));
+    dl->AddLine(f.P(0.f, y0), f.P(f.cw, y0), Col(PS4_UI_WHITE, 0.25f * k), f.U(2.f));
+    const float cy = y0 + kBarH * 0.5f;
+    const float left = DrawPrompts(f, prompts, f.x1, cy, false, binding);
+    if (!help.empty()) {
+        const float size = 18.f;
+        TextFit(dl, f.font, f.U(size), f.P(f.x0, cy - size * 0.66f), Col(help_color, k), help.c_str(),
+                f.U(std::max(40.f, left - f.x0 - 16.f)));
+    }
+}
+
+struct DialogSpec {
+    std::string title;
+    std::string body;
+    std::vector<std::string> buttons;
+    int primary = 0;
+    float ring = -1.f;          // 0..1: countdown ring (press-to-bind), < 0 none
+    std::string ring_text;
+};
+
+// A dialogue box over a dimmed screen: PAPER, a slanted ROW name tag, buttons in a row (the primary amber).
+// Adds a DialogButton hit per button. prompts: the box's own prompt line (the quit question over the game).
+void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, const std::vector<Prompt>* prompts) {
+    ImDrawList* dl = f.dl;
+    const float k = EaseOut(static_cast<float>((g_ui_time - opened) / 0.15));
+    dl->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, Col(PS4_UI_INK, 0.55f * k));
+    const float w = std::min(static_cast<float>(PS4_UI_PANEL_WIDTH) + 60.f, f.x1 - f.x0 - 20.f);
+    const float body_size = 19.f, pad = 28.f;
+    const float wrap = w - 2.f * pad - (d.ring >= 0.f ? 90.f : 0.f);
+    const float body_h = d.body.empty() ? 0.f : TextSize(f.font, f.U(body_size), d.body.c_str(), nullptr).y / f.s;
+    float body_lines_h = body_h;
+    if (!d.body.empty()) {
+        body_lines_h = f.font->CalcTextSizeA(f.U(body_size), FLT_MAX, f.U(wrap), d.body.c_str()).y / f.s;
+    }
+    const float btn_h = 50.f;
+    const float h = 40.f + std::max(body_lines_h, d.ring >= 0.f ? 72.f : 0.f) + 28.f + btn_h + (prompts ? 44.f : 0.f) + 26.f;
+    const float scale = 0.94f + 0.06f * k;
+    const float cx = f.cw * 0.5f, cy = f.ch * 0.5f;
+    const float x0 = cx - w * 0.5f * scale, y0 = cy - h * 0.5f * scale, x1 = cx + w * 0.5f * scale, y1 = cy + h * 0.5f * scale;
+    dl->AddRectFilled(f.P(x0 + 6.f, y0 + 8.f), f.P(x1 + 6.f, y1 + 8.f), Col(PS4_UI_INK, 0.5f * k), f.U(10.f));
+    dl->AddRectFilled(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_PAPER, k), f.U(10.f));
+    dl->AddRect(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_WHITE, k), f.U(10.f), 0, f.U(3.f));
+    // Name tag over the top edge.
+    const float ts = 22.f, tw = f.TextW(ts, d.title.c_str()) + 44.f;
+    NameTag(dl, f.P(x0 + 24.f, y0 - 22.f), f.P(x0 + 24.f + tw, y0 + 20.f), Col(PS4_UI_ROW, k));
+    f.Label(ts, x0 + 46.f, y0 - 15.f, Col(PS4_UI_WHITE, k), d.title.c_str(), true);
+    float y = y0 + 40.f;
+    float text_x = x0 + pad;
+    if (d.ring >= 0.f) {
+        const ImVec2 c = f.P(x0 + pad + 32.f, y + 34.f);
+        dl->AddCircle(c, f.U(30.f), Col(PS4_UI_PAPER_LINE, k), 40, f.U(6.f));
+        dl->PathArcTo(c, f.U(30.f), -1.5707963f, -1.5707963f + 6.2831853f * std::clamp(d.ring, 0.f, 1.f), 40);
+        dl->PathStroke(Col(PS4_UI_ORANGE, k), ImDrawFlags_None, f.U(6.f));
+        const float rs = 24.f, rw = f.TextW(rs, d.ring_text.c_str());
+        f.Label(rs, x0 + pad + 32.f - rw * 0.5f, y + 34.f - rs * 0.66f, Col(PS4_UI_INK, k), d.ring_text.c_str(), true);
+        text_x += 90.f;
+    }
+    if (!d.body.empty()) {
+        dl->AddText(f.font, f.U(body_size), f.P(text_x, y), Col(PS4_UI_INK, k), d.body.c_str(), nullptr, f.U(wrap));
+    }
+    y += std::max(body_lines_h, d.ring >= 0.f ? 72.f : 0.f) + 28.f;
+    // Buttons, right-aligned.
+    float bx = x1 - pad;
+    std::vector<std::pair<float, float>> spans(d.buttons.size());
+    for (int i = static_cast<int>(d.buttons.size()) - 1; i >= 0; --i) {
+        const float bw = std::max(140.f, f.TextW(20.f, d.buttons[static_cast<size_t>(i)].c_str()) + 48.f);
+        spans[static_cast<size_t>(i)] = {bx - bw, bx};
+        bx -= bw + 14.f;
+    }
+    for (size_t i = 0; i < d.buttons.size(); ++i) {
+        const auto [a, b] = spans[i];
+        const bool primary = static_cast<int>(i) == d.primary, focused = static_cast<int>(i) == focus;
+        const ImVec2 p0 = f.P(a, y), p1 = f.P(b, y + btn_h);
+        unsigned fill = primary ? PS4_UI_ORANGE : PS4_UI_WHITE, ink = primary ? PS4_UI_INK : PS4_UI_ROW;
+        if (focused && !primary) {
+            fill = PS4_UI_ROW;
+            ink = PS4_UI_WHITE;
+        }
+        dl->AddRectFilled(p0, p1, Col(fill, k), f.U(8.f));
+        if (!primary && !focused) {
+            dl->AddRect(p0, p1, Col(PS4_UI_PAPER_LINE, k), f.U(8.f), 0, f.U(2.f));
+        }
+        if (focused && f.source != Source::Touch) {
+            dl->AddRect(f.P(a - 4.f, y - 4.f), f.P(b + 4.f, y + btn_h + 4.f), Col(primary ? PS4_UI_ROW : PS4_UI_ORANGE, k), f.U(10.f),
+                        0, f.U(3.f));
+            Sparkle(dl, f.P(a + 14.f, y + btn_h * 0.5f), f.U(7.f), Col(primary ? PS4_UI_ROW : PS4_UI_ORANGE, k));
+        }
+        const char* label = d.buttons[i].c_str();
+        const float lw = f.TextW(20.f, label);
+        f.Label(20.f, (a + b - lw) * 0.5f, y + btn_h * 0.5f - 20.f * 0.66f, Col(ink, k), label, true);
+        g_ui.hits.push_back({p0, p1, HitKind::DialogButton, static_cast<int>(i)});
+    }
+    if (prompts && !prompts->empty()) {
+        DrawPrompts(f, *prompts, x1 - pad, y + btn_h + 30.f, true, false);
+    }
+}
+
+// Dialog input: left / right move between the buttons, Cross or a click answers, Circle cancels (the last
+// button). Returns the chosen button or -1. A dialog takes input only after 0.15 s.
+int DialogInput(const Input& in, int count, int& focus, double opened) {
+    if (in.dialog_click >= 0) {
+        return in.dialog_click;
+    }
+    if (g_ui_time - opened < 0.15) {
+        return -1;
+    }
+    if (in.left) {
+        focus = std::max(0, focus - 1);
+    }
+    if (in.right) {
+        focus = std::min(count - 1, focus + 1);
+    }
+    if (in.confirm) {
+        return focus;
+    }
+    if (in.back) {
+        return count - 1;
+    }
+    return -1;
+}
+
+std::vector<Prompt> DialogPrompts(const char* confirm, const char* back) {
+    return {{PConfirm, confirm}, {PBack, back}};
 }
 
 void BuildUi(vk::Extent2D extent) {
@@ -1261,127 +2193,333 @@ void BuildUi(vk::Extent2D extent) {
         request = g_requested_page;
         g_requested_page = -1;
     }
-    const MenuLayout layout = ComputeLayout(extent); // FontScaleMain and the touch row height are set in BeginFrame
-    ImGui::SetNextWindowPos(ImVec2(extent.width * 0.5f, layout.top), ImGuiCond_Always, ImVec2(0.5f, 0.f));
-    ImGui::SetNextWindowSize(layout.size, ImGuiCond_Always);
-    if (g_render.focus_next) {
-        ImGui::SetNextWindowFocus();
-        g_render.focus_next = false;
+    Frame f = MakeFrame(extent);
+    // Snapshots of the host's views: the prompts follow the controller labels, a capture or question shows
+    // on every page.
+    g_controls_valid = false;
+    if (host.controls_view && host.controls_command) {
+        host.controls_view(&g_controls_view, host.controls_user);
+        g_controls_valid = true;
     }
-    const std::string title =
-        "SETTINGS" + (host.title.empty() ? std::string() : " - " + host.title) + "###ps4gpu_menu";
-    // The title bar's X (ImGui draws it, mouse and touch) closes the menu.
-    bool window_open = true;
-    ImGui::Begin(title.c_str(), &window_open,
-                 ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_NoSavedSettings);
-    ps4gpu_theme::DrawBackdrop();
-    // iOS: long help texts wrap at the window edge (macOS keeps its one-line texts).
-    const bool touch_ui = PixelsPerPoint() > 0.f;
-    if (touch_ui) {
-        ImGui::PushTextWrapPos(0.f);
+    g_actions = Ps4GpuMenuActions{};
+    if (host.actions_view) {
+        host.actions_view(&g_actions, host.actions_user);
     }
-    if (!host.attached) {
-        ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_YELLOW),
-                           "No host settings are attached; changes apply to this run only.");
-    }
-    if (!host.config_error.empty()) {
-        ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored(ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE),
-                           "Settings file error (it will not be overwritten): %s",
-                           host.config_error.c_str());
-        ImGui::PopTextWrapPos();
-    }
-    // L1/R1 (Q/E on the keyboard) switch pages; the tab bar is also reachable with the d-pad.
-    constexpr int PageCount = PS4GPU_MENU_PAGE_COUNT;
-    // Circle (Back) with nothing left to cancel closes the menu. A popup that this press closed (it was
-    // open last frame) and a field being edited keep the menu open; Escape stays with the host.
-    const bool popup_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    const bool back_closes = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) && !popup_open &&
-                             !g_render.popup_open_last && !g_render.dlc_text_active &&
-                             !ImGui::IsAnyItemActive();
-    g_render.popup_open_last = popup_open;
-    if (request >= 0 || popup_open || g_render.dlc_text_active) {
-        // A Controls page question or capture is open, or the DLC folder is being typed: stay on the page.
-    } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
-        request = (g_render.page + PageCount - 1) % PageCount;
-    } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ||
-               ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) {
-        request = (g_render.page + 1) % PageCount;
+    f.style = PadStyle(host);
+    if (g_render.opened) {
+        g_render.opened = false;
+        g_ui.open_t = g_ui_time;
+        g_ui.dialog = Dialog::None;
+        g_ui.editing = -1;
+        g_ui.down = false;
+        g_ui.hits.clear();
+        g_ui.scroll = g_ui.scroll_target = 0.f;
+        g_ui.band = -1.f;
+        g_ui.keep_visible = true;
+        g_status = Status{};
+        if (request < 0) {
+            std::fprintf(stderr, "[ps4gpu] settings page %s\n", PageNames[g_ui.page]);
+        }
     }
     if (request >= 0) {
-        g_render.focus_first_item = true;
+        g_ui.page = -1;
+        SwitchPage(request, 0);
+        g_ui.focus[request] = -1;
+        g_ui.page_t = g_ui.open_t;
     }
-    static constexpr const char* PageNames[PageCount] = {"DISPLAY", "SYSTEM", "CONTROLS", "DLC"};
-    if (ImGui::BeginTabBar("pages")) {
-        for (int i = 0; i < PageCount; ++i) {
-            const ImGuiTabItemFlags flags = request == i ? ImGuiTabItemFlags_SetSelected : 0;
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, TabFramePadding());
-            const bool tab_open = ImGui::BeginTabItem(PageNames[i], nullptr, flags);
-            ImGui::PopStyleVar();
-            if (tab_open) {
-                if (g_render.page != i) {
-                    g_render.focus_first_item = true;
-                }
-                if (g_render.page != i || request == i) {
-                    ImGui::SetScrollY(0.f);
-                    std::fprintf(stderr, "[ps4gpu] settings page %s\n", PageNames[i]);
-                }
-                g_render.page = i;
-                ImGui::Spacing();
-                switch (i) {
-                case 0:
-                    DrawDisplayTab(host);
-                    break;
-                case 1:
-                    DrawSystemTab(host);
-                    break;
-                case 2:
-                    DrawControlsTab(host);
-                    break;
-                default:
-                    DrawDlcTab(host);
-                    break;
-                }
-                ImGui::EndTabItem();
+    const bool capture = g_controls_valid && g_controls_view.capture_row >= 0;
+    const bool question = g_controls_valid && g_controls_view.question != 0;
+    if (question && !g_ui.question_up) {
+        g_ui.dialog_t = g_ui_time;
+        g_ui.dialog_focus = 0;
+    }
+    if (capture && !g_ui.capture_up) {
+        g_ui.dialog_t = g_ui_time;
+    }
+    g_ui.capture_up = capture;
+    g_ui.question_up = question;
+
+    Input in = ReadInput(g_ui.editing >= 0);
+    Ps4GpuMenuSettings next = host.settings;
+    std::vector<Row> rows;
+    BuildRows(host, next, g_ui.page, rows);
+
+    // Row positions (list units) and the list geometry.
+    std::vector<float> ys(rows.size());
+    float y = 0.f;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        ys[i] = y;
+        y += RowHeight(rows[i]);
+    }
+    const float content = y + 20.f;
+    ListGeometry g;
+    g.top = kHeaderH + 4.f;
+    g.bottom = f.ch - kBarH - 2.f;
+    g_ui.list_top = g.top;
+    g_ui.list_bottom = g.bottom;
+    const float k_open = EaseOut(static_cast<float>((g_ui_time - g_ui.open_t) / static_cast<double>(PS4_UI_MOTION_ENTER)));
+    const float k_page = EaseOut(static_cast<float>((g_ui_time - g_ui.page_t) / 0.15));
+    g.r = std::max(f.ch * 1.35f, 900.f);
+    const float arc_x = std::clamp(f.cw * 0.15f, f.x0 + 20.f, 260.f) + (1.f - k_open) * 160.f;
+    g.c = ImVec2(arc_x + g.r, (g.top + g.bottom) * 0.5f);
+    g.value_r = std::min(f.x1 - 14.f, arc_x + 1160.f);
+
+    PointerInput(host, f, rows, in);
+
+    // Questions first, then typing, then the list.
+    if (question) {
+        const int answer = DialogInput(in, 3, g_ui.dialog_focus, g_ui.dialog_t);
+        if (answer >= 0 && host.controls_command) {
+            host.controls_command(answer == 2 ? PS4GPU_CONTROLS_CANCEL : PS4GPU_CONTROLS_RESOLVE, 0, 0, answer == 0 ? 1 : 0,
+                                  host.controls_user);
+        }
+    } else if (capture) {
+        if (in.dialog_click == 0 && host.controls_command) {
+            host.controls_command(PS4GPU_CONTROLS_CANCEL, 0, 0, 0, host.controls_user);
+        }
+    } else if (g_ui.dialog == Dialog::Restart) {
+        const int answer = DialogInput(in, 2, g_ui.dialog_focus, g_ui.dialog_t);
+        if (answer == 0) {
+            if (void (*restart)() = RestartHandler()) {
+                std::fprintf(stderr, "[ps4gpu] restart requested from the settings menu\n");
+                restart();
+            }
+            g_ui.dialog = Dialog::None;
+        } else if (answer == 1) {
+            g_ui.dialog = Dialog::None;
+        }
+    } else if (g_ui.editing >= 0) {
+        TypeInput(host, in);
+    } else {
+        if (in.prev || in.next) {
+            SwitchPage(g_ui.page + (in.next ? 1 : -1), in.next ? 1 : -1);
+        } else {
+            ListInput(host, rows, in);
+        }
+    }
+    if (std::memcmp(&next, &host.settings, sizeof(next)) != 0) {
+        Commit(host, next);
+    }
+
+    // Scrolling: keep the focus in view after a key or button moved it; ease towards the target.
+    const float view = g.bottom - g.top;
+    const float max_scroll = std::max(0.f, content - view);
+    const int focus = g_ui.focus[g_ui.page];
+    if (g_ui.keep_visible && focus >= 0 && focus < static_cast<int>(rows.size())) {
+        const float top = ys[static_cast<size_t>(focus)], bottom = top + RowHeight(rows[static_cast<size_t>(focus)]) + 20.f;
+        const float margin = kRowH * 0.8f;
+        if (top - margin < g_ui.scroll_target) {
+            g_ui.scroll_target = top - margin - (focus > 0 && rows[static_cast<size_t>(focus - 1)].kind == RowKind::Section ? kSectionH : 0.f);
+        } else if (bottom + margin > g_ui.scroll_target + view) {
+            g_ui.scroll_target = bottom + margin - view;
+        }
+        g_ui.keep_visible = false;
+    }
+    const float dt = ImGui::GetIO().DeltaTime;
+    if (!g_ui.down && std::fabs(g_ui.velocity) > 5.f) {
+        g_ui.scroll_target += g_ui.velocity * dt;
+        g_ui.velocity *= std::exp(-dt / 0.17f);
+    }
+    g_ui.scroll_target = std::clamp(g_ui.scroll_target, 0.f, max_scroll);
+    if (g_ui.dragging) {
+        g_ui.scroll = std::clamp(g_ui.scroll, 0.f, max_scroll);
+    } else {
+        g_ui.scroll += (g_ui.scroll_target - g_ui.scroll) * (1.f - std::exp(-dt / 0.05f));
+        if (std::fabs(g_ui.scroll_target - g_ui.scroll) < 0.25f) {
+            g_ui.scroll = g_ui.scroll_target;
+        }
+    }
+    if (focus >= 0 && focus < static_cast<int>(rows.size())) {
+        const float target = ys[static_cast<size_t>(focus)];
+        if (g_ui.band < 0.f || k_page < 1.f) {
+            g_ui.band = target;
+        } else {
+            g_ui.band += (target - g_ui.band) * (1.f - std::exp(-dt / 0.035f));
+            if (std::fabs(target - g_ui.band) < 0.25f) {
+                g_ui.band = target;
             }
         }
-        ImGui::EndTabBar();
     }
-    const float footer = ImGui::GetFrameHeightWithSpacing() * 2.f + ImGui::GetStyle().WindowPadding.y;
-    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - footer));
-    ImGui::Separator();
-    if (!g_render.status.empty()) {
-        ImGui::TextColored(g_render.status_error ? ps4gpu_theme::Color(PS4_UI_DANGER_ON_BLUE)
-                                                 : ps4gpu_theme::Color(PS4_UI_MUTED),
-                           "%s", g_render.status.c_str());
+
+    // Help line and prompts for the current state.
+    std::vector<Prompt> prompts;
+    std::string help;
+    unsigned help_color = PS4_UI_WHITE;
+    bool binding = false;
+    const Row* fr = focus >= 0 && focus < static_cast<int>(rows.size()) ? &rows[static_cast<size_t>(focus)] : nullptr;
+    if (question) {
+        prompts = DialogPrompts("Select", "Cancel");
+    } else if (capture) {
+        // The capture takes the controller; only the dialog's Cancel and Escape remain.
+    } else if (g_ui.dialog != Dialog::None) {
+        prompts = DialogPrompts("Select", "Cancel");
+    } else if (g_ui.editing >= 0) {
+        prompts = {{PConfirm, "Save"}, {PBack, "Cancel"}};
+        help = "Type the folder. Leave it empty for the default.";
     } else {
-        ImGui::TextDisabled("Settings file: %s",
-                            host.config_path.empty() ? "(none)" : host.config_path.c_str());
-    }
-    if (ImGui::Button("Close")) {
-        std::scoped_lock lk{g_mutex};
-        SetOpenLocked(false);
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("F1 / Circle   Close      Q / E or L1 / R1   Change page");
-    if (touch_ui) {
-        ImGui::PopTextWrapPos();
-        if (popup_open) {
-            g_render.touch = {};
-        } else {
-            UpdateTouchScroll(ImGui::GetIO(), PixelsPerPoint());
+        if (fr) {
+            binding = fr->kind == RowKind::Binding;
+            const bool changeable = !fr->locked && !fr->dim;
+            switch (fr->kind) {
+            case RowKind::Toggle:
+            case RowKind::Choice:
+            case RowKind::Slider:
+                if (changeable) {
+                    prompts.push_back({PChange, "Change"});
+                    if (!AtDefault(*fr)) {
+                        prompts.push_back({PSquare, "Default"});
+                    }
+                }
+                break;
+            case RowKind::Action:
+                if (!fr->dim) {
+                    prompts.push_back({PConfirm, "Select"});
+                }
+                break;
+            case RowKind::Field:
+                if (changeable) {
+                    prompts.push_back({PConfirm, "Edit"});
+                }
+                break;
+            case RowKind::Binding:
+                prompts.push_back({PConfirm, "Set"});
+                prompts.push_back({PSquare, "Add"});
+                prompts.push_back({PTriangle, "Clear"});
+                break;
+            default:
+                break;
+            }
+            help = fr->note;
+            if (fr->warning) {
+                help_color = PS4_UI_YELLOW;
+            }
         }
+        prompts.push_back({PPages, "Page"});
+        prompts.push_back({PBack, "Close"});
     }
-    ImGui::End();
-    if (back_closes || !window_open) {
+    // Results and problems take the help line before the row's note.
+    if (!g_status.text.empty() && (g_status.error || g_ui_time - g_status.at < 1.5)) {
+        help = g_status.text;
+        help_color = g_status.error ? PS4_UI_DANGER_ON_BLUE : PS4_UI_WHITE;
+    } else if (g_ui.page == PS4GPU_MENU_PAGE_CONTROLS && g_controls_valid && g_controls_view.message[0] &&
+               (help.empty() || g_controls_view.message_error)) {
+        help = g_controls_view.message;
+        help_color = g_controls_view.message_error ? PS4_UI_DANGER_ON_BLUE : PS4_UI_WHITE;
+    } else if (g_actions.status[0] && help.empty()) {
+        help = g_actions.status;
+        help_color = g_actions.status_error ? PS4_UI_DANGER_ON_BLUE : PS4_UI_WHITE;
+    } else if (help.empty() && !host.config_error.empty()) {
+        help = "The settings file has an error and is not saved: " + host.config_error;
+        help_color = PS4_UI_DANGER_ON_BLUE;
+    } else if (help.empty() && !host.attached) {
+        help = "No settings file is attached: changes apply to this run only.";
+        help_color = PS4_UI_YELLOW;
+    }
+
+    // Draw: backdrop, disc and rows, header, bottom bar, then any dialog. Targets are collected for the next frame.
+    g_ui.hits.clear();
+    DrawBackdrop(f, k_open);
+    DrawList(f, host, rows, ys, g, k_open, k_page);
+    DrawHeader(f, k_open);
+    DrawBottomBar(f, prompts, help, help_color, binding, k_open);
+    if (question) {
+        DialogSpec d{"ALREADY IN USE", g_controls_view.question_text, {"Move it here", "Keep both", "Cancel"}, 0};
+        DrawDialog(f, d, g_ui.dialog_focus, g_ui.dialog_t, nullptr);
+    } else if (capture) {
+        const int row = std::clamp(g_controls_view.capture_row, 0, PS4GPU_CONTROLS_MAX_ROWS - 1);
+        const bool keyboard = g_controls_view.capture_device == PS4GPU_CONTROLS_KEYBOARD;
+        DialogSpec d;
+        d.title = g_controls_view.capture_add ? "ADD AN INPUT" : "SET AN INPUT";
+        d.body = std::string(keyboard ? "Press a key for " : "Press a controller button or move a stick for ") +
+                 g_controls_view.rows[row].label + "." + (keyboard ? " Escape cancels." : "");
+        d.buttons = {"Cancel"};
+        d.primary = -1;
+        d.ring = static_cast<float>(g_controls_view.capture_ms_left) / 5000.f;
+        d.ring_text = std::to_string(g_controls_view.capture_ms_left / 1000 + 1);
+        DrawDialog(f, d, 0, g_ui.dialog_t, nullptr);
+    } else if (g_ui.dialog == Dialog::Restart) {
+        DialogSpec d{"RESTART THE GAME?",
+                     "The game boots again with the new settings. Progress since your last in-game save is lost.",
+                     {"Restart", "Cancel"},
+                     0};
+        DrawDialog(f, d, g_ui.dialog_focus, g_ui.dialog_t, nullptr);
+    }
+    g_inner_modal = g_ui.dialog != Dialog::None || g_ui.editing >= 0 || question;
+
+    if (g_ui.close) {
+        g_ui.close = false;
+        const bool by_pad = Pressed(ImGuiKey_GamepadFaceRight);
         std::scoped_lock lk{g_mutex};
         SetOpenLocked(false);
-        if (back_closes) {
+        if (by_pad) {
             g_pad_suppress = true; // the held Circle stays out of the game until released
         }
     }
 }
+
+// "Quit the game?" (Quit / Cancel) over the game or the menu. Enter, Cross or a click on Quit quits; Escape,
+// Circle or Cancel returns to the game.
+void BuildQuitPrompt(vk::Extent2D extent) {
+    static int focus = 0;
+    static double opened = 0.0;
+    if (!g_render.quit_shown) {
+        focus = 0;
+        opened = g_ui_time;
+        g_ui.hits.clear();
+    }
+    g_render.quit_shown = true;
+    Frame f = MakeFrame(extent);
+    {
+        HostCopy host;
+        {
+            std::scoped_lock lk{g_mutex};
+            host = g_host;
+        }
+        f.style = PadStyle(host);
+    }
+    Input in = ReadInput(false);
+    ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMousePosValid()) {
+        if (const Hit* h = HitAt(io.MousePos); h && h->kind == HitKind::DialogButton && f.source == Source::Mouse) {
+            focus = h->i;
+        }
+        if (io.MouseReleased[0]) {
+            if (const Hit* h = HitAt(io.MousePos)) {
+                if (h->kind == HitKind::DialogButton) {
+                    in.dialog_click = h->i;
+                } else if (h->kind == HitKind::Prompt) {
+                    ApplyPrompt(in, h->i);
+                }
+            }
+        }
+    }
+    const int answer = DialogInput(in, 2, focus, opened);
+    g_ui.hits.clear();
+    const std::vector<Prompt> prompts = DialogPrompts("Select", "Cancel");
+    DialogSpec d{"QUIT THE GAME?", "Progress since your last in-game save is lost.", {"Quit", "Cancel"}, 0};
+    DrawDialog(f, d, focus, opened, f.source == Source::Touch ? nullptr : &prompts);
+    if (answer == 0) {
+        void (*quit)() = nullptr;
+        {
+            std::scoped_lock lk{g_mutex};
+            quit = g_quit_handler;
+            SetQuitPromptLocked(false);
+        }
+        std::fprintf(stderr, "[ps4gpu] quit confirmed\n");
+        if (quit) {
+            quit();
+        }
+    } else if (answer == 1) {
+        const bool by_pad = Pressed(ImGuiKey_GamepadFaceRight);
+        std::scoped_lock lk{g_mutex};
+        SetQuitPromptLocked(false);
+        if (by_pad) {
+            g_pad_suppress = true;
+        }
+    }
+}
+
+} // namespace ui
 
 ImGuiKey KeyFor(int key) {
     switch (key) {
@@ -1412,6 +2550,194 @@ ImGuiKey KeyFor(int key) {
     }
 }
 
+// Development only: PS4_MENU_SCRIPT replays menu input through the host entry points (ps4gpu_menu_mouse,
+// _wheel, _key, _escape), so probes can check pointer, touch and keyboard paths without a window system
+// that accepts synthetic input. Steps are separated by ';', times are milliseconds after the menu or the
+// quit prompt first took input, and points are in a 1280x720 frame scaled to the drawable:
+// move@T:X,Y  click@T:X,Y  rclick@T:X,Y  tap@T:X,Y (a finger)  drag@T:X0,Y0:X1,Y1:MS (a finger, a move
+// every 16 ms)  wheel@T:N  leave@T  key@T:NAME (up, down, left, right, enter, space, escape, tab,
+// backspace, q, e). A malformed script exits 2. Unset, nothing changes.
+struct ScriptEvent {
+    uint64_t at_ms;
+    enum Kind { Pointer, Wheel, Key, Escape } kind;
+    float x, y; // Pointer: normalized, negative = left the window
+    int value;  // Pointer: buttons; Wheel: lines; Key: PS4GPU_KEY_* with bit 8 = released
+};
+
+std::vector<ScriptEvent> ParseMenuScript(const char* text) {
+    std::vector<ScriptEvent> out;
+    const auto fail = [&](const char* at) {
+        std::fprintf(stderr, "[ps4gpu] FATAL malformed PS4_MENU_SCRIPT at '%s'\n", at);
+        std::exit(2);
+    };
+    const auto point = [&](const char*& p, float& x, float& y) {
+        char* end;
+        x = std::strtof(p, &end);
+        if (end == p || *end != ',') {
+            fail(p);
+        }
+        p = end + 1;
+        y = std::strtof(p, &end);
+        if (end == p) {
+            fail(p);
+        }
+        p = end;
+        x /= 1280.f;
+        y /= 720.f;
+    };
+    const char* p = text;
+    while (*p) {
+        const char* step = p;
+        const char* at = std::strchr(p, '@');
+        if (!at) {
+            fail(step);
+        }
+        const std::string kind(p, at);
+        char* end;
+        const uint64_t t = std::strtoull(at + 1, &end, 10);
+        if (end == at + 1) {
+            fail(step);
+        }
+        p = end;
+        float x = 0.f, y = 0.f;
+        const auto args = [&] {
+            if (*p != ':') {
+                fail(step);
+            }
+            ++p;
+        };
+        if (kind == "move" || kind == "click" || kind == "rclick" || kind == "tap") {
+            args();
+            point(p, x, y);
+            const int touch = kind == "tap" ? 4 : 0;
+            out.push_back({t, ScriptEvent::Pointer, x, y, touch});
+            if (kind != "move") {
+                const int button = kind == "rclick" ? 2 : 1;
+                out.push_back({t + 16, ScriptEvent::Pointer, x, y, touch | button});
+                out.push_back({t + 96, ScriptEvent::Pointer, x, y, touch});
+            }
+            if (kind == "tap") {
+                out.push_back({t + 112, ScriptEvent::Pointer, -1.f, -1.f, 0});
+            }
+        } else if (kind == "drag") {
+            float x1 = 0.f, y1 = 0.f;
+            args();
+            point(p, x, y);
+            args();
+            point(p, x1, y1);
+            args();
+            const uint64_t ms = std::strtoull(p, &end, 10);
+            if (end == p || ms == 0) {
+                fail(step);
+            }
+            p = end;
+            out.push_back({t, ScriptEvent::Pointer, x, y, 5});
+            for (uint64_t d = 16; d < ms; d += 16) {
+                const float f = static_cast<float>(d) / static_cast<float>(ms);
+                out.push_back({t + d, ScriptEvent::Pointer, x + (x1 - x) * f, y + (y1 - y) * f, 5});
+            }
+            out.push_back({t + ms, ScriptEvent::Pointer, x1, y1, 5});
+            out.push_back({t + ms, ScriptEvent::Pointer, x1, y1, 4});
+            out.push_back({t + ms + 16, ScriptEvent::Pointer, -1.f, -1.f, 0});
+        } else if (kind == "wheel") {
+            args();
+            const long lines = std::strtol(p, &end, 10);
+            if (end == p) {
+                fail(step);
+            }
+            p = end;
+            out.push_back({t, ScriptEvent::Wheel, 0.f, 0.f, static_cast<int>(lines)});
+        } else if (kind == "leave") {
+            out.push_back({t, ScriptEvent::Pointer, -1.f, -1.f, 0});
+        } else if (kind == "key") {
+            args();
+            const char* name = p;
+            while (*p && *p != ';') {
+                ++p;
+            }
+            const std::string key(name, p);
+            static const std::array<std::pair<const char*, int>, 11> keys{{
+                {"up", PS4GPU_KEY_UP},
+                {"down", PS4GPU_KEY_DOWN},
+                {"left", PS4GPU_KEY_LEFT},
+                {"right", PS4GPU_KEY_RIGHT},
+                {"enter", PS4GPU_KEY_ENTER},
+                {"space", PS4GPU_KEY_SPACE},
+                {"escape", 0},
+                {"tab", PS4GPU_KEY_TAB},
+                {"backspace", PS4GPU_KEY_BACKSPACE},
+                {"q", PS4GPU_KEY_PAGE_PREV},
+                {"e", PS4GPU_KEY_PAGE_NEXT},
+            }};
+            const auto it = std::find_if(keys.begin(), keys.end(),
+                                         [&](const auto& k) { return key == k.first; });
+            if (it == keys.end()) {
+                fail(step);
+            }
+            if (it->second == 0) {
+                out.push_back({t, ScriptEvent::Escape, 0.f, 0.f, 0});
+            } else {
+                out.push_back({t, ScriptEvent::Key, 0.f, 0.f, it->second});
+                out.push_back({t + 80, ScriptEvent::Key, 0.f, 0.f, it->second | 0x100});
+            }
+        } else {
+            fail(step);
+        }
+        if (*p == ';') {
+            ++p;
+        } else if (*p) {
+            fail(p);
+        }
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const ScriptEvent& a, const ScriptEvent& b) { return a.at_ms < b.at_ms; });
+    return out;
+}
+
+// Called by the present thread every frame; the clock starts when the menu or the prompt first takes input.
+void RunMenuScript() {
+    static const char* text = std::getenv("PS4_MENU_SCRIPT");
+    if (!text || !*text) {
+        return;
+    }
+    static const std::vector<ScriptEvent> events = [] {
+        auto parsed = ParseMenuScript(text);
+        std::fprintf(stderr, "[ps4gpu] PS4_MENU_SCRIPT: %zu event(s)\n", parsed.size());
+        return parsed;
+    }();
+    static size_t next = 0;
+    static uint64_t start_us = 0;
+    if (start_us == 0) {
+        if (!InputActive()) {
+            return;
+        }
+        start_us = NowUs();
+    }
+    const uint64_t now_ms = (NowUs() - start_us) / 1000;
+    while (next < events.size() && events[next].at_ms <= now_ms) {
+        const ScriptEvent& e = events[next++];
+        switch (e.kind) {
+        case ScriptEvent::Pointer:
+            ps4gpu_menu_mouse(e.x, e.y, e.value);
+            break;
+        case ScriptEvent::Wheel:
+            ps4gpu_menu_wheel(static_cast<float>(e.value));
+            break;
+        case ScriptEvent::Key:
+            ps4gpu_menu_key(e.value & 0xff, (e.value & 0x100) == 0);
+            break;
+        case ScriptEvent::Escape:
+            ps4gpu_menu_escape();
+            break;
+        }
+        if (e.kind != ScriptEvent::Pointer || e.value != 5) {
+            std::fprintf(stderr, "[ps4gpu] menu script t=%llu ms: kind=%d (%.3f, %.3f) value=%d\n",
+                         static_cast<unsigned long long>(e.at_ms), static_cast<int>(e.kind),
+                         static_cast<double>(e.x), static_cast<double>(e.y), e.value);
+        }
+    }
+}
+
 } // namespace
 
 namespace Ps4Gpu::Menu {
@@ -1419,12 +2745,12 @@ namespace Ps4Gpu::Menu {
 bool BeginFrame(const Vulkan::Instance& instance, vk::Format format, u32 frames_in_flight,
                 vk::Extent2D extent) {
     g_render.draw_data = nullptr;
+    RunMenuScript();
     // With the menu and the prompt closed, ImGui still runs while there is something to draw over the
     // game image (the pause button, a hold's progress); it gets no input then.
     const bool overlay = !InputActive() && GestureOverlayWanted();
     if (!InputActive()) {
         g_render.quit_shown = false;
-        g_render.popup_open_last = false;
         if (!overlay) {
             return false;
         }
@@ -1441,40 +2767,22 @@ bool BeginFrame(const Vulkan::Instance& instance, vk::Format format, u32 frames_
     const auto now = std::chrono::steady_clock::now();
     io.DeltaTime = std::max(std::chrono::duration<float>(now - g_render.last).count(), 1e-4f);
     g_render.last = now;
+    g_ui_time += io.DeltaTime;
     DrainInput(io);
-    ImGuiStyle& style = ImGui::GetStyle();
-    const float scale = ComputeLayout(extent).scale;
-    style.FontScaleMain = scale;
-    const float ppp = PixelsPerPoint();
-    if (ppp > 0.f) {
-        // iOS: the sizes follow the text (checkboxes and frames stay about 1.3 times the font height). A
-        // touch row is at least 44 points high: the item spacing makes up the rest, not the frame padding.
-        const ImGuiStyle& base = g_render.base_style;
-        auto sc = [scale](ImVec2 v) { return ImVec2(ImTrunc(v.x * scale), ImTrunc(v.y * scale)); };
-        style.WindowPadding = sc(base.WindowPadding);
-        style.FramePadding = sc(base.FramePadding);
-        style.ItemSpacing = sc(base.ItemSpacing);
-        style.ItemInnerSpacing = sc(base.ItemInnerSpacing);
-        style.WindowRounding = ImTrunc(base.WindowRounding * scale);
-        style.FrameRounding = ImTrunc(base.FrameRounding * scale);
-        style.ScrollbarSize = ImTrunc(base.ScrollbarSize * scale);
-        style.GrabMinSize = ImTrunc(base.GrabMinSize * scale);
-        const float frame_h = kBaseFontPx * scale + 2.f * style.FramePadding.y;
-        style.ItemSpacing.y = std::max(style.ItemSpacing.y, 44.f * ppp - frame_h);
-    }
+    ImGui::GetStyle().FontScaleMain = 1.f;
     ImGui::NewFrame();
     if (g_open.load()) {
-        BuildUi(extent);
+        ui::BuildUi(extent);
     }
     if (g_quit_prompt.load()) {
-        BuildQuitPrompt(extent);
+        ui::BuildQuitPrompt(extent);
     }
     if (overlay) {
         DrawGestureOverlay(extent);
     }
     ImGui::Render();
     if (!InputActive() && !overlay) {
-        // Closed by the Close button or the prompt: nothing more to draw this frame.
+        // Closed by Circle, the Close prompt or the quit prompt: nothing more to draw this frame.
         return false;
     }
     g_render.draw_data = ImGui::GetDrawData();
@@ -1534,10 +2842,19 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.save_view = host->save_view;
     g_host.save_set_folder = host->save_set_folder;
     g_host.save_user = host->save_user;
+    g_host.actions_view = host->actions_view;
+    g_host.action = host->action;
+    g_host.actions_user = host->actions_user;
+    g_host.no_typed_folders = host->no_typed_folders;
+    g_host.input_changed = host->input_changed;
 }
 
 extern "C" void ps4gpu_menu_set_open(int open) {
     std::scoped_lock lk{g_mutex};
+    if (open && !g_open.load()) {
+        // A gesture (pause button long press, two fingers held): touch on a touch screen, else the mouse.
+        g_source = static_cast<int>(g_pixels_per_point.load() > 0.f ? Source::Touch : Source::Mouse);
+    }
     SetOpenLocked(open != 0);
 }
 
@@ -1554,6 +2871,7 @@ extern "C" void ps4gpu_menu_toggle(void) {
     if (g_quit_prompt.load()) {
         return; // F1 waits until the quit prompt is answered
     }
+    g_source = static_cast<int>(Source::Keyboard);
     SetOpenLocked(!g_open.load());
 }
 
@@ -1585,10 +2903,17 @@ extern "C" void ps4gpu_menu_set_hold_progress(float progress) {
 extern "C" void ps4gpu_menu_escape(void) {
     std::scoped_lock lk{g_mutex};
     if (g_open.load()) {
-        SetOpenLocked(false);
+        if (g_inner_modal.load()) {
+            // A question of the menu or a folder being typed answers Escape first (cancel).
+            QueueLocked({InputEvent::Key, ImGuiKey_Escape, true, 0.f, 0.f});
+            QueueLocked({InputEvent::Key, ImGuiKey_Escape, false, 0.f, 0.f});
+        } else {
+            SetOpenLocked(false);
+        }
     } else if (g_quit_prompt.load()) {
         SetQuitPromptLocked(false);
     } else {
+        g_source = static_cast<int>(Source::Keyboard);
         SetQuitPromptLocked(true);
     }
 }
@@ -1652,7 +2977,7 @@ extern "C" void ps4gpu_menu_text(unsigned int codepoint) {
 extern "C" void ps4gpu_menu_mouse(float x, float y, int buttons) {
     static int last_buttons = 0;
     std::scoped_lock lk{g_mutex};
-    // Button bit 2: the pointer is a finger (the iOS host), so a vertical drag scrolls the window.
+    // Button bit 2: the pointer is a finger (the iOS host), so a vertical drag scrolls the list.
     QueueLocked({InputEvent::MousePos, (buttons & 4) != 0 ? 1 : 0, false, x, y});
     for (int b = 0; b < 2; ++b) {
         const bool down = (buttons >> b) & 1;
@@ -1672,6 +2997,9 @@ extern "C" int ps4gpu_menu_pad(uint32_t buttons, uint8_t lx, uint8_t ly) {
     std::scoped_lock lk{g_mutex};
     const uint32_t last = g_pad_last;
     g_pad_last = buttons;
+    if (buttons & ~last) {
+        g_source = static_cast<int>(Source::Pad); // the prompts show this controller's buttons
+    }
     // L3+R3 held for PS4GPU_MENU_HOLD_CHORD_MS opens or closes the menu (an instant chord was pressed
     // by accident during songs). Until then the game sees L3 and R3 as usual.
     static Ps4GpuHold chord{};

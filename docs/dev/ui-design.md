@@ -10,9 +10,9 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 
 | Surface | Renderer | Follows this document |
 |---|---|---|
-| iOS settings, setup, dialogs, launch errors | UIKit (`ps4_ui_kit.m` in the runtime overlay) | yes |
+| iOS setup, dialogs, launch errors | UIKit (`ps4_ui_kit.m` in the runtime overlay) | yes |
 | iOS on-screen controls | UIKit (`ps4_ios_touch_pad.m`) | yes |
-| In-game menu, quit prompt, pause button, gesture feedback | Dear ImGui (`menu.cpp`, `menu_theme.h` in `runtime/gpu/ps4gpu`) | yes |
+| In-game settings menu on every platform, quit and restart prompts, pause button, gesture feedback | Dear ImGui draw lists (`menu.cpp`, `menu_draw.h` in `runtime/gpu/ps4gpu`) | yes |
 | Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | yes (`INK` panel, white text) |
 | macOS launcher | SwiftUI (`apps/macos-launcher`, shapes in `LauncherTheme.swift`) | yes |
 | Linux launcher | Dear ImGui with the SDL3 renderer (`apps/linux-launcher`, shapes in `launcher_theme.h`) | yes |
@@ -38,10 +38,12 @@ pairs in use and that this table matches the header.
 
 | Token | Value | Use |
 |---|---|---|
+| `NIGHT` | `#0B0C7C` | settings menu backdrop top, its help and prompt bar |
 | `DEEP` | `#0A2F9E` | backdrop top, title bars |
 | `SKY` | `#0956D6` | backdrop bottom |
 | `DISC` | `#0A58DA` | the ringed disc on the backdrop |
 | `ROW` | `#0A3FB0` | rows and buttons on blue; blue text on white |
+| `PANEL` | `#0879D0` | the settings menu's list disc; only white text on it |
 | `CYAN` | `#35D4F5` | rings and ornaments, never text |
 | `WHITE` | `#FFFFFF` | the selected band; text on blue |
 | `MUTED` | `#CFE0FF` | secondary text on blue |
@@ -88,9 +90,8 @@ pairs in use and that this table matches the header.
   own colour; L1, L2, R1, R2 as named pills. Drawn in code, without logos.
 - **On-screen controls**: those pictures under the game picture, on the backdrop without a mosaic. A press
   shrinks the button and lights an amber glow; the d-pad lights the pressed arm; a stick's cap moves.
-- **In-game menu** (Dear ImGui): a `DEEP` window with a capital title, the ringed disc off its trailing
-  edge and one column of triangles in the leading padding; `SKY` marks the open page with an amber line, and
-  an amber outline marks the focused control. The quit question is a dialogue box with an amber Quit.
+- **In-game settings menu**: see [below](#in-game-settings-menu). The quit and restart questions are
+  dialogue boxes with an amber primary answer.
 - **macOS launcher**: one dialogue box per step on the backdrop, its name tag naming the step. Buttons are
   amber (the Return key's action) or white with blue text; keyboard focus is the system's focus ring.
   `tools/dev/launcher_preview.py --output generated/macos/launcher-preview` renders every step to PNG
@@ -101,6 +102,69 @@ pairs in use and that this table matches the header.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.
+
+## In-game settings menu
+
+One menu for macOS, Linux, iPhone and iPad, drawn with Dear ImGui draw lists by the presenter
+(`runtime/gpu/ps4gpu/menu.cpp`, shapes in `menu_draw.h`). It does not use ImGui widgets, windows or
+navigation: rows, values, focus and input are the menu's own, so every platform gets the same look and
+rules. It follows the game's CONFIG and song list screens, drawn from scratch.
+
+**Layout.** Laid out in units on a canvas at least 1280 units wide or 720 high (the drawable scaled to fit;
+on touch screens a unit is never smaller than 0.85 points, so rows stay at least 44 points high). The
+canvas keeps clear of the side insets the host reports.
+
+- Backdrop over the whole drawable: `NIGHT` to `DEEP` from top to bottom, a few still four-point sparkles
+  and a scatter of confetti triangles (cyan, pink, yellow, lime) along the leading edge.
+- Header: SETTINGS in heavy white capitals with an `INK` outline; under it the page tabs DISPLAY, SYSTEM,
+  CONTROLS, DLC between L1 and R1 prompts. The open tab is a white slanted name tag with `ROW` text.
+- The list disc: a large `PANEL` circle whose leading arc shows, a white rim and a dotted white ring
+  outside it. Rows lie across it and are clipped by the arc, as in the song list.
+- Rows: white text on the disc. The focused row is a full-width white band with `ROW` text and a short
+  `INK` bar at its leading edge. Section labels are white in brackets, smaller.
+- Values sit at the trailing end of the row: a choice is `◀ value ▶` with round `INK` arrow buttons that
+  dim at either end; a switch is a two-part ON | OFF pill (the active part amber with `INK` text for ON,
+  `INK` with white text for OFF); a level is a track with a knob and its number. A locked value (an
+  environment variable fixed it) is dimmed and carries a lock mark.
+- Bottom bar (`NIGHT`): the help line at the leading end, white (errors in `DANGER_ON_BLUE`), and the prompt
+  bar at the trailing end. The help line names consequences only: applies on next launch or after a
+  restart, locked by a variable, a failed save, a binding conflict. Self-explanatory rows have none.
+- Dialogs (quit, restart, press-to-bind, binding conflict): a `PAPER` box with a slanted `ROW` name tag
+  over a dimmed screen, answers as buttons in a row; the primary answer is amber.
+
+**Controls page.** A switch for mouse and touch, the controller choice, then a binding table: input name,
+keyboard cell, controller cell. The focus moves between cells with left and right. A cell whose input also
+drives another button shows a yellow warning mark. Capturing shows a dialog with a countdown ring.
+
+**Platforms.** The host supplies the same callbacks everywhere (`Ps4GpuMenuHost`). Rows that do not apply
+are left out: Fullscreen and Window size on iOS, Touch controls off iOS, the Metal HUD outside macOS.
+Folder fields take typed text on desktop. On iOS the host adds action rows instead (choose the DLC folder,
+import saves, licenses), which open the system document picker or a text view
+(`Ps4GpuMenuHost.actions`). The UIKit settings screen is retired.
+
+**Input.**
+
+| Action | Controller | Keyboard | Mouse and touch |
+|---|---|---|---|
+| Move | d-pad, left stick (repeats after 0.4 s, every 0.1 s) | arrows | hover; drag or wheel scrolls |
+| Change a value | left / right | left / right | the arrows, the switch halves, the track |
+| Select, change | Cross | Return, Space | click or tap the row |
+| Back, close | Circle | Escape | the Close prompt |
+| Page | L1 / R1 | Q / E | the tabs and their L1 / R1 marks |
+| Default of the focused setting | Square | Backspace | |
+| Controls cell: add, clear | Square, Triangle | right click, Backspace | |
+| Close the menu | L3+R3 held | F1 | |
+
+The prompt bar shows the actions that work now, drawn as glyphs of the last input: PlayStation or Xbox
+style buttons for a controller (`[display] buttonIcons`: auto follows the controller's labels, or always
+PlayStation, or always Xbox), key caps for the keyboard and mouse, plain tappable labels for touch. Every
+prompt is also a button.
+
+**Motion.** The disc and rows ease in over 0.22 s when the menu opens and slide 0.15 s on a page change; the
+focus band glides 0.12 s; dialogs grow in 0.15 s. Nothing moves on its own.
+
+Escape with the menu closed opens the quit question. The game's own QUIT item on the main menu asks in
+the game's style instead and quits through `ps4gpu_menu_quit_now()`.
 
 ## Interaction
 

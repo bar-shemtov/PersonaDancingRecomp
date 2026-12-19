@@ -288,7 +288,7 @@ def make_app(output: Path, binary: Path, name: str, bundle_id: str, sdk: str, gp
                  "DTPlatformBuild": build})
     (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     (app / "PkgInfo").write_text("APPL????")
-    # The settings screen's Licenses & Credits page (ps4_ios_settings.m) shows these.
+    # The settings menu's Licenses and credits page (ps4_ios_settings.m) shows these.
     for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(ROOT / notice, app / notice)
     # The guest memory image must match the translated code exactly, so it travels inside the app, as in

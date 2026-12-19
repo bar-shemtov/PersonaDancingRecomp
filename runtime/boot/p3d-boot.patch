@@ -6546,7 +6546,7 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..cf51945
+index 0000000..dce178f
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
 @@ -0,0 +1,1029 @@
@@ -6609,8 +6609,8 @@ index 0000000..cf51945
 +     "pauseButton must be \"auto\", \"on\" or \"off\""},
 +    {"touchControls", offsetof(Ps4Settings, touch_controls), {"auto", "on", "off"}, 3,
 +     "touchControls must be \"auto\", \"on\" or \"off\""},
-+    {"buttonIcons", offsetof(Ps4Settings, button_icons), {"auto", "ds4"}, 2,
-+     "buttonIcons must be \"auto\" or \"ds4\""},
++    {"buttonIcons", offsetof(Ps4Settings, button_icons), {"auto", "ds4", "xbox"}, 3,
++     "buttonIcons must be \"auto\", \"ds4\" or \"xbox\""},
 +};
 +#define CHOICE_COUNT (sizeof(kChoices) / sizeof(kChoices[0]))
 +
@@ -7581,7 +7581,7 @@ index 0000000..cf51945
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..92626b8
+index 0000000..3cca05d
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
 @@ -0,0 +1,205 @@
@@ -7678,14 +7678,14 @@ index 0000000..92626b8
 +    int anti_aliasing;    // 0 = off (default), 1 = FXAA
 +    int pause_button;     // PS4_PAUSE_BUTTON_AUTO (default), _ON or _OFF ([display] pauseButton, live)
 +    int touch_controls;   // PS4_TOUCH_CONTROLS_* ([display] touchControls, iOS, live)
-+    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, iOS, live)
++    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, live)
 +    int skip_intro;       // 0/1: [system] skipIntro, skip the logos and the opening movie (next launch)
 +} Ps4Settings;
 +
 +// ps4_ios_touch_pad.h: automatic shows the on-screen controls when no game controller is connected.
 +enum { PS4_TOUCH_CONTROLS_AUTO = 0, PS4_TOUCH_CONTROLS_ON = 1, PS4_TOUCH_CONTROLS_OFF = 2 };
 +// ps4_ui_kit.h: the button pictures of the app's own screens.
-+enum { PS4_BUTTON_ICONS_AUTO = 0, PS4_BUTTON_ICONS_DS4 = 1 };
++enum { PS4_BUTTON_ICONS_AUTO = 0, PS4_BUTTON_ICONS_DS4 = 1, PS4_BUTTON_ICONS_XBOX = 2 };
 +
 +enum {
 +    PS4_PAUSE_BUTTON_AUTO = 0, // on for touch screens: the iOS host, off on macOS
@@ -9028,7 +9028,7 @@ index 0000000..e03d1bb
 +}
 diff --git a/pkg/runtime/core/ps4_host_pause.h b/pkg/runtime/core/ps4_host_pause.h
 new file mode 100644
-index 0000000..cb9b097
+index 0000000..b43de6e
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_host_pause.h
 @@ -0,0 +1,70 @@
@@ -9037,8 +9037,7 @@ index 0000000..cb9b097
 +#define PS4_HOST_PAUSE_H
 +
 +// Host pause: the application cannot run the game for a while (iOS: the scene is not active,
-+// i.e. app switcher, Control Centre, a notification, the background; an audio interruption; or the
-+// native settings screen is shown).
++// i.e. app switcher, Control Centre, a notification, the background; or an audio interruption).
 +//
 +// While at least one reason is set
 +//   - the game clock (ps4_host_clock_ns) stands still: the vblank/flip schedule of
@@ -9065,7 +9064,8 @@ index 0000000..cb9b097
 +#define PS4_HOST_PAUSE_SCENE 1u  // the application is not active
 +#define PS4_HOST_PAUSE_AUDIO 2u  // the audio session is interrupted (call, alarm, Siri)
 +#define PS4_HOST_PAUSE_SCRIPT 4u // development: PS4_HOST_PAUSE_SCRIPT
-+#define PS4_HOST_PAUSE_MENU 8u   // iOS: the native settings screen is shown over the game
++#define PS4_HOST_PAUSE_MENU 8u   // not set at present (was: the iOS native settings screen); the in-game
++                                 // menu is drawn by the present thread, which a pause parks
 +
 +// Sets or clears one reason. The first reason pauses, clearing the last one resumes; both
 +// complete before the call returns. Any thread; calls are serialized.
@@ -28500,7 +28500,7 @@ index d619e49..cfa0cd6 100644
  // Guest ABI shims
  void shim_scePadInit(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_pad.m b/pkg/runtime/modules/libScePad/ps4_pad.m
-index 77d7fa9..858c06a 100644
+index 77d7fa9..ad39f6e 100644
 --- a/pkg/runtime/modules/libScePad/ps4_pad.m
 +++ b/pkg/runtime/modules/libScePad/ps4_pad.m
 @@ -1,5 +1,12 @@
@@ -28694,7 +28694,7 @@ index 77d7fa9..858c06a 100644
  int32_t scePadInit(void) {
    pthread_mutex_lock(&g_pad_mutex);
    if (!g_pad_inited) {
-@@ -101,199 +250,343 @@ int32_t scePadClose(int32_t handle) {
+@@ -101,199 +250,344 @@ int32_t scePadClose(int32_t handle) {
    return -EINVAL;
  }
  
@@ -28928,11 +28928,12 @@ index 77d7fa9..858c06a 100644
 +  int playstation_labels; // the selected controller is a DualSense / DualShock 4
 +} g_cap = {.action = -1};
 +
-+// PlayStation button names: the controller in use (else the saved one) is a DualShock or DualSense, or
-+// [display] buttonIcons asks for DualShock 4.
++// PlayStation button names: [display] buttonIcons asks for DualShock 4, or it is automatic and the controller
++// in use (else the saved one) is a DualShock or DualSense.
 +static int pad_playstation_labels(GCController *c) {
-+  return ps4_config_get()->effective.button_icons == PS4_BUTTON_ICONS_DS4 ||
-+         pad_category_playstation(c ? c.productCategory : @(g_input.controller_category));
++  const int icons = ps4_config_get()->effective.button_icons;
++  if (icons != PS4_BUTTON_ICONS_AUTO) return icons == PS4_BUTTON_ICONS_DS4;
++  return pad_category_playstation(c ? c.productCategory : @(g_input.controller_category));
 +}
  
 -  // Update analog left stick axes based on directional keys
@@ -29115,8 +29116,8 @@ index 77d7fa9..858c06a 100644
 +  return consumed;
 +}
  
-+// Main thread (iOS native settings screen): the game is paused, so no pad read drives a controller capture;
-+// this reads the selected controller once for it, as a pad read would (keyboard captures come as keys).
++// Main thread, while nothing reads the pad (a paused game): reads the selected controller once for a controller
++// capture, as a pad read would (keyboard captures come as keys). No host calls it at present.
 +void ps4_pad_capture_poll(void) {
 +  pthread_mutex_lock(&g_pad_mutex);
 +  if (g_cap.active && g_cap.device == PS4_INPUT_PAD) {
@@ -29203,7 +29204,7 @@ index 77d7fa9..858c06a 100644
  int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    if (!data)
      return -EINVAL;
-@@ -314,86 +607,91 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
+@@ -314,86 +608,91 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    }
  
    memset(data, 0, sizeof(OrbisPadData));
@@ -29371,7 +29372,7 @@ index 77d7fa9..858c06a 100644
    }
  
    data->buttons = buttons;
-@@ -420,6 +718,150 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
+@@ -420,6 +719,151 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
    return 1;
  }
  
@@ -29431,6 +29432,7 @@ index 77d7fa9..858c06a 100644
 +  }
 +  snprintf(v->pad_column, sizeof(v->pad_column), "Controller (%s labels)",
 +           g_cap.playstation_labels ? "PlayStation" : "Xbox / MFi");
++  v->playstation_labels = g_cap.playstation_labels;
 +  v->row_count = PS4_ACT_COUNT;
 +  for (int a = 0; a < PS4_ACT_COUNT; a++) {
 +    snprintf(v->rows[a].label, sizeof(v->rows[a].label), "%s", ps4_input_action_label(a));
@@ -30911,10 +30913,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..73f50dc
+index 0000000..d25555f
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1303 @@
+@@ -0,0 +1,1305 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31296,7 +31298,9 @@ index 0000000..73f50dc
 +        controls = ps4_ios_view_area_controls(&a, ps4_ios_touch_controls_wanted(host.settings.touch_controls),
 +                                              g_view.safeAreaInsets.bottom);
 +    }
-+    ps4_ios_touch_pad_place(g_view, controls);
++    // The settings menu and the quit prompt fill the whole view: the controls are hidden meanwhile (they would
++    // cover them and take their touches), and the game image keeps its place.
++    ps4_ios_touch_pad_place(g_view, ps4_settings_menu_is_open() ? (Ps4ViewRect){0.f, 0.f, 0.f, 0.f} : controls);
 +#endif
 +    const float x = a.area.x / a.view.w, y = a.area.y / a.view.h, w = a.area.w / a.view.w, h = a.area.h / a.view.h;
 +    (void)ps4_game_mouse_set_image_area(x, y, w, h);
@@ -32220,18 +32224,17 @@ index 0000000..73f50dc
 +#endif // TARGET_OS_IPHONE
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.h
 new file mode 100644
-index 0000000..7763d64
+index 0000000..eec9e8d
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,32 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
-+// iOS native settings screen (UIKit): replaces the Dear ImGui settings menu on iPhone and iPad (macOS
-+// keeps the ImGui menu). It shows the same settings and changes them through the same host path
-+// (ps4_settings_menu.h: ps4_settings_host_snapshot, ps4_settings_apply and the menu host callbacks), so
-+// saving to config.toml and live application are identical. The game is paused (core/ps4_host_pause.h,
-+// PS4_HOST_PAUSE_MENU) while it is shown. Opened by the same triggers as the menu (a long press on the
-+// song screen's pause button, two fingers held, F1, L3+R3 held); closed by Done, a swipe down, Escape,
-+// F1, or Circle / B on a controller, which also moves through the rows (d-pad, Cross / A, L1 / R1).
++// iPhone and iPad parts of the in-game settings menu. The menu itself is the one every platform uses
++// (runtime/gpu/ps4gpu/menu.cpp, drawn over the game); iOS adds host action rows for what needs UIKit
++// (Ps4GpuMenuHost.actions_view / action): importing saves and choosing the DLC folder through the system
++// folder picker (security-scoped bookmarks, as on the setup screen), going back to the default DLC folder,
++// and the licenses and credits text. While a picker or the text is shown over the menu, the game and the
++// menu get no input (ps4_settings_native_set_open).
 +#ifndef PS4_IOS_SETTINGS_H
 +#define PS4_IOS_SETTINGS_H
 +
@@ -32239,13 +32242,18 @@ index 0000000..7763d64
 +extern "C" {
 +#endif
 +
-+// Main thread. Shows the settings screen over the game (nothing when it is shown already). why names the
-+// trigger for the log.
-+void ps4_ios_settings_present(const char *why);
-+// Main thread. CONFIG opens a PS4GPU_MENU_PAGE_* destination directly.
-+void ps4_ios_settings_present_page(int page);
-+// Main thread. Closes the settings screen (nothing when it is not shown).
-+void ps4_ios_settings_dismiss(void);
++#if PS4_GPU_BACKEND_SHADPS4
++#include "ps4gpu.h"
++// Present thread, every menu frame: the action rows and the status of the last action.
++void ps4_ios_settings_actions_view(Ps4GpuMenuActions *view);
++// Present thread: the player chose row index of the last view. The work runs on the main thread.
++void ps4_ios_settings_action(int index);
++#endif
++// Main thread: re-reads the values the rows show (the chosen DLC folder), e.g. when the menu opens.
++void ps4_ios_settings_refresh(void);
++// Main thread: shows the licenses and credits over the game (Done, a swipe down, Escape, F1 or Circle /
++// B on a controller close it).
++void ps4_ios_settings_show_licenses(void);
 +
 +#ifdef __cplusplus
 +}
@@ -32254,100 +32262,42 @@ index 0000000..7763d64
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..4ecb544
+index 0000000..bad04aa
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,1605 @@
+@@ -0,0 +1,346 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
-+// iOS native settings screen (ps4_ios_settings.h).
++// iPhone and iPad parts of the in-game settings menu (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
 +#if TARGET_OS_IPHONE
 +#import <UIKit/UIKit.h>
-+#import <GameController/GameController.h>
++#include <pthread.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
 +#include "ps4_ios_settings.h"
-+#include "ps4_settings_menu.h"
-+
-+#if PS4_GPU_BACKEND_SHADPS4
-+#include "ps4_host_pause.h"
-+#include "ps4_input_map.h"
 +#include "ps4_ios_setup.h"
++#include "ps4_settings_menu.h"
 +#include "ps4_ui_kit.h"
-+#include "ps4_ios_touch_pad.h"
-+#include "ps4_ios_view_area.h"
 +
 +// ---------------------------------------------------------------------------------------------
-+// Row model: each page rebuilds its sections from the host snapshot after every change.
++// State the rows show. Written on the main thread, read by the present thread each menu frame.
 +// ---------------------------------------------------------------------------------------------
 +
-+typedef NS_ENUM(NSInteger, PS4RowKind) {
-+    PS4RowSwitch,  // UISwitch; selected 0/1
-+    PS4RowChoice,  // pull-down menu over the whole row; selected = option index
-+    PS4RowSegment, // UISegmentedControl; selected = option index
-+    PS4RowSlider,  // UISlider minimum..maximum; selected = value
-+    PS4RowAction,  // a tappable row (tinted, or red when destructive)
-+    PS4RowPush,    // a row with a disclosure arrow that opens another page
-+    PS4RowInfo,    // text only
-+};
++enum { ACTION_IMPORT_SAVES, ACTION_CHOOSE_DLC, ACTION_DEFAULT_DLC, ACTION_LICENSES };
 +
-+@interface PS4Row : NSObject
-+@property(nonatomic) PS4RowKind kind;
-+@property(nonatomic, copy) NSString *title;
-+@property(nonatomic, copy) NSString *subtitle; // one short line under the title, or nil
-+@property(nonatomic, copy) NSString *value;    // right-hand text of Info, Push and Slider rows
-+@property(nonatomic, copy) NSString *symbol;   // SF Symbol shown before the title, or nil
-+@property(nonatomic, copy) NSArray<NSString *> *options;
-+@property(nonatomic) NSInteger selected, minimum, maximum;
-+@property(nonatomic) BOOL disabled, destructive, warning;
-+@property(nonatomic, copy) void (^changed)(NSInteger value);
-+@property(nonatomic, copy) void (^action)(void);
-+@end
-+@implementation PS4Row
-+@end
-+
-+@interface PS4Section : NSObject
-+@property(nonatomic, copy) NSString *header, *footer;
-+@property(nonatomic, strong) NSMutableArray<PS4Row *> *rows;
-+@end
-+@implementation PS4Section
-+@end
-+
-+static PS4Section *section_new(NSString *header, NSString *footer) {
-+    PS4Section *s = [PS4Section new];
-+    s.header = header;
-+    s.footer = footer;
-+    s.rows = [NSMutableArray array];
-+    return s;
-+}
-+
-+static PS4Row *row_new(PS4RowKind kind, NSString *title) {
-+    PS4Row *r = [PS4Row new];
-+    r.kind = kind;
-+    r.title = title;
-+    return r;
-+}
-+
-+// ---------------------------------------------------------------------------------------------
-+// Settings screen state shared by the pages (main thread only)
-+// ---------------------------------------------------------------------------------------------
-+
-+@class PS4SettingsPage;
-+static UINavigationController *g_nav;  // the presented settings screen, nil when closed
-+static PS4UIPromptBar *g_prompts;      // controller buttons along its bottom edge
-+static CADisplayLink *g_pad_link;      // controller navigation while it is shown
-+static NSArray<id> *g_pad_observers;   // controller connect / disconnect while it is shown
-+static BOOL g_paused;                  // PS4_HOST_PAUSE_MENU is set by this screen
-+
-+static void settings_closed(void);
-+
-+static NSString *env_note(const Ps4GpuMenuHost *host, unsigned bit) {
-+    if (!(host->env_mask & bit)) return nil;
-+    for (int i = 0; i < PS4GPU_MENU_ENV_COUNT; i++)
-+        if ((1u << i) == bit && host->env_names[i]) return [NSString stringWithFormat:@"Set by %s", host->env_names[i]];
-+    return @"Set by an environment variable";
-+}
++static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
++typedef struct {
++    char dlc_choice[512]; // "" = the default folder (App folder/addcont)
++    char version[64];
++    int importing;
++    char status[256];
++    int status_error;
++    int licenses; // THIRD_PARTY_NOTICES.md or LICENSE is in the bundle
++} IosState;
++static IosState g_state;
++static int g_kinds[PS4GPU_MENU_MAX_ACTIONS]; // ACTION_* of each row of the last view (present thread)
++static int g_kind_count;
 +
 +static NSString *documents_relative(NSString *path) {
 +    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -32359,1242 +32309,138 @@ index 0000000..4ecb544
 +    return p;
 +}
 +
-+// ---------------------------------------------------------------------------------------------
-+// A page: an inset-grouped table built from sections; touch, keyboard and controller navigation
-+// ---------------------------------------------------------------------------------------------
-+
-+@interface PS4SettingsPage : UITableViewController
-+@property(nonatomic, strong) NSArray<PS4Section *> *sections;
-+@property(nonatomic, strong) NSIndexPath *cursor; // keyboard / controller cursor, nil while touch is used
-+- (NSArray<PS4Section *> *)buildSections;         // subclasses
-+- (void)rebuild;
-+- (void)moveCursor:(NSInteger)step;
-+- (void)jumpSection:(NSInteger)step;
-+- (void)adjust:(NSInteger)step;
-+- (void)activate;
-+- (void)back;
-+- (void)showError:(NSString *)message;
-+@end
-+
-+@implementation PS4SettingsPage
-+
-+- (instancetype)init {
-+    return [super initWithStyle:UITableViewStyleInsetGrouped];
++static void set_status(NSString *text, int error) {
++    pthread_mutex_lock(&g_lock);
++    snprintf(g_state.status, sizeof(g_state.status), "%s", text ? text.UTF8String : "");
++    g_state.status_error = error;
++    pthread_mutex_unlock(&g_lock);
 +}
 +
-+- (void)viewDidLoad {
-+    [super viewDidLoad];
-+    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
-+    self.tableView.estimatedRowHeight = 52;
-+    PS4UIBackdrop *backdrop = [PS4UIBackdrop new];
-+    backdrop.mosaicColumns = 1;
-+    self.tableView.backgroundView = backdrop;
-+    self.tableView.separatorColor = ps4_ui_color_alpha(PS4_UI_WHITE, 0.3);
-+    self.title = self.title.localizedUppercaseString;
-+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-+    self.navigationItem.rightBarButtonItem =
-+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
-+    // The system draws Done filled with its tint: blue keeps the white mark readable.
-+    self.navigationItem.rightBarButtonItem.tintColor = ps4_ui_color(PS4_UI_ROW);
-+    [self rebuild];
-+}
-+
-+- (void)viewWillAppear:(BOOL)animated {
-+    [super viewWillAppear:animated];
-+    [self rebuild]; // a page below may have changed what this one shows
-+}
-+
-+- (void)viewDidAppear:(BOOL)animated {
-+    [super viewDidAppear:animated];
-+    [self becomeFirstResponder]; // hardware keyboard: the key commands below
-+}
-+
-+- (BOOL)canBecomeFirstResponder { return YES; }
-+
-+#if PS4_IOS_HAVE_RESERVED_REGIONS
-+// iPhone Duo (iOS 27.1) would move Done into a bar down the leading edge, over the rows.
-+- (UIVerticalBarBehavior)preferredVerticalBarBehavior API_AVAILABLE(ios(27.1)) {
-+    return UIVerticalBarBehaviorDisabled;
-+}
-+#endif
-+
-+- (NSArray<PS4Section *> *)buildSections { return @[]; }
-+
-+static NSString *shape_of(NSArray<PS4Section *> *sections) {
-+    NSMutableString *shape = [NSMutableString string];
-+    for (PS4Section *s in sections) {
-+        [shape appendFormat:@"[%@|%@]", s.header ?: @"", s.footer ?: @""];
-+        for (PS4Row *r in s.rows)
-+            [shape appendFormat:@"%ld:%@:%@:%@:%lu;", (long)r.kind, r.title, r.subtitle ?: @"", r.value ?: @"",
-+                                (unsigned long)r.options.count];
-+    }
-+    return shape;
-+}
-+
-+// Rebuilds the model; rows whose look did not change keep their cells (a switch keeps its animation).
-+- (void)rebuild {
-+    NSArray<PS4Section *> *next = [self buildSections];
-+    const BOOL same_shape = self.sections && [shape_of(next) isEqualToString:shape_of(self.sections)];
-+    self.sections = next;
-+    if (!self.isViewLoaded) return;
-+    if (same_shape) {
-+        for (UITableViewCell *cell in self.tableView.visibleCells) {
-+            NSIndexPath *path = [self.tableView indexPathForCell:cell];
-+            if (path) [self configureCell:cell row:[self rowAt:path]];
-+        }
-+    } else {
-+        [self.tableView reloadData];
-+    }
-+    if (self.cursor && ![self rowAt:self.cursor]) self.cursor = nil;
-+    [self showCursor:NO];
-+}
-+
-+- (PS4Row *)rowAt:(NSIndexPath *)path {
-+    if (!path || path.section >= (NSInteger)self.sections.count) return nil;
-+    PS4Section *s = self.sections[path.section];
-+    return path.row < (NSInteger)s.rows.count ? s.rows[path.row] : nil;
-+}
-+
-+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return (NSInteger)self.sections.count; }
-+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-+    return (NSInteger)self.sections[section].rows.count;
-+}
-+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-+    return self.sections[section].header;
-+}
-+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-+    return self.sections[section].footer;
-+}
-+
-+// A sparkle before each section heading.
-+static UIImage *heading_mark(void) {
-+    static UIImage *mark;
-+    if (!mark) {
-+        const CGRect r = CGRectMake(0, 0, 14, 14);
-+        mark = [[[UIGraphicsImageRenderer alloc] initWithSize:r.size] imageWithActions:^(UIGraphicsImageRendererContext *c) {
-+            (void)c;
-+            [ps4_ui_color(PS4_UI_YELLOW) setFill];
-+            [ps4_ui_sparkle_path(r) fill];
-+        }];
-+    }
-+    return mark;
-+}
-+
-+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
-+    if (![view isKindOfClass:UITableViewHeaderFooterView.class] || section >= (NSInteger)self.sections.count) return;
-+    UITableViewHeaderFooterView *header = (UITableViewHeaderFooterView *)view;
-+    UIListContentConfiguration *c = header.defaultContentConfiguration;
-+    c.text = self.sections[section].header;
-+    c.textProperties.font = ps4_ui_font(PS4UIFontHeading);
-+    c.textProperties.color = ps4_ui_color(PS4_UI_WHITE);
-+    c.textProperties.transform = UIListContentTextTransformUppercase;
-+    c.image = c.text.length ? heading_mark() : nil;
-+    header.contentConfiguration = c;
-+    ps4_ui_drop_shadow(header);
-+}
-+
-+// A footer that asks for a restart is shown as a warning (amber, with an icon).
-+- (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
-+    if (![view isKindOfClass:UITableViewHeaderFooterView.class] || section >= (NSInteger)self.sections.count) return;
-+    UITableViewHeaderFooterView *footer = (UITableViewHeaderFooterView *)view;
-+    UIListContentConfiguration *c = footer.defaultContentConfiguration;
-+    c.text = self.sections[section].footer;
-+    c.textProperties.color = ps4_ui_color(PS4_UI_MUTED);
-+    if ([c.text hasPrefix:@"Restart needed"]) {
-+        c.textProperties.color = ps4_ui_color(PS4_UI_YELLOW);
-+        c.image = [UIImage systemImageNamed:@"arrow.clockwise.circle.fill"];
-+        c.imageProperties.tintColor = ps4_ui_color(PS4_UI_YELLOW);
-+    }
-+    footer.contentConfiguration = c;
-+}
-+
-+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-+    ps4_ui_style_cell(cell);
-+    [self configureCell:cell row:[self rowAt:indexPath]];
-+    return cell;
-+}
-+
-+// Text of a row: title, optional subtitle and a right-hand value.
-+- (void)configureText:(UITableViewCell *)cell row:(PS4Row *)row {
-+    UIListContentConfiguration *c = row.subtitle && row.value ? UIListContentConfiguration.subtitleCellConfiguration
-+                                    : row.subtitle             ? UIListContentConfiguration.subtitleCellConfiguration
-+                                                               : UIListContentConfiguration.valueCellConfiguration;
-+    c.text = row.title;
-+    c.secondaryText = row.subtitle ?: row.value;
-+    c.textProperties.color = ps4_ui_color(PS4_UI_WHITE);
-+    c.secondaryTextProperties.color = ps4_ui_color(row.warning ? PS4_UI_YELLOW : PS4_UI_MUTED);
-+    if (row.subtitle) c.secondaryTextProperties.font = ps4_ui_font(PS4UIFontCaption);
-+    if (row.symbol) {
-+        c.image = [UIImage systemImageNamed:row.symbol];
-+        c.imageProperties.tintColor = ps4_ui_color(row.warning ? PS4_UI_YELLOW : PS4_UI_WHITE);
-+    }
-+    if (row.kind == PS4RowAction) {
-+        c.textProperties.font = ps4_ui_font(PS4UIFontHeading);
-+        if (row.destructive) c.textProperties.color = ps4_ui_color(PS4_UI_DANGER_ON_BLUE);
-+    }
-+    if (row.disabled) c.textProperties.color = ps4_ui_color(PS4_UI_MUTED);
-+    cell.contentConfiguration = c;
-+}
-+
-+- (void)configureCell:(UITableViewCell *)cell row:(PS4Row *)row {
-+    if (!row) return;
-+    // A switch or segmented control that already shows the value (the one just used) is kept, so its own
-+    // animation is not cut by the rebuild that follows the change. Its handler only applies new values.
-+    UIControl *control = (UIControl *)cell.accessoryView;
-+    if (row.kind == PS4RowSwitch && [control isKindOfClass:UISwitch.class] &&
-+        ((UISwitch *)control).on == (row.selected != 0) && control.enabled == !row.disabled) {
-+        [self configureText:cell row:row];
-+        return;
-+    }
-+    if (row.kind == PS4RowSegment && [control isKindOfClass:UISegmentedControl.class] &&
-+        ((UISegmentedControl *)control).selectedSegmentIndex == row.selected && control.enabled == !row.disabled) {
-+        [self configureText:cell row:row];
-+        return;
-+    }
-+    for (UIView *v in cell.contentView.subviews)
-+        if (v.tag == PS4_UI_ROW_TEXT_TAG) [v removeFromSuperview];
-+    cell.accessoryView = nil;
-+    cell.accessoryType = UITableViewCellAccessoryNone;
-+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-+    __weak PS4SettingsPage *weak = self;
-+    switch (row.kind) {
-+    case PS4RowSwitch: {
-+        [self configureText:cell row:row];
-+        UISwitch *sw = [UISwitch new];
-+        sw.on = row.selected != 0;
-+        sw.enabled = !row.disabled;
-+        sw.onTintColor = ps4_ui_color(PS4_UI_ORANGE);
-+        [sw addAction:[UIAction actionWithHandler:^(UIAction *a) {
-+                (void)weak;
-+                if (row.changed) row.changed(((UISwitch *)a.sender).on ? 1 : 0);
-+            }]
-+            forControlEvents:UIControlEventValueChanged];
-+        cell.accessoryView = sw;
-+        break;
-+    }
-+    case PS4RowSegment: {
-+        [self configureText:cell row:row];
-+        UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:row.options];
-+        seg.selectedSegmentIndex = row.selected;
-+        seg.enabled = !row.disabled;
-+        // Its own dark track keeps it readable on the white selected band.
-+        seg.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
-+        seg.selectedSegmentTintColor = ps4_ui_color(PS4_UI_ORANGE);
-+        [seg setTitleTextAttributes:@{NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_WHITE)}
-+                           forState:UIControlStateNormal];
-+        [seg setTitleTextAttributes:@{NSForegroundColorAttributeName : ps4_ui_color(PS4_UI_INK),
-+                                      NSFontAttributeName : [UIFont systemFontOfSize:13 weight:UIFontWeightHeavy]}
-+                           forState:UIControlStateSelected];
-+        [seg addAction:[UIAction actionWithHandler:^(UIAction *a) {
-+                 if (row.changed) row.changed(((UISegmentedControl *)a.sender).selectedSegmentIndex);
-+             }]
-+            forControlEvents:UIControlEventValueChanged];
-+        [seg sizeToFit];
-+        cell.accessoryView = seg;
-+        break;
-+    }
-+    case PS4RowSlider: {
-+        PS4Row *shown = [PS4Row new];
-+        shown.title = row.title;
-+        shown.value = [NSString stringWithFormat:@"%ld", (long)row.selected];
-+        shown.disabled = row.disabled;
-+        shown.subtitle = row.subtitle;
-+        [self configureText:cell row:shown];
-+        UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 170, 34)];
-+        slider.minimumValue = (float)row.minimum;
-+        slider.maximumValue = (float)row.maximum;
-+        slider.value = (float)row.selected;
-+        slider.enabled = !row.disabled;
-+        slider.continuous = YES;
-+        slider.minimumTrackTintColor = ps4_ui_color(PS4_UI_ORANGE);
-+        slider.maximumTrackTintColor = ps4_ui_color(PS4_UI_INK);
-+        __weak UITableViewCell *weak_cell = cell;
-+        [slider addAction:[UIAction actionWithHandler:^(UIAction *a) {
-+                    UISlider *s = (UISlider *)a.sender;
-+                    const NSInteger v = lroundf(s.value);
-+                    s.value = (float)v; // whole steps
-+                    UIListContentConfiguration *c = (UIListContentConfiguration *)weak_cell.contentConfiguration;
-+                    if ([c isKindOfClass:UIListContentConfiguration.class] && !shown.subtitle) {
-+                        c.secondaryText = [NSString stringWithFormat:@"%ld", (long)v];
-+                        weak_cell.contentConfiguration = c;
-+                    }
-+                }]
-+                  forControlEvents:UIControlEventValueChanged];
-+        // Applied and saved when the finger lifts (not at every step of the drag).
-+        [slider addAction:[UIAction actionWithHandler:^(UIAction *a) {
-+                    const NSInteger v = lroundf(((UISlider *)a.sender).value);
-+                    if (v != row.selected && row.changed) row.changed(v);
-+                }]
-+                  forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-+        cell.accessoryView = slider;
-+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-+        break;
-+    }
-+    case PS4RowChoice: {
-+        [self configureText:cell row:row];
-+        // The whole row is the pull-down button: a tap anywhere opens the menu.
-+        UIButtonConfiguration *config = UIButtonConfiguration.plainButtonConfiguration;
-+        config.title = row.selected >= 0 && row.selected < (NSInteger)row.options.count ? row.options[row.selected] : @"";
-+        config.indicator = UIButtonConfigurationIndicatorPopup;
-+        config.titleLineBreakMode = NSLineBreakByTruncatingTail;
-+        config.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 0, 4);
-+        UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
-+        button.tag = PS4_UI_ROW_TEXT_TAG;
-+        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentTrailing;
-+        button.enabled = !row.disabled;
-+        button.showsMenuAsPrimaryAction = YES;
-+        NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
-+        [row.options enumerateObjectsUsingBlock:^(NSString *option, NSUInteger i, BOOL *stop) {
-+            (void)stop;
-+            UIAction *item = [UIAction actionWithTitle:option image:nil identifier:nil handler:^(UIAction *a) {
-+                (void)a;
-+                if ((NSInteger)i != row.selected && row.changed) row.changed((NSInteger)i);
-+            }];
-+            item.state = (NSInteger)i == row.selected ? UIMenuElementStateOn : UIMenuElementStateOff;
-+            [items addObject:item];
-+        }];
-+        button.menu = [UIMenu menuWithTitle:@"" children:items];
-+        button.translatesAutoresizingMaskIntoConstraints = NO;
-+        [cell.contentView addSubview:button];
-+        UILayoutGuide *margins = cell.contentView.layoutMarginsGuide;
-+        [NSLayoutConstraint activateConstraints:@[
-+            [button.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
-+            [button.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor],
-+            [button.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
-+            [button.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor constant:4],
-+        ]];
-+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-+        break;
-+    }
-+    case PS4RowPush:
-+        [self configureText:cell row:row];
-+        if (row.value && row.subtitle) {
-+            UILabel *value = [UILabel new];
-+            value.text = row.value;
-+            value.textColor = ps4_ui_color(PS4_UI_WHITE);
-+            value.tag = PS4_UI_ROW_TEXT_TAG;
-+            value.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-+            [value sizeToFit];
-+            cell.accessoryView = value;
-+        }
-+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-+        break;
-+    case PS4RowAction:
-+        [self configureText:cell row:row];
-+        break;
-+    case PS4RowInfo:
-+        [self configureText:cell row:row];
-+        if (row.value && row.subtitle) {
-+            UILabel *value = [UILabel new];
-+            value.text = row.value;
-+            value.textColor = ps4_ui_color(PS4_UI_WHITE);
-+            value.tag = PS4_UI_ROW_TEXT_TAG;
-+            [value sizeToFit];
-+            cell.accessoryView = value;
-+        }
-+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-+        break;
-+    }
-+}
-+
-+- (BOOL)tableView:(UITableView *)tableView shouldHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
-+    PS4Row *row = [self rowAt:indexPath];
-+    return row && !row.disabled && (row.kind == PS4RowAction || row.kind == PS4RowPush);
-+}
-+
-+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-+    self.cursor = nil; // touch: no cursor
-+    PS4Row *row = [self rowAt:indexPath];
-+    if (row && !row.disabled && row.action) row.action();
-+}
-+
-+// ---- keyboard and controller navigation (a cursor on the rows) ----
-+
-+- (BOOL)focusable:(PS4Row *)row {
-+    return row && row.kind != PS4RowInfo && !row.disabled;
-+}
-+
-+- (NSArray<NSIndexPath *> *)focusablePaths {
-+    NSMutableArray<NSIndexPath *> *paths = [NSMutableArray array];
-+    for (NSInteger s = 0; s < (NSInteger)self.sections.count; s++)
-+        for (NSInteger r = 0; r < (NSInteger)self.sections[s].rows.count; r++)
-+            if ([self focusable:self.sections[s].rows[r]]) [paths addObject:[NSIndexPath indexPathForRow:r inSection:s]];
-+    return paths;
-+}
-+
-+- (void)showCursor:(BOOL)scroll {
-+    if (!self.isViewLoaded) return;
-+    for (NSIndexPath *p in self.tableView.indexPathsForSelectedRows ?: @[])
-+        if (![p isEqual:self.cursor]) [self.tableView deselectRowAtIndexPath:p animated:NO];
-+    if (!self.cursor) return;
-+    [self.tableView selectRowAtIndexPath:self.cursor animated:NO
-+                          scrollPosition:UITableViewScrollPositionNone];
-+    if (scroll) [self.tableView scrollToRowAtIndexPath:self.cursor atScrollPosition:UITableViewScrollPositionNone animated:YES];
-+}
-+
-+- (void)moveCursor:(NSInteger)step {
-+    NSArray<NSIndexPath *> *paths = [self focusablePaths];
-+    if (!paths.count) return;
-+    NSUInteger i = self.cursor ? [paths indexOfObject:self.cursor] : NSNotFound;
-+    if (i == NSNotFound) {
-+        i = step >= 0 ? 0 : paths.count - 1;
-+    } else {
-+        const NSInteger next = (NSInteger)i + step;
-+        i = (NSUInteger)MAX(0, MIN((NSInteger)paths.count - 1, next));
-+    }
-+    self.cursor = paths[i];
-+    [self showCursor:YES];
-+}
-+
-+- (void)jumpSection:(NSInteger)step {
-+    NSArray<NSIndexPath *> *paths = [self focusablePaths];
-+    if (!paths.count) return;
-+    const NSInteger here = self.cursor ? self.cursor.section : (step > 0 ? -1 : (NSInteger)self.sections.count);
-+    NSIndexPath *target = nil;
-+    if (step > 0) {
-+        for (NSIndexPath *p in paths)
-+            if (p.section > here) { target = p; break; }
-+    } else {
-+        for (NSIndexPath *p in paths.reverseObjectEnumerator)
-+            if (p.section < here) target = p; // keeps going: the first row of that section
-+        if (target) {
-+            for (NSIndexPath *p in paths)
-+                if (p.section == target.section) { target = p; break; }
-+        }
-+    }
-+    if (!target) return;
-+    self.cursor = target;
-+    [self showCursor:YES];
-+}
-+
-+- (void)adjust:(NSInteger)step {
-+    PS4Row *row = [self rowAt:self.cursor];
-+    if (!row || row.disabled || !row.changed) return;
-+    NSInteger v = row.selected;
-+    switch (row.kind) {
-+    case PS4RowSwitch: v = step > 0 ? 1 : 0; break;
-+    case PS4RowChoice:
-+    case PS4RowSegment: v = MAX(0, MIN((NSInteger)row.options.count - 1, v + step)); break;
-+    case PS4RowSlider: v = MAX(row.minimum, MIN(row.maximum, v + step)); break;
-+    default: return;
-+    }
-+    if (v != row.selected) row.changed(v);
-+}
-+
-+- (void)activate {
-+    PS4Row *row = [self rowAt:self.cursor];
-+    if (!row || row.disabled) return;
-+    switch (row.kind) {
-+    case PS4RowSwitch:
-+        if (row.changed) row.changed(row.selected ? 0 : 1);
-+        break;
-+    case PS4RowChoice:
-+    case PS4RowSegment:
-+        if (row.changed && row.options.count > 1) row.changed((row.selected + 1) % (NSInteger)row.options.count);
-+        break;
-+    case PS4RowAction:
-+    case PS4RowPush:
-+        if (row.action) row.action();
-+        break;
-+    default:
-+        break;
-+    }
-+}
-+
-+- (void)back {
-+    if (self.navigationController.viewControllers.count > 1 && self.navigationController.topViewController == self)
-+        [self.navigationController popViewControllerAnimated:YES];
-+    else
-+        ps4_ios_settings_dismiss();
-+}
-+
-+- (void)done { ps4_ios_settings_dismiss(); }
-+
-+- (void)showError:(NSString *)message {
-+    __weak PS4SettingsPage *weak = self;
-+    PS4UIDialog *dialog = [[PS4UIDialog alloc] initWithTitle:@"Not Saved" message:message
-+                                                     buttons:@[ @PS4_UI_LABEL_OK ]
-+                                                  completion:^(NSInteger index, NSString *text) {
-+                                                      (void)index;
-+                                                      (void)text;
-+                                                      [weak becomeFirstResponder];
-+                                                  }];
-+    [self presentViewController:dialog animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
-+}
-+
-+- (NSArray<UIKeyCommand *> *)keyCommands {
-+    NSMutableArray<UIKeyCommand *> *list = [NSMutableArray array];
-+    struct { NSString *input; SEL action; } keys[] = {
-+        {UIKeyInputUpArrow, @selector(keyUp)},       {UIKeyInputDownArrow, @selector(keyDown)},
-+        {UIKeyInputLeftArrow, @selector(keyLeft)},   {UIKeyInputRightArrow, @selector(keyRight)},
-+        {@"\r", @selector(activate)},                {@" ", @selector(activate)},
-+        {UIKeyInputEscape, @selector(back)},         {UIKeyInputF1, @selector(done)},
-+        {@"q", @selector(keyPrevSection)},           {@"e", @selector(keyNextSection)},
-+    };
-+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-+        UIKeyCommand *k = [UIKeyCommand keyCommandWithInput:keys[i].input modifierFlags:0 action:keys[i].action];
-+        k.wantsPriorityOverSystemBehavior = YES;
-+        [list addObject:k];
-+    }
-+    return list;
-+}
-+- (void)keyUp { [self moveCursor:-1]; }
-+- (void)keyDown { [self moveCursor:1]; }
-+- (void)keyLeft { [self adjust:-1]; }
-+- (void)keyRight { [self adjust:1]; }
-+- (void)keyPrevSection { [self jumpSection:-1]; }
-+- (void)keyNextSection { [self jumpSection:1]; }
-+
-+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
-+@end
-+
-+// ---------------------------------------------------------------------------------------------
-+// Pages
-+// ---------------------------------------------------------------------------------------------
-+
-+@interface PS4SettingsRootPage : PS4SettingsPage <UIDocumentPickerDelegate>
-+@property(nonatomic) int initialPage; // PS4GPU_MENU_PAGE_* or -1 for the usual settings list
-+@end
-+@interface PS4ControlsPage : PS4SettingsPage
-+@end
-+@interface PS4BindingPage : PS4SettingsPage
-+- (instancetype)initWithRow:(int)row;
-+@end
-+@interface PS4DlcPage : PS4SettingsPage
-+@end
-+@interface PS4TextPage : UIViewController
-+- (instancetype)initWithTitle:(NSString *)title text:(NSString *)text;
-+@end
-+@interface PS4CapturePage : UIViewController
-+- (instancetype)initWithRow:(int)row device:(int)device add:(BOOL)add owner:(PS4SettingsPage *)owner;
-+- (void)padConfirm:(int)choice; // controller in the conflict question: 1 move, 0 keep both, -1 cancel
-+@end
-+
-+// The applied change of one setting through the host path (ps4_settings_apply); the page shows errors.
-+static void apply_setting(PS4SettingsPage *page, void (^edit)(Ps4GpuMenuSettings *s)) {
-+    Ps4GpuMenuHost host;
-+    if (ps4_settings_host_snapshot(&host) != 0) return;
-+    Ps4GpuMenuSettings next = host.settings;
-+    edit(&next);
-+    if (memcmp(&next, &host.settings, sizeof(next)) == 0) return;
-+    char error[512] = "";
-+    if (ps4_settings_apply(&next, error, sizeof(error)) != 0) {
-+        [page showError:host.config_error && host.config_error[0]
-+                            ? @"Applied for this run. The settings file has an error, so it is not overwritten."
-+                            : [NSString stringWithFormat:@"%s", error]];
-+    }
-+    [page rebuild];
-+}
-+
-+static NSString *render_label(int height, int pro) {
-+    if (height == 0) return pro ? @"Game Default (3840×2160)" : @"Game Default (1920×1080)";
-+    return [NSString stringWithFormat:@"%d×%d", height * 16 / 9, height];
-+}
-+
-+static BOOL keyboard_connected(void) {
-+    return GCKeyboard.coalescedKeyboard != nil;
-+}
-+
-+@implementation PS4SettingsRootPage {
-+    NSString *_importStatus;
-+    BOOL _importing;
-+    NSInteger _initialSection;
-+}
-+
-+- (void)viewDidLoad {
-+    self.title = @"Settings";
-+    [super viewDidLoad];
-+}
-+
-+// Keep the usual section order and place the cursor once. Returning from a picker or a binding
-+// screen must leave the player where they were, even if a change rebuilt the table.
-+- (void)viewDidAppear:(BOOL)animated {
-+    [super viewDidAppear:animated];
-+    if (_initialPage < 0) return;
-+    _initialPage = -1;
-+    if (_initialSection == NSNotFound) return;
-+    for (NSIndexPath *path in [self focusablePaths]) {
-+        if (path.section != _initialSection) continue;
-+        self.cursor = path;
-+        [self showCursor:NO];
-+        break;
-+    }
-+    [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:_initialSection]
-+                          atScrollPosition:UITableViewScrollPositionTop animated:NO];
-+}
-+
-+- (NSArray<PS4Section *> *)buildSections {
-+    _initialSection = NSNotFound;
-+    Ps4GpuMenuHost host;
-+    if (ps4_settings_host_snapshot(&host) != 0) {
-+        PS4Section *s = section_new(nil, @"The settings are available once the game shows its first frame.");
-+        [s.rows addObject:row_new(PS4RowInfo, @"Not ready yet")];
-+        return @[ s ];
-+    }
-+    const Ps4GpuMenuSettings cur = host.settings;
-+    __weak PS4SettingsRootPage *weak = self;
-+    NSMutableArray<PS4Section *> *out = [NSMutableArray array];
-+
-+    if (host.config_error && host.config_error[0]) {
-+        PS4Section *s = section_new(nil, nil);
-+        PS4Row *r = row_new(PS4RowInfo, @"Settings file has an error");
-+        r.subtitle = @"Changes apply to this run but are not saved.";
-+        r.symbol = @"exclamationmark.triangle.fill";
-+        r.warning = YES;
-+        [s.rows addObject:r];
-+        [out addObject:s];
-+    }
-+    // Launch-only settings that differ from this run (as the menu's restart offer; an iOS app cannot restart
-+    // itself): the section footers say so, so no row moves under the finger.
-+    const int next_height = cur.render_height ? cur.render_height : (cur.is_ps4_pro ? 2160 : 1080);
-+    const BOOL size_pending = host.render_size_known && next_height != host.render_height;
-+    const BOOL pro_pending = cur.is_ps4_pro != host.ps4_pro_at_launch;
-+    // Display
-+    PS4Section *display = section_new(@"Display", @"120 and 240 apply during songs. 30 halves the game speed.");
-+    PS4Row *fps = row_new(PS4RowSwitch, @"Performance Overlay");
-+    fps.selected = cur.show_fps_counter;
-+    fps.subtitle = env_note(&host, PS4GPU_MENU_ENV_SHOW_FPS_COUNTER);
-+    fps.disabled = fps.subtitle != nil;
-+    fps.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->show_fps_counter = (int)v; }); };
-+    [display.rows addObject:fps];
-+    static const int caps[] = {30, 60, 120, 240};
-+    PS4Row *cap = row_new(PS4RowSegment, @"Frame Rate");
-+    cap.options = @[ @"30", @"60", @"120", @"240" ];
-+    cap.selected = 1;
-+    for (int i = 0; i < 4; i++)
-+        if (caps[i] == cur.frame_rate_cap) cap.selected = i;
-+    cap.subtitle = env_note(&host, PS4GPU_MENU_ENV_FRAME_RATE_CAP);
-+    cap.disabled = cap.subtitle != nil;
-+    cap.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->frame_rate_cap = caps[v]; }); };
-+    [display.rows addObject:cap];
-+    PS4Row *pause = row_new(PS4RowChoice, @"Pause Button");
-+    pause.options = @[ @"Automatic", @"On", @"Off" ];
-+    pause.selected = cur.pause_button >= 0 && cur.pause_button <= 2 ? cur.pause_button : 0;
-+    pause.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->pause_button = (int)v; }); };
-+    [display.rows addObject:pause];
-+    PS4Row *screen_pad = row_new(PS4RowChoice, @"Touch Controls");
-+    screen_pad.options = @[ @"Automatic", @"Always", @"Off" ];
-+    screen_pad.selected = cur.touch_controls >= 0 && cur.touch_controls <= 2 ? cur.touch_controls : 0;
-+    screen_pad.subtitle = @"Under the picture, held upright or in tabletop";
-+    screen_pad.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->touch_controls = (int)v; }); };
-+    [display.rows addObject:screen_pad];
-+    PS4Row *icons = row_new(PS4RowChoice, @"Button Icons");
-+    icons.options = @[ @"Automatic", @"DualShock 4" ];
-+    icons.selected = cur.button_icons == 1 ? 1 : 0;
-+    icons.changed = ^(NSInteger v) {
-+        ps4_ui_set_button_icons((int)v);
-+        apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->button_icons = (int)v; });
-+    };
-+    [display.rows addObject:icons];
-+    ps4_ui_set_button_icons(cur.button_icons);
-+    [out addObject:display];
-+
-+    // Graphics
-+    PS4Section *gfx = section_new(@"Graphics", size_pending ? @"Restart needed: close and reopen the app to use the new "
-+                                                               @"render resolution."
-+                                                             : @"Render resolution applies after a restart.");
-+    PS4Row *res = row_new(PS4RowChoice, @"Render Resolution");
-+    NSMutableArray<NSString *> *res_options = [NSMutableArray arrayWithObject:render_label(0, cur.is_ps4_pro)];
-+    res.selected = 0;
-+    for (int h = 540, i = 1; h <= 2160; h += 180, i++) {
-+        [res_options addObject:render_label(h, 0)];
-+        if (h == cur.render_height) res.selected = i;
-+    }
-+    res.options = res_options;
-+    res.subtitle = env_note(&host, PS4GPU_MENU_ENV_RENDER_HEIGHT);
-+    res.disabled = res.subtitle != nil;
-+    if (!res.subtitle && host.render_size_known)
-+        res.subtitle = [NSString stringWithFormat:@"This run: %d×%d", host.render_width, host.render_height];
-+    res.changed = ^(NSInteger v) {
-+        apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->render_height = v == 0 ? 0 : 540 + (int)(v - 1) * 180; });
-+    };
-+    [gfx.rows addObject:res];
-+    PS4Row *filter = row_new(PS4RowChoice, @"Scaling Filter");
-+    filter.options = @[ @"Linear", @"FSR 1" ];
-+    filter.selected = cur.scaling_filter == 1 ? 1 : 0;
-+    filter.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->scaling_filter = (int)v; }); };
-+    [gfx.rows addObject:filter];
-+    PS4Row *sharp = row_new(PS4RowSlider, @"Sharpness");
-+    sharp.minimum = 0;
-+    sharp.maximum = 10;
-+    sharp.selected = cur.sharpness;
-+    sharp.disabled = cur.scaling_filter != 1;
-+    sharp.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->sharpness = (int)v; }); };
-+    [gfx.rows addObject:sharp];
-+    static const int aniso[] = {0, 2, 4, 8, 16};
-+    PS4Row *af = row_new(PS4RowChoice, @"Anisotropic Filtering");
-+    af.options = @[ @"Game", @"2×", @"4×", @"8×", @"16×" ];
-+    af.selected = 0;
-+    for (int i = 0; i < 5; i++)
-+        if (aniso[i] == cur.anisotropy) af.selected = i;
-+    af.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->anisotropy = aniso[v]; }); };
-+    [gfx.rows addObject:af];
-+    PS4Row *aa = row_new(PS4RowChoice, @"Anti-Aliasing");
-+    aa.options = @[ @"Off", @"FXAA" ];
-+    aa.selected = cur.anti_aliasing == 1 ? 1 : 0;
-+    aa.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->anti_aliasing = (int)v; }); };
-+    [gfx.rows addObject:aa];
-+    [out addObject:gfx];
-+
-+    // System
-+    PS4Section *sys = section_new(@"System", pro_pending ? @"Restart needed: close and reopen the app to use the new "
-+                                                           @"mode."
-+                                                         : @"PS4 Pro mode applies after a restart.");
-+    PS4Row *pro = row_new(PS4RowSwitch, @"PS4 Pro Mode");
-+    pro.selected = cur.is_ps4_pro;
-+    pro.subtitle = env_note(&host, PS4GPU_MENU_ENV_IS_PS4_PRO);
-+    pro.disabled = pro.subtitle != nil;
-+    if (!pro.subtitle) pro.subtitle = host.ps4_pro_at_launch ? @"This run: PS4 Pro" : @"This run: base PS4";
-+    pro.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->is_ps4_pro = (int)v; }); };
-+    [sys.rows addObject:pro];
-+    PS4Row *skip = row_new(PS4RowSwitch, @"Skip Intro");
-+    skip.selected = cur.skip_intro;
-+    skip.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->skip_intro = (int)v; }); };
-+    [sys.rows addObject:skip];
-+    [out addObject:sys];
-+
-+    // Controls
-+    PS4Section *controls = section_new(@"Controls", nil);
-+    PS4Row *touch = row_new(PS4RowSwitch, @"Touch in Game Menus");
-+    touch.selected = cur.game_mouse;
-+    touch.changed = ^(NSInteger v) { apply_setting(weak, ^(Ps4GpuMenuSettings *s) { s->game_mouse = (int)v; }); };
-+    [controls.rows addObject:touch];
-+    PS4Row *buttons = row_new(PS4RowPush, @"Controller & Buttons");
-+    buttons.disabled = !host.controls_view || !host.controls_command;
-+    buttons.action = ^{ [weak.navigationController pushViewController:[PS4ControlsPage new] animated:YES]; };
-+    [controls.rows addObject:buttons];
-+    [out addObject:controls];
-+
-+    // Saves and add-ons (folders on iOS: the setup screen's folder picker and bookmarks)
-+    PS4Section *storage = section_new(@"Saves & DLC", _importStatus ?: @"A new DLC folder applies after a restart.");
-+    if (host.save_view) {
-+        Ps4GpuSaveView save;
-+        memset(&save, 0, sizeof(save));
-+        host.save_view(&save, host.save_user);
-+        PS4Row *saves = row_new(PS4RowInfo, @"Save Data");
-+        saves.value = documents_relative(@(save.folder));
-+        [storage.rows addObject:saves];
-+        PS4Row *import = row_new(PS4RowAction, _importing ? @"Importing Saves…" : @"Import Saves…");
-+        import.disabled = _importing;
-+        NSString *target = @(save.folder);
-+        import.action = ^{ [weak pickSavesInto:target]; };
-+        [storage.rows addObject:import];
-+    }
-+    NSString *dlc_choice = ps4_ios_setup_dlc_folder();
-+    if (host.dlc_view) {
-+        PS4Row *addons = row_new(PS4RowPush, @"Add-ons");
-+        Ps4GpuDlcView *dlc = calloc(1, sizeof(*dlc));
-+        if (dlc) {
-+            host.dlc_view(dlc, host.dlc_user);
-+            addons.value = dlc->error[0] ? @"Unreadable" : [NSString stringWithFormat:@"%d found", dlc->entry_count];
-+            free(dlc);
-+        }
-+        addons.action = ^{ [weak.navigationController pushViewController:[PS4DlcPage new] animated:YES]; };
-+        [storage.rows addObject:addons];
-+    }
-+    PS4Row *folder = row_new(PS4RowAction, @"Choose DLC Folder…");
-+    folder.subtitle = dlc_choice ? [NSString stringWithFormat:@"Now: %@", documents_relative(dlc_choice)]
-+                                 : @"Now: App folder/addcont";
-+    folder.action = ^{ [weak pickDlcFolder]; };
-+    [storage.rows addObject:folder];
-+    if (dlc_choice) {
-+        PS4Row *reset = row_new(PS4RowAction, @"Use Default DLC Folder");
-+        reset.action = ^{
-+            NSString *problem = ps4_ios_setup_set_dlc_folder(nil);
-+            if (problem) [weak showError:problem];
-+            [weak rebuild];
-+        };
-+        [storage.rows addObject:reset];
-+    }
-+    [out addObject:storage];
-+
-+    // About
-+    PS4Section *about = section_new(@"About", nil);
-+    PS4Row *game = row_new(PS4RowInfo, @"Game");
-+    game.value = host.title && host.title[0] ? @(host.title) : @"Unknown";
-+    [about.rows addObject:game];
++void ps4_ios_settings_refresh(void) {
++    NSString *dlc = ps4_ios_setup_dlc_folder();
 +    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
-+    PS4Row *version = row_new(PS4RowInfo, @"Version");
-+    version.value = [NSString stringWithFormat:@"%@ (%@)", info[@"CFBundleShortVersionString"] ?: @"?",
-+                     info[@"CFBundleVersion"] ?: @"?"];
-+    [about.rows addObject:version];
-+    PS4Row *file = row_new(PS4RowInfo, @"Settings File");
-+    file.value = host.config_path && host.config_path[0] ? documents_relative(@(host.config_path)) : @"None";
-+    [about.rows addObject:file];
-+    NSString *notices = [NSBundle.mainBundle pathForResource:@"THIRD_PARTY_NOTICES" ofType:@"md"];
-+    NSString *license = [NSBundle.mainBundle pathForResource:@"LICENSE" ofType:nil];
-+    PS4Row *credits = row_new(PS4RowPush, @"Licenses & Credits");
-+    credits.disabled = !notices && !license;
-+    if (credits.disabled) credits.subtitle = @"Not included in this build";
-+    credits.action = ^{
-+        NSMutableString *text = [NSMutableString string];
-+        for (NSString *path in @[ notices ?: @"", license ?: @"" ]) {
-+            NSString *body = path.length ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
-+            if (body) [text appendFormat:@"%@%@", text.length ? @"\n\n" : @"", body];
-+        }
-+        [weak.navigationController pushViewController:[[PS4TextPage alloc] initWithTitle:@"Licenses & Credits" text:text]
-+                                             animated:YES];
-+    };
-+    [about.rows addObject:credits];
-+    [out addObject:about];
-+    // A configuration error adds a section above Display. Resolve the destination by identity.
-+    PS4Section *landing = nil;
-+    switch (_initialPage) {
-+    case PS4GPU_MENU_PAGE_DISPLAY: landing = display; break;
-+    case PS4GPU_MENU_PAGE_SYSTEM: landing = sys; break;
-+    case PS4GPU_MENU_PAGE_CONTROLS: landing = controls; break;
-+    case PS4GPU_MENU_PAGE_DLC: landing = storage; break;
-+    }
-+    _initialSection = landing ? [out indexOfObjectIdenticalTo:landing] : NSNotFound;
-+    return out;
++    NSString *version = [NSString stringWithFormat:@"Version %@ (%@)", info[@"CFBundleShortVersionString"] ?: @"?",
++                                                   info[@"CFBundleVersion"] ?: @"?"];
++    const int licenses = [NSBundle.mainBundle pathForResource:@"THIRD_PARTY_NOTICES" ofType:@"md"] != nil ||
++                         [NSBundle.mainBundle pathForResource:@"LICENSE" ofType:nil] != nil;
++    pthread_mutex_lock(&g_lock);
++    snprintf(g_state.dlc_choice, sizeof(g_state.dlc_choice), "%s", dlc ? documents_relative(dlc).UTF8String : "");
++    snprintf(g_state.version, sizeof(g_state.version), "%s", version.UTF8String);
++    g_state.licenses = licenses;
++    pthread_mutex_unlock(&g_lock);
 +}
 +
-+// ---- folder pickers (as on the setup screen: security-scoped bookmarks; saves are copied) ----
++// ---------------------------------------------------------------------------------------------
++// Sheets over the menu: the folder picker and the licenses text
++// ---------------------------------------------------------------------------------------------
 +
-+static NSString *g_pick_target; // nil: DLC folder; else the save folder to import into
++// The game's view controller (the key window's root).
++static UIViewController *game_view_controller(void) {
++    UIViewController *root = nil;
++    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
++        if (![scene isKindOfClass:UIWindowScene.class]) continue;
++        for (UIWindow *window in ((UIWindowScene *)scene).windows)
++            if (window.rootViewController && (window.isKeyWindow || !root)) root = window.rootViewController;
++    }
++    return root;
++}
 +
-+- (void)presentFolderPicker {
++static UIViewController *top_view_controller(void) {
++    UIViewController *top = game_view_controller();
++    while (top.presentedViewController) top = top.presentedViewController;
++    return top;
++}
++
++// A sheet closed: the game view gets the hardware keyboard back, the menu its input.
++static void sheet_closed(void) {
++    ps4_settings_native_set_open(0);
++    [game_view_controller().view becomeFirstResponder];
++}
++
++@interface PS4FolderPickerDelegate : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
++@property(nonatomic, copy) NSString *saveTarget; // nil: the DLC folder; else the save folder to import into
++@end
++
++@implementation PS4FolderPickerDelegate
++- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
++    (void)controller;
++    sheet_closed();
++    NSURL *url = urls.firstObject;
++    if (!url) return;
++    if (![url startAccessingSecurityScopedResource])
++        fprintf(stderr, "[ps4-ios-settings] no security scope for %s (inside the app's own folder?)\n",
++                url.fileSystemRepresentation);
++    if (!self.saveTarget) {
++        NSString *problem = ps4_ios_setup_set_dlc_folder(url);
++        ps4_ios_settings_refresh();
++        set_status(problem ?: @"Saved. The DLC folder applies on next launch.", problem != nil);
++        return;
++    }
++    pthread_mutex_lock(&g_lock);
++    g_state.importing = 1;
++    pthread_mutex_unlock(&g_lock);
++    set_status(@"Counting files...", 0);
++    ps4_ios_copy_folder(url, self.saveTarget, YES, ^BOOL { return NO; },
++        ^(float fraction, NSString *status) {
++            (void)fraction;
++            set_status(status, 0);
++        },
++        ^(NSString *error, NSUInteger files) {
++            fprintf(stderr, "[ps4-ios-settings] save import: %s\n",
++                    error ? error.UTF8String : [NSString stringWithFormat:@"%lu files", (unsigned long)files].UTF8String);
++            pthread_mutex_lock(&g_lock);
++            g_state.importing = 0;
++            pthread_mutex_unlock(&g_lock);
++            set_status(error ?: [NSString stringWithFormat:@"Imported %lu files. Close and reopen the app before "
++                                                           @"loading them.", (unsigned long)files],
++                       error != nil);
++        });
++}
++
++- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
++    (void)controller;
++    sheet_closed();
++}
++
++- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
++    (void)presentationController;
++    sheet_closed();
++}
++@end
++
++static PS4FolderPickerDelegate *g_picker_delegate;
++
++static void present_folder_picker(NSString *save_target) {
++    UIViewController *host = top_view_controller();
++    if (!host) {
++        set_status(@"No window to show the folder picker in.", 1);
++        return;
++    }
 +#pragma clang diagnostic push
 +#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 +    // The folder type through its identifier: no UniformTypeIdentifiers link dependency.
 +    UIDocumentPickerViewController *picker =
 +        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.folder" ] inMode:UIDocumentPickerModeOpen];
 +#pragma clang diagnostic pop
-+    picker.delegate = self;
++    if (!g_picker_delegate) g_picker_delegate = [PS4FolderPickerDelegate new];
++    g_picker_delegate.saveTarget = save_target;
++    picker.delegate = g_picker_delegate;
 +    picker.allowsMultipleSelection = NO;
-+    [self presentViewController:picker animated:YES completion:nil];
++    ps4_settings_native_set_open(1); // the picker has the input (touch only, as on the setup screen)
++    [host presentViewController:picker animated:YES completion:nil];
++    picker.presentationController.delegate = g_picker_delegate;
 +}
 +
-+- (void)pickDlcFolder {
-+    g_pick_target = nil;
-+    [self presentFolderPicker];
-+}
-+
-+- (void)pickSavesInto:(NSString *)target {
-+    if (_importing) return;
-+    g_pick_target = target;
-+    [self presentFolderPicker];
-+}
-+
-+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-+    (void)controller;
-+    NSURL *url = urls.firstObject;
-+    if (!url) return;
-+    if (![url startAccessingSecurityScopedResource])
-+        fprintf(stderr, "[ps4-ios-settings] no security scope for %s (inside the app's own folder?)\n",
-+                url.fileSystemRepresentation);
-+    if (!g_pick_target) {
-+        NSString *problem = ps4_ios_setup_set_dlc_folder(url);
-+        if (problem) [self showError:problem];
-+        [self rebuild];
-+        return;
-+    }
-+    _importing = YES;
-+    _importStatus = @"Counting files…";
-+    [self rebuild];
-+    __weak PS4SettingsRootPage *weak = self;
-+    ps4_ios_copy_folder(url, g_pick_target, YES, ^BOOL { return NO; },
-+        ^(float fraction, NSString *status) {
-+            (void)fraction;
-+            PS4SettingsRootPage *page = weak;
-+            if (!page) return;
-+            page->_importStatus = status;
-+            [page rebuild];
-+        },
-+        ^(NSString *error, NSUInteger files) {
-+            PS4SettingsRootPage *page = weak;
-+            fprintf(stderr, "[ps4-ios-settings] save import: %s\n",
-+                    error ? error.UTF8String : [NSString stringWithFormat:@"%lu files", (unsigned long)files].UTF8String);
-+            if (!page) return;
-+            page->_importing = NO;
-+            page->_importStatus = error ?: [NSString stringWithFormat:@"Imported %lu files. Close and reopen the app "
-+                                                                      @"before loading them.", (unsigned long)files];
-+            [page rebuild];
-+        });
-+}
-+
-+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { (void)controller; }
-+@end
-+
-+// ---- Controls: the controller choice and the binding table (libScePad through the menu host) ----
-+
-+static Ps4GpuControlsView *controls_snapshot(Ps4GpuMenuHost *host) {
-+    static Ps4GpuControlsView *view;
-+    if (!view) view = calloc(1, sizeof(*view));
-+    if (!view || ps4_settings_host_snapshot(host) != 0 || !host->controls_view) return NULL;
-+    host->controls_view(view, host->controls_user);
-+    return view;
-+}
-+
-+static void controls_command(int command, int row, int device, int arg) {
-+    Ps4GpuMenuHost host;
-+    if (ps4_settings_host_snapshot(&host) == 0 && host.controls_command)
-+        host.controls_command(command, row, device, arg, host.controls_user);
-+}
-+
-+@implementation PS4ControlsPage {
-+    BOOL _resetArmed; // "Reset Everything" asks for a second press (works with a controller too)
-+}
-+
-+- (void)viewDidLoad {
-+    self.title = @"Controller & Buttons";
-+    [super viewDidLoad];
-+}
-+
-+- (NSArray<PS4Section *> *)buildSections {
-+    Ps4GpuMenuHost host;
-+    Ps4GpuControlsView *v = controls_snapshot(&host);
-+    if (!v) return @[];
-+    __weak PS4ControlsPage *weak = self;
-+    NSMutableArray<PS4Section *> *out = [NSMutableArray array];
-+    const BOOL keyboard = keyboard_connected();
-+
-+    PS4Section *choice = section_new(@"Game Controller", nil);
-+    PS4Row *pick = row_new(PS4RowChoice, @"Use");
-+    NSMutableArray<NSString *> *options = [NSMutableArray array];
-+    for (int i = 0; i < v->choice_count; i++) {
-+        // Short names: the long explanations of the first two choices stay out of the menu.
-+        [options addObject:i == 0 ? @"Automatic" : i == 1 ? @"Keyboard Only" : @(v->choices[i])];
-+    }
-+    pick.options = options;
-+    pick.selected = v->choice;
-+    pick.subtitle = @(v->active);
-+    pick.changed = ^(NSInteger idx) {
-+        controls_command(PS4GPU_CONTROLS_CHOOSE, -1, -1, (int)idx);
-+        [weak rebuild];
-+    };
-+    [choice.rows addObject:pick];
-+    [out addObject:choice];
-+
-+    PS4Section *rows = section_new(@"Buttons", v->message[0] ? @(v->message) : nil);
-+    for (int r = 0; r < v->row_count; r++) {
-+        PS4Row *row = row_new(PS4RowPush, @(v->rows[r].label));
-+        NSString *pad = @(v->rows[r].binding[PS4GPU_CONTROLS_PAD]);
-+        if (keyboard) {
-+            row.value = pad;
-+            row.subtitle = [NSString stringWithFormat:@"Key: %s", v->rows[r].binding[PS4GPU_CONTROLS_KEYBOARD]];
-+        } else {
-+            row.value = pad;
-+        }
-+        if (v->rows[r].conflict[PS4GPU_CONTROLS_PAD] || (keyboard && v->rows[r].conflict[PS4GPU_CONTROLS_KEYBOARD])) {
-+            row.symbol = @"exclamationmark.triangle.fill";
-+            row.warning = YES;
-+            if (!row.subtitle) row.subtitle = @"Also used by another button";
-+        }
-+        const int index = r;
-+        row.action = ^{ [weak.navigationController pushViewController:[[PS4BindingPage alloc] initWithRow:index] animated:YES]; };
-+        [rows.rows addObject:row];
-+    }
-+    [out addObject:rows];
-+
-+    PS4Section *reset = section_new(nil, nil);
-+    PS4Row *reset_pad = row_new(PS4RowAction, @"Reset Controller Buttons");
-+    reset_pad.action = ^{
-+        controls_command(PS4GPU_CONTROLS_RESET, -1, PS4GPU_CONTROLS_PAD, 0);
-+        [weak rebuild];
-+    };
-+    [reset.rows addObject:reset_pad];
-+    if (keyboard) {
-+        PS4Row *reset_keys = row_new(PS4RowAction, @"Reset Keys");
-+        reset_keys.action = ^{
-+            controls_command(PS4GPU_CONTROLS_RESET, -1, PS4GPU_CONTROLS_KEYBOARD, 0);
-+            [weak rebuild];
-+        };
-+        [reset.rows addObject:reset_keys];
-+    }
-+    PS4Row *reset_all = row_new(PS4RowAction, _resetArmed ? @"Press Again to Reset Everything" : @"Reset Everything");
-+    reset_all.destructive = YES;
-+    reset_all.action = ^{
-+        PS4ControlsPage *page = weak;
-+        if (!page) return;
-+        if (!page->_resetArmed) {
-+            page->_resetArmed = YES;
-+            [page rebuild];
-+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-+                PS4ControlsPage *p = weak;
-+                if (!p || !p->_resetArmed) return;
-+                p->_resetArmed = NO;
-+                [p rebuild];
-+            });
-+            return;
-+        }
-+        page->_resetArmed = NO;
-+        controls_command(PS4GPU_CONTROLS_RESET, -1, -1, 0);
-+        [page rebuild];
-+    };
-+    [reset.rows addObject:reset_all];
-+    [out addObject:reset];
-+    return out;
-+}
-+@end
-+
-+@implementation PS4BindingPage {
-+    int _row;
-+}
-+
-+- (instancetype)initWithRow:(int)row {
-+    if ((self = [super init])) _row = row;
-+    return self;
-+}
-+
-+- (NSArray<PS4Section *> *)buildSections {
-+    Ps4GpuMenuHost host;
-+    Ps4GpuControlsView *v = controls_snapshot(&host);
-+    if (!v || _row >= v->row_count) return @[];
-+    self.title = @(v->rows[_row].label).localizedUppercaseString;
-+    __weak PS4BindingPage *weak = self;
-+    const int row = _row;
-+    NSMutableArray<PS4Section *> *out = [NSMutableArray array];
-+    struct { int device; NSString *name, *noun; } devices[] = {
-+        {PS4GPU_CONTROLS_PAD, @"Controller", @"Button"},
-+        {PS4GPU_CONTROLS_KEYBOARD, @"Keyboard", @"Key"},
-+    };
-+    for (int d = 0; d < 2; d++) {
-+        const int device = devices[d].device;
-+        if (device == PS4GPU_CONTROLS_KEYBOARD && !keyboard_connected()) continue;
-+        PS4Section *s = section_new(devices[d].name,
-+                                    d == 0 && v->message[0] ? @(v->message) : nil);
-+        PS4Row *now = row_new(PS4RowInfo, @"Now");
-+        now.value = @(v->rows[row].binding[device]);
-+        if (v->rows[row].conflict[device]) {
-+            now.subtitle = @"Also used by another button";
-+            now.warning = YES;
-+        }
-+        [s.rows addObject:now];
-+        PS4Row *set = row_new(PS4RowAction, [NSString stringWithFormat:@"Set %@…", devices[d].noun]);
-+        set.action = ^{ [weak capture:device add:NO]; };
-+        [s.rows addObject:set];
-+        PS4Row *add = row_new(PS4RowAction, [NSString stringWithFormat:@"Add %@…", devices[d].noun]);
-+        add.action = ^{ [weak capture:device add:YES]; };
-+        [s.rows addObject:add];
-+        PS4Row *clear = row_new(PS4RowAction, @"Clear");
-+        clear.destructive = YES;
-+        clear.action = ^{
-+            controls_command(PS4GPU_CONTROLS_CLEAR, row, device, 0);
-+            [weak rebuild];
-+        };
-+        [s.rows addObject:clear];
-+        [out addObject:s];
-+    }
-+    return out;
-+}
-+
-+- (void)capture:(int)device add:(BOOL)add {
-+    PS4CapturePage *capture = [[PS4CapturePage alloc] initWithRow:_row device:device add:add owner:self];
-+    capture.modalPresentationStyle = UIModalPresentationOverFullScreen;
-+    capture.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-+    [self presentViewController:capture animated:YES completion:nil];
-+}
-+@end
-+
-+// ---- Press-to-bind: waits for the input (keyboard keys arrive as presses, the controller is polled) ----
-+
-+@implementation PS4CapturePage {
-+    int _row, _device;
-+    BOOL _add, _finished;
-+    __weak PS4SettingsPage *_owner;
-+    NSTimer *_timer;
-+    UILabel *_title, *_detail;
-+    UIStackView *_buttons;
-+    UIButton *_move, *_keep, *_cancel;
-+    PS4UIPromptBar *_prompts;
-+    PS4UICardView *_card;
-+}
-+
-+- (instancetype)initWithRow:(int)row device:(int)device add:(BOOL)add owner:(PS4SettingsPage *)owner {
-+    if ((self = [super initWithNibName:nil bundle:nil])) {
-+        _row = row;
-+        _device = device;
-+        _add = add;
-+        _owner = owner;
-+    }
-+    return self;
-+}
-+
-+- (UIButton *)button:(NSString *)title kind:(PS4UIButtonKind)kind action:(SEL)action {
-+    PS4UIButton *b = [PS4UIButton buttonWithTitle:title kind:kind];
-+    b.ps4OnPaper = YES;
-+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-+    return b;
-+}
-+
-+- (void)viewDidLoad {
-+    [super viewDidLoad];
-+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-+    _card = [[PS4UICardView alloc] initWithFrame:self.view.bounds];
-+    _card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-+    [self.view addSubview:_card];
-+    _title = [UILabel new];
-+    _title.font = ps4_ui_font(PS4UIFontHeading);
-+    _title.adjustsFontForContentSizeCategory = YES;
-+    _title.textColor = ps4_ui_color(PS4_UI_INK);
-+    _title.numberOfLines = 0;
-+    _detail = [UILabel new];
-+    _detail.font = ps4_ui_font(PS4UIFontBody);
-+    _detail.adjustsFontForContentSizeCategory = YES;
-+    _detail.textColor = ps4_ui_color(PS4_UI_INK_SOFT);
-+    _detail.numberOfLines = 0;
-+    _card.title = @"Controls";
-+    _move = [self button:@"Move Here" kind:PS4UIButtonPrimary action:@selector(moveTapped)];
-+    _keep = [self button:@"Keep Both" kind:PS4UIButtonSecondary action:@selector(keepTapped)];
-+    _cancel = [self button:@PS4_UI_LABEL_CANCEL kind:PS4UIButtonSecondary action:@selector(cancelTapped)];
-+    _buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ _move, _keep, _cancel ]];
-+    _buttons.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)
-+                        ? UILayoutConstraintAxisVertical
-+                        : UILayoutConstraintAxisHorizontal;
-+    _buttons.spacing = PS4_UI_SPACE_M;
-+    _buttons.distribution = UIStackViewDistributionFillEqually;
-+    _prompts = [[PS4UIPromptBar alloc] initWithActions:0 labels:@{
-+        @(PS4_UI_NAV_CONFIRM) : @"Move Here",
-+        @(PS4_UI_NAV_ALT) : @"Keep Both",
-+        @(PS4_UI_NAV_BACK) : @PS4_UI_LABEL_CANCEL,
-+    }];
-+    for (UIView *v in @[ _title, _detail, _buttons, _prompts ]) [_card.content addArrangedSubview:v];
-+    controls_command(PS4GPU_CONTROLS_CAPTURE, _row, _device, _add ? 1 : 0);
-+    [self refresh];
-+    _timer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0 target:self selector:@selector(tick) userInfo:nil repeats:YES];
-+}
-+
-+- (void)viewDidAppear:(BOOL)animated {
-+    [super viewDidAppear:animated];
-+    [self becomeFirstResponder];
-+}
-+
-+- (BOOL)canBecomeFirstResponder { return YES; }
-+
-+- (void)tick {
-+    if (_device == PS4GPU_CONTROLS_PAD) ps4_pad_capture_poll();
-+    [self refresh];
-+}
-+
-+- (void)refresh {
-+    if (_finished) return;
-+    Ps4GpuMenuHost host;
-+    Ps4GpuControlsView *v = controls_snapshot(&host);
-+    if (!v) return [self finish];
-+    if (v->question) {
-+        _title.text = @"Already in Use";
-+        _detail.text = @(v->question_text);
-+        _move.hidden = NO;
-+        _keep.hidden = NO;
-+        _prompts.actions = PS4_UI_NAV_CONFIRM | PS4_UI_NAV_ALT | PS4_UI_NAV_BACK;
-+        [_card contentChanged];
-+        return;
-+    }
-+    if (v->capture_row < 0) return [self finish];
-+    NSString *label = _row < v->row_count ? @(v->rows[_row].label) : @"this button";
-+    _title.text = _device == PS4GPU_CONTROLS_PAD
-+                      ? [NSString stringWithFormat:@"Press a controller button for %@", label]
-+                      : [NSString stringWithFormat:@"Press a key for %@", label];
-+    _detail.text = [NSString stringWithFormat:@"%@ · %d s left", _add ? @"Adds to the current one" : @"Replaces the current one",
-+                    (v->capture_ms_left + 999) / 1000];
-+    _move.hidden = YES;
-+    _keep.hidden = YES;
-+    _prompts.actions = 0;
-+    [_card contentChanged];
-+}
-+
-+- (void)finish {
-+    if (_finished) return;
-+    _finished = YES;
-+    [_timer invalidate];
-+    _timer = nil;
-+    PS4SettingsPage *owner = _owner;
-+    [self.presentingViewController dismissViewControllerAnimated:YES completion:^{
-+        [owner rebuild];
-+        [owner becomeFirstResponder];
-+    }];
-+}
-+
-+- (void)moveTapped { controls_command(PS4GPU_CONTROLS_RESOLVE, -1, -1, 1); [self refresh]; }
-+- (void)keepTapped { controls_command(PS4GPU_CONTROLS_RESOLVE, -1, -1, 0); [self refresh]; }
-+- (void)cancelTapped { controls_command(PS4GPU_CONTROLS_CANCEL, -1, -1, 0); [self refresh]; }
-+
-+- (void)padConfirm:(int)choice {
-+    Ps4GpuMenuHost host;
-+    Ps4GpuControlsView *v = controls_snapshot(&host);
-+    if (!v || !v->question) return; // waiting for an input: the controller's buttons are that input
-+    if (choice > 0) [self moveTapped];
-+    else if (choice == 0) [self keepTapped];
-+    else [self cancelTapped];
-+}
-+
-+// Keys go to the capture (Escape cancels it there); modifiers too, as on the game view.
-+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-+    NSMutableSet<UIPress *> *rest = [NSMutableSet set];
-+    for (UIPress *press in presses) {
-+        const int code = press.key ? ps4_input_key_from_hid_usage((int)press.key.keyCode) : -1;
-+        if (code < 0) {
-+            [rest addObject:press];
-+            continue;
-+        }
-+        Ps4GpuMenuHost host;
-+        Ps4GpuControlsView *v = controls_snapshot(&host);
-+        if (v && v->question && code == 53) {
-+            [self cancelTapped];
-+        } else if (!ps4_pad_capture_key((unsigned short)code, 1, 0) && code == 53) {
-+            [self cancelTapped]; // Escape while a controller input is awaited
-+        }
-+        [self refresh];
-+    }
-+    if (rest.count) [super pressesBegan:rest withEvent:event];
-+}
-+
-+- (void)viewWillDisappear:(BOOL)animated {
-+    [super viewWillDisappear:animated];
-+    if (!_finished) {
-+        _finished = YES;
-+        [_timer invalidate];
-+        _timer = nil;
-+        controls_command(PS4GPU_CONTROLS_CANCEL, -1, -1, 0);
-+    }
-+}
-+
-+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
-+@end
-+
-+// ---- DLC: the add-ons the next launch lists to the game ----
-+
-+@implementation PS4DlcPage
-+
-+- (void)viewDidLoad {
-+    self.title = @"Add-ons";
-+    [super viewDidLoad];
-+}
-+
-+- (NSArray<PS4Section *> *)buildSections {
-+    Ps4GpuMenuHost host;
-+    if (ps4_settings_host_snapshot(&host) != 0 || !host.dlc_view) return @[];
-+    Ps4GpuDlcView *v = calloc(1, sizeof(*v));
-+    if (!v) return @[];
-+    host.dlc_view(v, host.dlc_user);
-+    NSMutableArray<NSString *> *notes = [NSMutableArray array];
-+    if (v->error[0]) [notes addObject:[NSString stringWithFormat:@"The folder cannot be read: %s", v->error]];
-+    else if (!v->folder_exists) [notes addObject:@"The folder does not exist yet."];
-+    if (v->entry_count > v->shown) [notes addObject:[NSString stringWithFormat:@"%d more not shown.", v->entry_count - v->shown]];
-+    if (v->skipped_count) [notes addObject:[NSString stringWithFormat:@"%d item%s in the folder %s not an add-on.",
-+                                            v->skipped_count, v->skipped_count == 1 ? "" : "s",
-+                                            v->skipped_count == 1 ? "is" : "are"]];
-+    PS4Section *s = section_new([NSString stringWithFormat:@"In %@", documents_relative(@(v->folder))],
-+                                notes.count ? [notes componentsJoinedByString:@" "] : nil);
-+    for (int i = 0; i < v->shown; i++) {
-+        PS4Row *r = row_new(PS4RowInfo, @(v->entries[i].title));
-+        r.subtitle = @(v->entries[i].content_id);
-+        [s.rows addObject:r];
-+    }
-+    if (!v->shown) {
-+        PS4Row *r = row_new(PS4RowInfo, @"No add-ons found");
-+        [s.rows addObject:r];
-+    }
-+    free(v);
-+    return @[ s ];
-+}
++// The licenses and credits: a text page with Done; a controller's Circle / B closes it and the d-pad scrolls.
++@interface PS4TextPage : UIViewController <UIAdaptivePresentationControllerDelegate>
++- (instancetype)initWithTitle:(NSString *)title text:(NSString *)text;
 +@end
 +
 +@implementation PS4TextPage {
 +    NSString *_text;
++    UITextView *_view;
++    CADisplayLink *_link;
++    PS4UINavigator *_navigator;
 +}
 +
 +- (instancetype)initWithTitle:(NSString *)title text:(NSString *)text {
@@ -33607,260 +32453,163 @@ index 0000000..4ecb544
 +
 +- (void)viewDidLoad {
 +    [super viewDidLoad];
-+    UITextView *view = [[UITextView alloc] initWithFrame:self.view.bounds];
-+    view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-+    view.editable = NO;
-+    view.text = _text;
-+    view.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-+    view.adjustsFontForContentSizeCategory = YES;
-+    view.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
-+    view.textColor = ps4_ui_color(PS4_UI_WHITE);
-+    view.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
-+    [self.view addSubview:view];
++    _view = [[UITextView alloc] initWithFrame:self.view.bounds];
++    _view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    _view.editable = NO;
++    _view.text = _text;
++    _view.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
++    _view.adjustsFontForContentSizeCategory = YES;
++    _view.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
++    _view.textColor = ps4_ui_color(PS4_UI_WHITE);
++    _view.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
++    [self.view addSubview:_view];
 +    self.navigationItem.rightBarButtonItem =
 +        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
 +    // The system draws Done filled with its tint: blue keeps the white mark readable.
 +    self.navigationItem.rightBarButtonItem.tintColor = ps4_ui_color(PS4_UI_ROW);
 +}
 +
-+- (void)done { ps4_ios_settings_dismiss(); }
-+- (BOOL)canBecomeFirstResponder { return YES; }
 +- (void)viewDidAppear:(BOOL)animated {
 +    [super viewDidAppear:animated];
 +    [self becomeFirstResponder];
++    _navigator = [PS4UINavigator new];
++    [_navigator prime]; // the press that chose the row does not act here
++    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
++    _link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
++    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 +}
-+- (NSArray<UIKeyCommand *> *)keyCommands {
-+    UIKeyCommand *esc = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(back)];
-+    esc.wantsPriorityOverSystemBehavior = YES;
-+    return @[ esc, [UIKeyCommand keyCommandWithInput:UIKeyInputF1 modifierFlags:0 action:@selector(done)] ];
-+}
-+- (void)back { [self.navigationController popViewControllerAnimated:YES]; }
-+@end
 +
-+// ---------------------------------------------------------------------------------------------
-+// Controller navigation: the GameController state, read once per display frame while the screen is
-+// shown (UIKit's focus system does not follow game controllers on iPhone and iPad).
-+// ---------------------------------------------------------------------------------------------
-+
-+@interface PS4PadNavigator : NSObject
-+@property(nonatomic, readonly) PS4UINavigator *navigator;
-+- (void)tick:(CADisplayLink *)link;
-+@end
-+
-+@implementation PS4PadNavigator
-+- (instancetype)init {
-+    if ((self = [super init])) _navigator = [PS4UINavigator new];
-+    return self;
++- (void)viewWillDisappear:(BOOL)animated {
++    [super viewWillDisappear:animated];
++    [_link invalidate];
++    _link = nil;
 +}
 +
 +- (void)tick:(CADisplayLink *)link {
-+    // Read every frame, so that a press made while a dialog is up is not seen again afterwards.
 +    const unsigned pressed = [_navigator pressesAt:link.timestamp];
-+    if (!g_nav) return;
-+    UIViewController *top = g_nav.presentedViewController;
-+    if ([top isKindOfClass:PS4CapturePage.class]) {
-+        // Waiting for an input: the buttons are that input. In the conflict question: Cross / A moves the
-+        // input here, Square / X keeps both, Circle / B cancels.
-+        PS4CapturePage *capture = (PS4CapturePage *)top;
-+        if (pressed & PS4_UI_NAV_CONFIRM) [capture padConfirm:1];
-+        else if (pressed & PS4_UI_NAV_ALT) [capture padConfirm:0];
-+        else if (pressed & PS4_UI_NAV_BACK) [capture padConfirm:-1];
-+        return;
-+    }
-+    if (top) return; // a dialog navigates itself (ps4_ui_kit.h); the folder picker is touch only
-+    PS4SettingsPage *page = [g_nav.topViewController isKindOfClass:PS4SettingsPage.class]
-+                                ? (PS4SettingsPage *)g_nav.topViewController
-+                                : nil;
 +    if (pressed & (PS4_UI_NAV_BACK | PS4_UI_NAV_MENU)) {
-+        if (page) [page back];
-+        else if (g_nav.viewControllers.count > 1) [g_nav popViewControllerAnimated:YES];
-+        else ps4_ios_settings_dismiss();
++        [self done];
 +        return;
 +    }
-+    if (!page) return;
-+    if (pressed & PS4_UI_NAV_UP) [page moveCursor:-1];
-+    if (pressed & PS4_UI_NAV_DOWN) [page moveCursor:1];
-+    if (pressed & PS4_UI_NAV_LEFT) [page adjust:-1];
-+    if (pressed & PS4_UI_NAV_RIGHT) [page adjust:1];
-+    if (pressed & PS4_UI_NAV_PREV) [page jumpSection:-1];
-+    if (pressed & PS4_UI_NAV_NEXT) [page jumpSection:1];
-+    if (pressed & PS4_UI_NAV_CONFIRM) {
-+        if (!page.cursor) [page moveCursor:1];
-+        else [page activate];
++    const CGFloat step = (pressed & PS4_UI_NAV_DOWN) ? 1 : (pressed & PS4_UI_NAV_UP) ? -1 : 0;
++    if (step != 0) {
++        const CGFloat page = _view.bounds.size.height * 0.8;
++        const CGFloat max_y = MAX(0, _view.contentSize.height - _view.bounds.size.height);
++        [_view setContentOffset:CGPointMake(0, MIN(max_y, MAX(0, _view.contentOffset.y + step * page))) animated:YES];
 +    }
 +}
-+@end
 +
-+static PS4PadNavigator *g_navigator;
++- (void)done {
++    [self.navigationController.presentingViewController dismissViewControllerAnimated:YES completion:^{ sheet_closed(); }];
++}
 +
-+// ---------------------------------------------------------------------------------------------
-+// Presentation
-+// ---------------------------------------------------------------------------------------------
-+
-+@interface PS4SettingsSheetDelegate : NSObject <UIAdaptivePresentationControllerDelegate>
-+@end
-+@implementation PS4SettingsSheetDelegate
 +- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
 +    (void)presentationController;
-+    settings_closed(); // swiped down
++    sheet_closed(); // swiped down
 +}
++
++- (BOOL)canBecomeFirstResponder { return YES; }
++- (NSArray<UIKeyCommand *> *)keyCommands {
++    UIKeyCommand *esc = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(done)];
++    esc.wantsPriorityOverSystemBehavior = YES;
++    return @[ esc, [UIKeyCommand keyCommandWithInput:UIKeyInputF1 modifierFlags:0 action:@selector(done)] ];
++}
++- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 +@end
-+static PS4SettingsSheetDelegate *g_sheet_delegate;
 +
-+static UIViewController *game_view_controller(void) {
-+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-+        for (UIWindow *window in ((UIWindowScene *)scene).windows)
-+            if (window.isKeyWindow && window.rootViewController) return window.rootViewController;
++void ps4_ios_settings_show_licenses(void) {
++    UIViewController *host = top_view_controller();
++    if (!host) return;
++    NSString *notices = [NSBundle.mainBundle pathForResource:@"THIRD_PARTY_NOTICES" ofType:@"md"];
++    NSString *license = [NSBundle.mainBundle pathForResource:@"LICENSE" ofType:nil];
++    NSMutableString *text = [NSMutableString string];
++    for (NSString *path in @[ notices ?: @"", license ?: @"" ]) {
++        NSString *body = path.length ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
++        if (body) [text appendFormat:@"%@%@", text.length ? @"\n\n" : @"", body];
 +    }
-+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
-+        if ([scene isKindOfClass:UIWindowScene.class])
-+            for (UIWindow *window in ((UIWindowScene *)scene).windows)
-+                if (window.rootViewController) return window.rootViewController;
-+    return nil;
-+}
-+
-+// The strip with the controller's buttons along the sheet's bottom edge, only while a controller is
-+// connected, so that touch keeps the full height (466 pt on iPhone Duo's outer display).
-+static void update_prompt_strip(void) {
-+    if (!g_nav || !g_prompts) return;
-+    const BOOL connected = ps4_ui_controller_connected();
-+    UIView *strip = g_prompts.superview;
-+    strip.hidden = !connected;
-+    const CGFloat height = connected ? [g_prompts systemLayoutSizeFittingSize:UILayoutFittingCompressedSize].height +
-+                                           2 * PS4_UI_SPACE_S
-+                                     : 0;
-+    g_nav.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, height, 0);
-+}
-+
-+static void add_prompt_strip(UINavigationController *nav) {
-+    UIView *strip = [UIView new];
-+    strip.backgroundColor = ps4_ui_color(PS4_UI_DEEP);
-+    strip.translatesAutoresizingMaskIntoConstraints = NO;
-+    g_prompts = [[PS4UIPromptBar alloc]
-+        initWithActions:PS4_UI_NAV_CONFIRM | PS4_UI_NAV_BACK | PS4_UI_NAV_LEFT | PS4_UI_NAV_PREV];
-+    g_prompts.translatesAutoresizingMaskIntoConstraints = NO;
-+    [strip addSubview:g_prompts];
-+    [nav.view addSubview:strip];
-+    [NSLayoutConstraint activateConstraints:@[
-+        [strip.leadingAnchor constraintEqualToAnchor:nav.view.leadingAnchor],
-+        [strip.trailingAnchor constraintEqualToAnchor:nav.view.trailingAnchor],
-+        [strip.bottomAnchor constraintEqualToAnchor:nav.view.bottomAnchor],
-+        [g_prompts.topAnchor constraintEqualToAnchor:strip.topAnchor constant:PS4_UI_SPACE_S],
-+        [g_prompts.centerXAnchor constraintEqualToAnchor:strip.centerXAnchor],
-+        // Above the home indicator; independent of the inset the strip itself adds.
-+        [g_prompts.bottomAnchor constraintEqualToAnchor:nav.view.bottomAnchor constant:-PS4_UI_SPACE_L],
-+    ]];
-+}
-+
-+static void settings_closed(void) {
-+    if (!g_nav) return;
-+    g_nav = nil;
-+    g_prompts = nil;
-+    [g_pad_link invalidate];
-+    g_pad_link = nil;
-+    for (id observer in g_pad_observers) [NSNotificationCenter.defaultCenter removeObserver:observer];
-+    g_pad_observers = nil;
-+    controls_command(PS4GPU_CONTROLS_CANCEL, -1, -1, 0); // a capture never outlives the screen
-+    ps4_settings_native_set_open(0);
-+    if (g_paused) {
-+        g_paused = NO;
-+        ps4_host_pause_set(PS4_HOST_PAUSE_MENU, 0);
-+    }
-+    fprintf(stderr, "[ps4-ios-settings] settings screen closed; the game continues\n");
-+    UIViewController *game = game_view_controller();
-+    [game.view becomeFirstResponder]; // the hardware keyboard goes back to the game view
-+}
-+
-+static void present_settings(const char *why, int page) {
-+    if (g_nav) return;
-+    UIViewController *game = game_view_controller();
-+    if (!game) {
-+        fprintf(stderr, "[ps4-ios-settings] no window to show the settings in\n");
-+        return;
-+    }
-+    ps4_ios_touch_pad_release(game.view); // the sheet covers the on-screen controls
-+    UIViewController *host = game;
-+    while (host.presentedViewController) host = host.presentedViewController;
-+    fprintf(stderr, "[ps4-ios-settings] settings screen opened by %s\n", why ? why : "?");
-+    PS4SettingsRootPage *root = [PS4SettingsRootPage new];
-+    root.initialPage = page;
-+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
-+    if (page == PS4GPU_MENU_PAGE_CONTROLS) {
-+        Ps4GpuMenuHost snapshot;
-+        if (ps4_settings_host_snapshot(&snapshot) == 0 && snapshot.controls_view && snapshot.controls_command)
-+            [nav setViewControllers:@[ root, [PS4ControlsPage new] ] animated:NO];
-+    }
++    PS4TextPage *page = [[PS4TextPage alloc] initWithTitle:@"Licenses and credits"
++                                                      text:text.length ? text : @"Not included in this build."];
++    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
 +    nav.modalPresentationStyle = UIModalPresentationFormSheet;
-+    UISheetPresentationController *sheet = nav.sheetPresentationController;
-+    // Phone in landscape: an edge-attached sheet of readable width (swipe down closes it) instead of a
-+    // full-screen cover; iPad: the form sheet size.
-+    sheet.prefersEdgeAttachedInCompactHeight = YES;
-+    sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = YES;
-+    sheet.prefersGrabberVisible = NO;
++    nav.sheetPresentationController.prefersEdgeAttachedInCompactHeight = YES;
++    nav.sheetPresentationController.widthFollowsPreferredContentSizeWhenEdgeAttached = YES;
 +    nav.preferredContentSize = CGSizeMake(620, 720);
-+    if (!g_sheet_delegate) g_sheet_delegate = [PS4SettingsSheetDelegate new];
-+    nav.presentationController.delegate = g_sheet_delegate;
 +    ps4_ui_style_navigation(nav);
-+    g_nav = nav;
-+    ps4_settings_native_set_open(1); // neutral game input from now on
-+    add_prompt_strip(nav);
-+    update_prompt_strip();
-+    [host presentViewController:nav animated:YES completion:^{
-+        // Pause after the sheet is up (the pause waits for the GPU to finish its work).
-+        if (g_nav == nav && !g_paused) {
-+            g_paused = YES;
-+            ps4_host_pause_set(PS4_HOST_PAUSE_MENU, 1);
-+        }
-+    }];
-+    if (!g_navigator) g_navigator = [PS4PadNavigator new];
-+    [g_navigator.navigator prime]; // the press that opened the screen does not act in it
-+    g_pad_link = [CADisplayLink displayLinkWithTarget:g_navigator selector:@selector(tick:)];
-+    g_pad_link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
-+    [g_pad_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-+    // A controller connected or disconnected while the screen is open: the page on top shows the current
-+    // list (the pages below rebuild when they appear again).
-+    NSMutableArray<id> *observers = [NSMutableArray array];
-+    for (NSNotificationName name in @[ GCControllerDidConnectNotification, GCControllerDidDisconnectNotification ]) {
-+        [observers addObject:[NSNotificationCenter.defaultCenter
-+                                 addObserverForName:name
-+                                             object:nil
-+                                              queue:NSOperationQueue.mainQueue
-+                                         usingBlock:^(NSNotification *note) {
-+                                             (void)note;
-+                                             fprintf(stderr, "[ps4-ios-settings] controllers changed: %lu connected\n",
-+                                                     (unsigned long)GCController.controllers.count);
-+                                             update_prompt_strip();
-+                                             if ([g_nav.topViewController isKindOfClass:PS4SettingsPage.class])
-+                                                 [(PS4SettingsPage *)g_nav.topViewController rebuild];
-+                                         }]];
++    ps4_settings_native_set_open(1);
++    [host presentViewController:nav animated:YES completion:nil];
++    nav.presentationController.delegate = page;
++}
++
++// ---------------------------------------------------------------------------------------------
++// The rows
++// ---------------------------------------------------------------------------------------------
++
++#if PS4_GPU_BACKEND_SHADPS4
++static void add_row(Ps4GpuMenuActions *view, int kind, int page, const char *section, const char *label,
++                    const char *value, int disabled) {
++    if (view->count >= PS4GPU_MENU_MAX_ACTIONS) return;
++    const int i = view->count++;
++    view->items[i].page = page;
++    snprintf(view->items[i].section, sizeof(view->items[i].section), "%s", section);
++    snprintf(view->items[i].label, sizeof(view->items[i].label), "%s", label);
++    snprintf(view->items[i].value, sizeof(view->items[i].value), "%s", value);
++    view->items[i].disabled = disabled;
++    g_kinds[i] = kind;
++}
++
++void ps4_ios_settings_actions_view(Ps4GpuMenuActions *view) {
++    memset(view, 0, sizeof(*view));
++    pthread_mutex_lock(&g_lock);
++    const IosState s = g_state;
++    pthread_mutex_unlock(&g_lock);
++    add_row(view, ACTION_IMPORT_SAVES, PS4GPU_MENU_PAGE_SYSTEM, "Saves", s.importing ? "Importing saves" : "Import saves",
++            "", s.importing);
++    add_row(view, ACTION_LICENSES, PS4GPU_MENU_PAGE_SYSTEM, "About", "Licenses and credits", s.version, !s.licenses);
++    add_row(view, ACTION_CHOOSE_DLC, PS4GPU_MENU_PAGE_DLC, "Folder", "Choose DLC folder",
++            s.dlc_choice[0] ? s.dlc_choice : "App folder/addcont", 0);
++    if (s.dlc_choice[0]) add_row(view, ACTION_DEFAULT_DLC, PS4GPU_MENU_PAGE_DLC, "Folder", "Use the default DLC folder", "", 0);
++    g_kind_count = view->count;
++    snprintf(view->status, sizeof(view->status), "%s", s.status);
++    view->status_error = s.status_error;
++}
++
++void ps4_ios_settings_action(int index) {
++    if (index < 0 || index >= g_kind_count) return;
++    const int kind = g_kinds[index];
++    NSString *save_target = nil;
++    if (kind == ACTION_IMPORT_SAVES) {
++        // The save folder of this run, from the same view the System page shows.
++        Ps4GpuMenuHost host;
++        Ps4GpuSaveView save;
++        memset(&save, 0, sizeof(save));
++        if (ps4_settings_host_snapshot(&host) != 0 || !host.save_view) return;
++        host.save_view(&save, host.save_user);
++        save_target = @(save.folder);
 +    }
-+    g_pad_observers = observers;
++    dispatch_async(dispatch_get_main_queue(), ^{
++        switch (kind) {
++        case ACTION_IMPORT_SAVES: {
++            pthread_mutex_lock(&g_lock);
++            const int busy = g_state.importing;
++            pthread_mutex_unlock(&g_lock);
++            if (!busy) present_folder_picker(save_target);
++            break;
++        }
++        case ACTION_CHOOSE_DLC:
++            present_folder_picker(nil);
++            break;
++        case ACTION_DEFAULT_DLC: {
++            NSString *problem = ps4_ios_setup_set_dlc_folder(nil);
++            ps4_ios_settings_refresh();
++            set_status(problem ?: @"Saved. The default DLC folder applies on next launch.", problem != nil);
++            break;
++        }
++        case ACTION_LICENSES:
++            ps4_ios_settings_show_licenses();
++            break;
++        }
++    });
 +}
-+
-+void ps4_ios_settings_present(const char *why) { present_settings(why, -1); }
-+
-+void ps4_ios_settings_present_page(int page) { present_settings("CONFIG", page); }
-+
-+void ps4_ios_settings_dismiss(void) {
-+    UINavigationController *nav = g_nav;
-+    if (!nav) return;
-+    [nav.presentingViewController dismissViewControllerAnimated:YES completion:^{ settings_closed(); }];
-+}
-+
-+#else // metal-compute backend: no settings to show
-+
-+void ps4_ios_settings_present(const char *why) {
-+    fprintf(stderr, "[ps4-ios-settings] %s: the settings need the shadPS4 GPU backend\n", why ? why : "?");
-+}
-+
-+void ps4_ios_settings_present_page(int page) {
-+    (void)page;
-+    ps4_ios_settings_present("CONFIG");
-+}
-+
-+void ps4_ios_settings_dismiss(void) {}
-+
 +#endif
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h
@@ -35971,10 +34720,10 @@ index 0000000..526987d
 +#endif // PS4_RENDER_SIZE_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.h b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.h
 new file mode 100644
-index 0000000..63169a0
+index 0000000..1af3043
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,85 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (docs/features-roadmap.md phases 1 and 2): Apple Metal HUD at
 +// launch and at run time, input routing (F1 / L3+R3 held open and close the menu; while it is open the
@@ -36015,7 +34764,7 @@ index 0000000..63169a0
 +// for the log. Nothing happens while the menu or the quit prompt is open.
 +void ps4_settings_menu_open_by_gesture(const char *gesture);
 +#if PS4_GPU_BACKEND_SHADPS4
-+// Any thread, from CONFIG. Uses the native settings controller on iOS.
++// Any thread, from CONFIG: opens the menu on a PS4GPU_MENU_PAGE_* page.
 +void ps4_settings_menu_open_page(int page);
 +#endif
 +// Any thread: progress 0..1 of a hold that will open the menu (< 0 = none), drawn over the game.
@@ -36034,13 +34783,14 @@ index 0000000..63169a0
 +// command a PS4GPU_CONTROLS_* value (runtime/gpu/ps4gpu/ps4gpu.h).
 +void ps4_pad_controls_view(void *view, void *user);
 +void ps4_pad_controls_command(int command, int row, int device, int arg, void *user);
-+// libScePad, main thread: while the Controls page waits for a controller input and the game is paused
-+// (no pad reads), reads the selected controller once for the capture (ps4_ios_settings.m polls it).
++// libScePad, main thread: while the Controls page waits for a controller input and nothing reads the pad
++// (a paused game), reads the selected controller once for the capture. No host calls it at present: the
++// menu runs with the game, whose pad reads also serve the capture.
 +void ps4_pad_capture_poll(void);
 +
-+// Native settings screen (iOS: ps4_ios_settings.m replaces the Dear ImGui menu there). While it is
-+// open ps4_settings_menu_is_open() is 1, so the game gets neutral input and captures stay valid; after
-+// it closes the pad stays neutral until every button is released. Main thread.
++// A system sheet over the menu (iOS: the folder picker or the licenses page, ps4_ios_settings.m). While it
++// is open ps4_settings_menu_is_open() is 1, the game gets neutral input and the menu gets none; after it
++// closes the pad stays neutral until every button is released. Main thread.
 +void ps4_settings_native_set_open(int open);
 +
 +#if PS4_GPU_BACKEND_SHADPS4
@@ -36061,10 +34811,10 @@ index 0000000..63169a0
 +#endif // PS4_SETTINGS_MENU_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
 new file mode 100644
-index 0000000..32162c2
+index 0000000..7779201
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
-@@ -0,0 +1,669 @@
+@@ -0,0 +1,653 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (see ps4_settings_menu.h).
 +#include <TargetConditionals.h>
@@ -36106,8 +34856,9 @@ index 0000000..32162c2
 +#define KEY_ESCAPE 53
 +
 +static atomic_int g_attached;
-+// iOS: the native settings screen is open (ps4_ios_settings.m), and the pad stays neutral after it
-+// closed until every button is released (the Circle or Cross that closed it must not reach the game).
++// iOS: a system sheet (folder picker, licenses; ps4_ios_settings.m) is shown over the menu and has the input,
++// and after it closed the pad stays neutral until every button is released (the Circle that closed it must
++// not act in the menu).
 +static atomic_int g_native_open;
 +static atomic_int g_native_pad_suppress;
 +static int g_hud_live;             // MTL_HUD_ENABLED=1 at launch: the HUD can be shown and hidden
@@ -36170,6 +34921,8 @@ index 0000000..32162c2
 +    const int hud_changed = s->metal_hud != cfg->effective.metal_hud;
 +    const int window_changed = s->fullscreen != cfg->effective.fullscreen ||
 +                               s->window_height != cfg->effective.window_height;
++    const int surface_changed = s->touch_controls != cfg->effective.touch_controls ||
++                                s->button_icons != cfg->effective.button_icons;
 +    // Only the setting the user changed goes to the file. A setting fixed by an environment
 +    // variable keeps its file value unless the user changes it here, so a development override
 +    // (for example PS4_PERF_OVERLAY=1) never becomes permanent by saving another setting.
@@ -36201,6 +34954,8 @@ index 0000000..32162c2
 +    if (hud_changed) apply_metal_hud(s->metal_hud);
 +    // The window is changed on the main thread (never while the configuration lock is held).
 +    if (window_changed) ps4_metal_screen_window_mode_changed();
++    // iOS: the on-screen controls and the button pictures follow at once (main thread).
++    if (surface_changed) ps4_metal_screen_surface_refresh();
 +    return rc;
 +}
 +
@@ -36317,6 +35072,29 @@ index 0000000..32162c2
 +static void controls_command(int command, int row, int device, int arg, void *user) {
 +    ps4_pad_controls_command(command, row, device, arg, user);
 +}
++
++// The menu or the quit prompt took the input, or gave it back (called with the menu's lock held). iOS: the
++// on-screen controls are hidden while it is up (they would cover it and take its touches).
++static void menu_input_changed(int active, void *user) {
++    (void)active;
++    (void)user;
++#if TARGET_OS_IPHONE
++    ps4_metal_screen_surface_refresh();
++    if (active) dispatch_async(dispatch_get_main_queue(), ^{ ps4_ios_settings_refresh(); });
++#endif
++}
++
++#if TARGET_OS_IPHONE
++static void ios_actions_view(Ps4GpuMenuActions *view, void *user) {
++    (void)user;
++    ps4_ios_settings_actions_view(view);
++}
++
++static void ios_action(int index, void *user) {
++    (void)user;
++    ps4_ios_settings_action(index);
++}
++#endif
 +
 +static void build_title(void) {
 +    char title[128] = "", title_id[32] = "";
@@ -36459,8 +35237,16 @@ index 0000000..32162c2
 +    host.dlc_set_folder = dlc_set_folder;
 +    host.save_view = saves_view;
 +    host.save_set_folder = saves_set_folder;
++    host.input_changed = menu_input_changed;
++#if TARGET_OS_IPHONE
++    // iOS: folders come from the system folder picker (no typed paths), plus the licenses page.
++    host.actions_view = ios_actions_view;
++    host.action = ios_action;
++    host.no_typed_folders = 1;
++    dispatch_async(dispatch_get_main_queue(), ^{ ps4_ios_settings_refresh(); });
++#endif
 +    ps4gpu_menu_configure(&host);
-+    g_menu_host = host; // the native settings screen (iOS) reads it on the main thread after g_attached
++    g_menu_host = host; // ps4_settings_host_snapshot (the iOS host's layout) reads it after g_attached
 +    ps4_config_unlock();
 +    ps4gpu_set_perf_overlay(e.show_fps_counter);
 +    if (ps4gpu_set_frame_cap((uint32_t)e.frame_rate_cap) != 0) {
@@ -36517,27 +35303,17 @@ index 0000000..32162c2
 +    if (command_down) return 0;
 +    // The Controls page waits for a key to bind: it gets the key first (F1 included).
 +    if (ps4_settings_menu_is_open() && ps4_pad_capture_key(key_code, is_down, is_repeat)) return 1;
-+#if TARGET_OS_IPHONE
-+    // The native settings screen normally has the keyboard itself; a key that still reaches the game view
-+    // while it is open closes it (F1, Escape) or is dropped.
-+    if (atomic_load(&g_native_open)) {
-+        if (is_down && !is_repeat && (key_code == KEY_F1 || key_code == KEY_ESCAPE)) ps4_ios_settings_dismiss();
-+        return 1;
-+    }
-+#endif
++    // A system sheet over the menu (iOS) normally has the keyboard itself; a key that still reaches the game
++    // view meanwhile is dropped.
++    if (atomic_load(&g_native_open)) return 1;
 +    if (key_code == KEY_F1) {
 +        if (!is_down || is_repeat) return 1;
 +        if (!atomic_load(&g_attached)) {
 +            fprintf(stderr, "[settings] menu not ready yet (the GPU backend starts with the first frame)\n");
 +            return 1;
 +        }
-+#if TARGET_OS_IPHONE
-+        // iOS: the native settings screen; while it is shown it has the keyboard itself.
-+        ps4_ios_settings_present("F1");
-+#else
 +        ps4gpu_menu_toggle();
 +        if (ps4gpu_menu_is_open()) ps4_pad_release_keys();
-+#endif
 +        return 1;
 +    }
 +    if (key_code == KEY_ESCAPE) {
@@ -36567,42 +35343,15 @@ index 0000000..32162c2
 +    if (wheel != 0.f) ps4gpu_menu_wheel(wheel);
 +}
 +
-+#if TARGET_OS_IPHONE
-+static uint64_t uptime_us(void) {
-+    struct timespec ts;
-+    clock_gettime(CLOCK_UPTIME_RAW, &ts);
-+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-+}
-+#endif
-+
 +int ps4_settings_menu_filter_pad(uint32_t buttons, uint8_t lx, uint8_t ly) {
 +    if (!atomic_load(&g_attached)) return 0;
-+#if TARGET_OS_IPHONE
-+    // iOS: L3+R3 held opens the native settings screen (the same hold as the menu's own chord, which
-+    // never sees both buttons together here). The game sees L3 and R3 until the hold completes.
-+    enum { CHORD = 0x0002 | 0x0004 }; // ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3
-+    static Ps4GpuHold chord;
-+    if (atomic_load(&g_native_open)) {
-+        ps4gpu_hold_update(&chord, 0, 0, PS4GPU_MENU_HOLD_CHORD_MS);
-+        return 1;
-+    }
++    // iOS: a system sheet over the menu has the input; after it closed the pad stays neutral until every
++    // button is released.
++    if (atomic_load(&g_native_open)) return 1;
 +    if (atomic_load(&g_native_pad_suppress)) {
 +        if (buttons != 0) return 1;
 +        atomic_store(&g_native_pad_suppress, 0);
 +    }
-+    const int held = (buttons & CHORD) == CHORD && !ps4gpu_menu_is_open();
-+    const uint64_t now = uptime_us();
-+    if (ps4gpu_hold_update(&chord, held, now, PS4GPU_MENU_HOLD_CHORD_MS)) {
-+        atomic_store(&g_native_pad_suppress, 1);
-+        dispatch_async(dispatch_get_main_queue(), ^{
-+            ps4_ios_settings_present("L3+R3 held");
-+        });
-+        return 1;
-+    }
-+    const float progress = ps4gpu_hold_progress(&chord, now, PS4GPU_MENU_HOLD_CHORD_MS);
-+    if (progress >= 0.f) ps4gpu_menu_set_hold_progress(progress);
-+    if (held) buttons &= ~(uint32_t)0x0004;
-+#endif
 +    return ps4gpu_menu_pad(buttons, lx, ly);
 +}
 +
@@ -36643,13 +35392,7 @@ index 0000000..32162c2
 +}
 +
 +void ps4_settings_menu_open_page(int page) {
-+#if TARGET_OS_IPHONE
-+    dispatch_async(dispatch_get_main_queue(), ^{
-+        if (atomic_load(&g_attached) && !ps4_settings_menu_is_open()) ps4_ios_settings_present_page(page);
-+    });
-+#else
 +    if (ps4gpu_menu_open_page(page)) ps4_pad_release_keys();
-+#endif
 +}
 +
 +void ps4_settings_menu_open_by_gesture(const char *gesture) {
@@ -36658,18 +35401,9 @@ index 0000000..32162c2
 +        return;
 +    }
 +    if (ps4gpu_menu_is_open()) return; // the menu or the quit prompt has the input already
-+#if TARGET_OS_IPHONE
-+    // Any thread: the native settings screen is shown from the main thread.
-+    char *what = strdup(gesture ? gesture : "a gesture");
-+    dispatch_async(dispatch_get_main_queue(), ^{
-+        ps4_ios_settings_present(what ? what : "a gesture");
-+        free(what);
-+    });
-+#else
 +    fprintf(stderr, "[settings] menu opened by %s\n", gesture ? gesture : "a gesture");
 +    ps4gpu_menu_set_open(1);
 +    ps4_pad_release_keys();
-+#endif
 +}
 +
 +void ps4_settings_menu_hold_progress(float progress) {

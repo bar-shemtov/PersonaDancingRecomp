@@ -31,7 +31,7 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | Section | Keys |
 | --- | --- |
 | `[system]` | `isPS4Pro` (Neo mode), `skipIntro` (both next launch) |
-| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (iPhone and iPad: auto, ds4) |
+| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
 | `[input]` | `controller` (auto, keyboard, device), `controllerName`, `mouse`; `[input.keyboard]` and `[input.pad]` bindings by action |
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Development preview of the iOS native screens for the iOS simulator, built by
-// tools/dev/ios_settings_preview.py: the settings (ps4_ios_settings.m), the setup screen (ps4_ios_setup.m),
-// the dialogs and the launch-problem view (ps4_ui_kit.m). No game code and no GPU backend: the host
-// functions the settings call (ps4_settings_menu.h, libScePad, the host pause) are stubs that keep the
-// values in memory and log every call, so the layout, scrolling, controls and navigation can be checked
-// without a device. It does not check that a change reaches the game or
-// config.toml: that path is the shared host code (ps4_settings_apply), checked on a device.
+// tools/dev/ios_settings_preview.py: the setup screen (ps4_ios_setup.m), the dialogs and the launch-problem
+// view (ps4_ui_kit.m), the on-screen controls (ps4_ios_touch_pad.m) and the settings menu's iOS sheets
+// (ps4_ios_settings.m: the folder pickers and the licenses page). The settings menu itself is drawn by the GPU
+// backend on every platform (runtime/gpu/ps4gpu/menu.cpp); its touch layout is checked on macOS or Linux with
+// PS4_MENU_FAKE_DEVICE=phone|tablet. No game code and no GPU backend here: the host functions the sheets
+// call (ps4_settings_menu.h, libScePad) are stubs that keep the values in memory and log every call.
 #import <UIKit/UIKit.h>
 #import <GameController/GameController.h>
 #include <stdio.h>
@@ -209,7 +209,7 @@ void ps4_host_pause_set(unsigned reason, int on) {
 // bars, the 16:9 game image (a gradient), reserved regions outlined (red: the fold's division region, orange:
 // a camera's occlusion region) and the numbers as text. Each layout, safe-area, display-scale or hinge change
 // recomputes it and writes one line to stderr when it changes, so the iPhone Duo simulator's postures can be
-// checked. Launch argument -PreviewArea: do not open the settings at launch (screenshots of the area).
+// checked. Launch argument -PreviewLicenses: open the licenses page at launch.
 
 @interface PreviewGameView : UIView
 @property(nonatomic, strong) CAGradientLayer *image;
@@ -240,10 +240,15 @@ static BOOL argument(NSString *name) { return [NSProcessInfo.processInfo.argumen
     _info.textColor = UIColor.whiteColor;
     [self addSubview:_info];
     UIButtonConfiguration *c = UIButtonConfiguration.filledButtonConfiguration;
-    c.title = @"Open Settings";
+    c.title = @"Choose DLC Folder";
     _open = [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) {
                           (void)a;
-                          ps4_ios_settings_present("the preview button");
+                          // The menu's row through the same host path: the view, then the chosen row.
+                          Ps4GpuMenuActions view;
+                          ps4_ios_settings_refresh();
+                          ps4_ios_settings_actions_view(&view);
+                          for (int i = 0; i < view.count; i++)
+                              if (!strcmp(view.items[i].label, "Choose DLC folder")) ps4_ios_settings_action(i);
                       }]];
     [self addSubview:_open];
     [self registerForTraitChanges:@[ UITraitDisplayScale.class ]
@@ -427,11 +432,6 @@ static void check_covered_dialog(UIViewController *parent) {
     });
 }
 
-@interface NSObject (PreviewPageCursor) // the settings page's controller cursor, for screenshots
-- (void)moveCursor:(NSInteger)step;
-- (void)activate;
-@end
-
 @interface PreviewGameController : UIViewController
 @end
 @implementation PreviewGameController
@@ -456,9 +456,9 @@ static void check_covered_dialog(UIViewController *parent) {
         else if (argument(@"-PreviewDialog")) show_dialog(self, NO);
         else if (argument(@"-PreviewDialogCovered")) check_covered_dialog(self);
         else if (argument(@"-PreviewTextDialog")) show_dialog(self, YES);
-        else if (!argument(@"-PreviewArea") && !argument(@"-PreviewPad")) ps4_ios_settings_present("preview launch");
+        else if (argument(@"-PreviewLicenses")) ps4_ios_settings_show_licenses();
         // -PreviewController: the system's on-screen virtual controller, so that the controller prompts and
-        // glyphs show in the simulator. -PreviewFocus: the settings open with the cursor on their third row.
+        // glyphs show in the simulator.
         if (argument(@"-PreviewController") || argument(@"-PreviewDialogCovered")) {
             GCVirtualControllerConfiguration *c = [GCVirtualControllerConfiguration new];
             c.elements = [NSSet setWithArray:@[ GCInputButtonA, GCInputButtonB, GCInputDirectionPad,
@@ -468,32 +468,6 @@ static void check_covered_dialog(UIViewController *parent) {
                 fprintf(stderr, "[preview] virtual controller %s\n", error ? error.localizedDescription.UTF8String : "connected");
             }];
         }
-        // -PreviewControls / -PreviewCapture: walk the settings with the cursor to the controls page, or on to
-        // the press-to-bind card.
-        if (argument(@"-PreviewControls") || argument(@"-PreviewCapture")) {
-            const int steps = argument(@"-PreviewCapture") ? 3 : 1;
-            static const int moves[] = {11, 2, 1};
-            for (int step = 0; step < steps; step++)
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (step + 1) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                    UINavigationController *nav = (UINavigationController *)self.presentedViewController;
-                    if (![nav isKindOfClass:UINavigationController.class]) return;
-                    NSObject *page = (NSObject *)nav.topViewController;
-                    for (int i = 0; i < moves[step]; i++) [page moveCursor:1];
-                    [page activate];
-                });
-        }
-        if (argument(@"-PreviewFocus"))
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                UINavigationController *nav = (UINavigationController *)self.presentedViewController;
-                if (![nav isKindOfClass:UINavigationController.class]) return;
-                for (int i = 0; i < 3; i++) [(NSObject *)nav.topViewController moveCursor:1];
-            });
-        // -PreviewControllerChange: a synthetic controller connect notification while the screen is open
-        // (the simulator has no controller of its own); the screen logs it and rebuilds its page.
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"-PreviewControllerChange"])
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                [NSNotificationCenter.defaultCenter postNotificationName:GCControllerDidConnectNotification object:nil];
-            });
     }
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {

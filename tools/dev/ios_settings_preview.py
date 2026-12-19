@@ -1,30 +1,24 @@
 #!/usr/bin/env python3
 """Build the iOS simulator preview of the native screens (development only).
 
-The app compiles the settings, setup screen and shared UI (local/ps4recomp-full .../libSceVideoOut/
-ps4_ios_settings.m, ps4_ios_setup.m, ps4_ui_kit.m, ps4_ios_touch_pad.m) with the stubbed host in
-apps/ios/settings_preview/preview_main.m: no game code, no GPU backend, no game data. It opens the
-settings screen at launch so its layout, scrolling, controls and navigation can be checked in the iOS
-simulator (iPhone and iPad). It does not show that a change reaches
-the game or config.toml; that host path is shared with the Dear ImGui menu and is checked on a device.
+The app compiles the setup screen, the settings menu's iOS sheets and the shared UI (local/ps4recomp-full
+.../libSceVideoOut/ps4_ios_settings.m, ps4_ios_setup.m, ps4_ui_kit.m, ps4_ios_touch_pad.m) with the stubbed
+host in apps/ios/settings_preview/preview_main.m: no game code, no GPU backend, no game data. The settings
+menu itself is drawn by the GPU backend on every platform (runtime/gpu/ps4gpu/menu.cpp) and is not part of
+this preview; its phone and tablet layout is checked on macOS or Linux with PS4_MENU_FAKE_DEVICE.
 
   python3 tools/dev/ios_settings_preview.py --output generated/ios/settings-preview [--install]
 
 --install installs and launches it on the booted simulator(s) (xcrun simctl; never on a device).
 
-Behind the settings the preview shows the game view's image area as the iOS host computes it
-(ps4_ios_view_area.h: the 16:9 image kept out of reserved regions such as a camera or the fold of a
-partially folded iPhone Duo) and logs it to stderr on every change. Launched with the argument
--PreviewArea it does not open the settings at launch.
-With -PreviewSetup, -PreviewProblem, -PreviewDialog or -PreviewTextDialog it shows that screen instead.
--PreviewController connects the system's virtual controller (controller prompts and glyphs),
--PreviewFocus puts the settings cursor on the third row, -PreviewControls and -PreviewCapture walk to the
-controls page or the press-to-bind card; -PreviewDS4 selects the DualShock 4 button pictures. -PreviewPad
-shows the on-screen controls (and allows portrait on iPad), -PreviewFold adds a made-up horizontal fold at
-mid-height for the tabletop arrangement and -PreviewPadPress holds Cross, the d-pad and a stick through the
-view's touch methods. -PreviewControllerChange posts a synthetic
-controller connect notification two seconds after launch, so the open settings screen's refresh shows in
-the log.
+The preview shows the game view's image area as the iOS host computes it (ps4_ios_view_area.h: the 16:9
+image kept out of reserved regions such as a camera or the fold of a partially folded iPhone Duo) and logs it
+to stderr on every change; its button opens the DLC folder picker through the menu's action row.
+With -PreviewSetup, -PreviewProblem, -PreviewDialog, -PreviewTextDialog or -PreviewLicenses it shows that
+screen. -PreviewController connects the system's virtual controller (controller prompts and glyphs),
+-PreviewDS4 selects the DualShock 4 button pictures. -PreviewPad shows the on-screen controls (and allows
+portrait on iPad), -PreviewFold adds a made-up horizontal fold at mid-height for the tabletop arrangement and
+-PreviewPadPress holds Cross, the d-pad and a stick through the view's touch methods.
 """
 import argparse
 from pathlib import Path
@@ -85,7 +79,7 @@ def main() -> int:
         "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
     }
     (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
-    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # the About page's Licenses & Credits
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):  # the System page's Licenses and credits
         shutil.copy2(ROOT / name, app / name)
     subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, capture_output=True)
     print(f"settings preview built: {app}")

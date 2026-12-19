@@ -61,7 +61,9 @@ saves with disposable folders. Prior Apple gameplay reports predate these edits.
 2. **Close the iOS verification gaps.** Align the 26.0 SDK check in `tools/bootstrap.py`
    with the 27.1 floor enforced by both IPA builders for iOS. Keep macOS and deployment
    targets separate. Test 26.x, 27.0, 27.1 and newer SDKs. On hardware, prioritize a
-   complete song, background/resume, audio sync and fold transitions. Without a device,
+   complete song, background/resume, audio sync and fold transitions, and the shared
+   settings menu that replaced the UIKit screen (touch, folder pickers, hidden on-screen
+   controls; it was checked only on Linux, with the phone layout faked). Without a device,
    run `ios_sdk_test.py` and `view_area_test.py` and leave hardware checks open.
 3. **Finish the partner picker.** In the boot overlay, `ms_chara_hit` rejects lists
    longer than eight. Drag is the fallback. Find a reproducible long list and measure

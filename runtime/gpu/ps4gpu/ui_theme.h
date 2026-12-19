@@ -11,10 +11,12 @@
 
 /* Colours, after the game's own screens: saturated blue, white, amber and yellow, with a multicolour
  * triangle mosaic. Text pairs keep at least 4.5:1 contrast (tests/runtime/ui_theme_test.py). */
+#define PS4_UI_NIGHT 0x0B0C7C      /* settings menu backdrop top, its help and prompt bar */
 #define PS4_UI_DEEP 0x0A2F9E       /* backdrop top, title bars */
 #define PS4_UI_SKY 0x0956D6        /* backdrop bottom */
 #define PS4_UI_DISC 0x0A58DA       /* the large ringed disc on the backdrop */
 #define PS4_UI_ROW 0x0A3FB0        /* list rows and buttons on blue; blue text on white */
+#define PS4_UI_PANEL 0x0879D0      /* the settings menu's list disc; only white text on it */
 #define PS4_UI_CYAN 0x35D4F5       /* rings and ornaments only */
 #define PS4_UI_WHITE 0xFFFFFF      /* the selected band; text on blue */
 #define PS4_UI_MUTED 0xCFE0FF      /* secondary text on blue */
