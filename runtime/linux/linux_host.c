@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "ps4_config.h"
+#include "ps4_game_mouse.h"
 #include "ps4_input_map.h"
 #include "ps4_settings_menu.h"
 
@@ -117,6 +118,7 @@ void linux_host_restart(void) {
 
 // Keyboard, mouse and text go to the menu first; it keeps what belongs to it.
 static bool menu_event(const SDL_Event *event) {
+    static SDL_MouseButtonFlags held;
     switch (event->type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
@@ -134,12 +136,39 @@ static bool menu_event(const SDL_Event *event) {
         int w = 0, h = 0;
         float x = 0, y = 0;
         if (!window || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return false;
-        const SDL_MouseButtonFlags state = SDL_GetMouseState(&x, &y);
-        const int buttons = (state & SDL_BUTTON_LMASK ? 1 : 0) | (state & SDL_BUTTON_RMASK ? 2 : 0);
-        const float wheel = event->type == SDL_EVENT_MOUSE_WHEEL ? event->wheel.y : 0.f;
-        ps4_settings_menu_handle_mouse(x / w, y / h, buttons, wheel);
-        return ps4_settings_menu_is_open();
+        // Use queued coordinates and edges. SDL_GetMouseState may already be past a fast click.
+        float wheel = 0.f;
+        if (event->type == SDL_EVENT_MOUSE_MOTION) {
+            x = event->motion.x;
+            y = event->motion.y;
+            held = event->motion.state;
+        } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+            x = event->wheel.mouse_x;
+            y = event->wheel.mouse_y;
+            wheel = event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event->wheel.y : event->wheel.y;
+        } else {
+            x = event->button.x;
+            y = event->button.y;
+            if (event->button.button != SDL_BUTTON_LEFT && event->button.button != SDL_BUTTON_RIGHT)
+                return false;
+            const SDL_MouseButtonFlags bit = SDL_BUTTON_MASK(event->button.button);
+            if (event->button.down) held |= bit;
+            else held &= ~bit;
+        }
+        const int buttons = (held & SDL_BUTTON_LMASK ? PS4_GAME_MOUSE_LEFT : 0) |
+                            (held & SDL_BUTTON_RMASK ? PS4_GAME_MOUSE_RIGHT : 0);
+        if (ps4_settings_menu_is_open())
+            ps4_settings_menu_handle_mouse(x / w, y / h, buttons, wheel);
+        else
+            ps4_game_mouse_host_event(x / w, y / h, w, h, buttons, -wheel);
+        return true;
     }
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        held = 0;
+        ps4_game_mouse_leave();
+        ps4_settings_menu_handle_mouse(-1.f, -1.f, 0, 0.f);
+        return false;
     case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
     case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
         note_fullscreen(event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN);
@@ -181,7 +210,10 @@ int linux_host_run(int argc, char **argv, int (*guest_main)(int, char **)) {
         const bool open = ps4_settings_menu_is_open();
         if (window && open != text_input) {
             text_input = open;
-            if (open) SDL_StartTextInput(window);
+            if (open) {
+                ps4_game_mouse_leave();
+                SDL_StartTextInput(window);
+            }
             else SDL_StopTextInput(window);
         }
         if (!SDL_WaitEventTimeout(&event, 10)) continue;

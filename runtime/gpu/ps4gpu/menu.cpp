@@ -799,12 +799,10 @@ void DrawSaveFolder(const HostCopy& host) {
             g_save_stale = true;
         }
     }
-    ImGui::TextDisabled("    Empty = the default save folder. A leading ~ is your home folder; a relative path is");
-    ImGui::TextDisabled("    relative to config.toml. Type the path (keyboard). PS4_SAVEDATA_DIR overrides it for one run.");
+    ImGui::TextDisabled("    Leave blank for the default. Relative paths start beside config.toml.");
     if (g_save_view.env_fixed) {
         ImGui::TextDisabled("    PS4_SAVEDATA_DIR is set for this run: it overrides the saved folder.");
     }
-    ImGui::TextDisabled("    If the folder cannot be created or written, the save fails with a warning in the log.");
 }
 
 void DrawSystemTab(HostCopy& host) {
@@ -1047,8 +1045,7 @@ void DrawDlcTab(const HostCopy& host) {
             g_dlc_stale = true;
         }
     }
-    ImGui::TextDisabled("    Type the path (keyboard); a leading ~ is your home folder. Empty = the default folder.");
-    ImGui::TextDisabled("    The default folder is addcont next to config.toml (created at launch).");
+    ImGui::TextDisabled("    Leave blank for addcont beside config.toml.");
     if (g_dlc_view.env_fixed) {
         ImGui::TextDisabled("    PS4_ADDCONT_DIR is set for this run: it overrides the saved folder.");
     }
@@ -1065,7 +1062,6 @@ void DrawDlcTab(const HostCopy& host) {
     ImGui::PopTextWrapPos();
     ImGui::Text("Add-ons found: %d. Skipped folder entries: %d (one WARNING each in the log at launch).",
                 g_dlc_view.entry_count, g_dlc_view.skipped_count);
-    ImGui::TextDisabled("    Every valid add-on is listed to the game at launch; no flag is needed per launch.");
     ImGui::Spacing();
     if (ImGui::BeginChild("##dlc_entries", ImVec2(0.f, ImGui::GetTextLineHeightWithSpacing() * 9.f), true)) {
         if (g_dlc_view.shown == 0) {
@@ -1251,9 +1247,7 @@ void BuildQuitPrompt(vk::Extent2D extent) {
         std::scoped_lock lk{g_mutex};
         SetQuitPromptLocked(false);
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, ps4gpu_theme::Color(PS4_UI_INK_SOFT));
-    ImGui::TextUnformatted("Enter or Cross: quit.  Escape or Cancel: stay in the game.");
-    ImGui::PopStyleColor(2); // this and the dialogue box's ink
+    ImGui::PopStyleColor(); // dialogue box ink
     ImGui::End();
     ImGui::PopStyleColor(3);
 }
