@@ -208,6 +208,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     option(PS4GPU_SHARED "Also build libps4gpu.so (target ps4gpu_shared)" OFF)
     if(PS4GPU_SHARED)
         file(GLOB ABSL_ARCHIVES ${PS4GPU_DEPS_PREFIX}/lib/libabsl_*.a)
+        # The version script alone hides everything else (fmt, Abseil, libstdc++); --exclude-libs would
+        # also hide the ps4gpu_* functions, which come from an archive too.
         file(WRITE ${CMAKE_BINARY_DIR}/ps4gpu_shared.map "{ global: ps4gpu_*; local: *; };\n")
         file(WRITE ${CMAKE_BINARY_DIR}/ps4gpu_shared.c "/* libps4gpu.so: the code is in the archives below. */\n")
         add_library(ps4gpu_shared SHARED ${CMAKE_BINARY_DIR}/ps4gpu_shared.c)
@@ -218,7 +220,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             -Wl,--whole-archive $<TARGET_FILE:ps4gpu> -Wl,--no-whole-archive
             $<TARGET_FILE:ps4gpu_imgui> $<TARGET_FILE:ps4gpu_video> $<TARGET_FILE:ps4gpu_recompiler>
             $<TARGET_FILE:sirit> ${FMT_LIBRARY} -Wl,--start-group ${HASH_LIBRARIES} ${ABSL_ARCHIVES} -Wl,--end-group
-            ${SDL_LIBRARY} -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--no-undefined
+            ${SDL_LIBRARY} -static-libstdc++ -static-libgcc -Wl,--no-undefined
             -Wl,--version-script=${CMAKE_BINARY_DIR}/ps4gpu_shared.map -Wl,--gc-sections -lm -ldl -pthread)
     endif()
     return()
