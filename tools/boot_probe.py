@@ -12,22 +12,30 @@ import subprocess
 import sys
 import time
 
+import game_profiles
+import ps4_intake
+
 ROOT = Path(__file__).resolve().parents[1]
 # One game instance at a time on this machine: every probe holds this lock while the
 # game runs, and a second probe waits for it instead of overloading the computer.
 GAME_LOCK = ROOT / "local/.game-instance.lock"
-# Shared test save (everything unlocked) when present, otherwise the player's saves.
-TEST_SAVES = ROOT / "local/p3d/saves/unlocked"
 # The runtime's data root: Application Support on macOS, the XDG data directory on Linux.
 if sys.platform == "linux":
     DATA_ROOT = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "PS4Recomp"
 else:
     DATA_ROOT = Path.home() / "Library/Application Support/PS4Recomp"
 PLAYER_SAVES = DATA_ROOT / "saves"
-# Staged P3D DLC (content-ID-named entries); every probe lists it unless the caller overrides.
-# Otherwise the player's DLC folder is used when present.
-DLC_STAGING = ROOT / "local/p3d/dlc-1/addcont"
-PLAYER_DLC = DATA_ROOT / "CUSA12636/addcont"
+
+
+def game_folders(app: Path) -> tuple[Path, Path, Path]:
+    """(test saves, staged add-ons, player add-ons) of the game in app, chosen by its title: the shared
+    test save (everything unlocked) under local/<game>/saves/unlocked, staged add-ons (content-ID-named
+    entries) under local/<game>/dlc-1/addcont, else the player's <data>/<TITLE_ID>/addcont. One game's
+    saves or add-ons are never handed to another."""
+    title = ps4_intake.parse_sfo((app / "sce_sys/param.sfo").read_bytes()).get("TITLE_ID")
+    profile = game_profiles.for_title(title)
+    return (ROOT / "local" / profile.key / "saves/unlocked", ROOT / "local" / profile.key / "dlc-1/addcont",
+            DATA_ROOT / profile.title_id / "addcont")
 
 
 def acquire_game_lock():
@@ -64,6 +72,7 @@ def main() -> int:
             raise ValueError("Choose a fresh ignored local/ evidence directory")
         if args.timeout < 1:
             raise ValueError("Timeout must be positive")
+        test_saves, dlc_staging, player_dlc = game_folders(app)
         lock = acquire_game_lock()
         output.mkdir(parents=True)
         command = [str(binary)]
@@ -80,12 +89,12 @@ def main() -> int:
         # player's saves), never on the original.
         if not environment.get("PS4_SAVEDATA_DIR"):
             saves = output / "saves"
-            source = TEST_SAVES if TEST_SAVES.is_dir() else PLAYER_SAVES
+            source = test_saves if test_saves.is_dir() else PLAYER_SAVES
             if source.is_dir():
                 shutil.copytree(source, saves, symlinks=True)
             environment["PS4_SAVEDATA_DIR"] = str(saves)
         if not environment.get("PS4_ADDCONT_DIR"):
-            dlc = DLC_STAGING if DLC_STAGING.is_dir() else PLAYER_DLC
+            dlc = dlc_staging if dlc_staging.is_dir() else player_dlc
             if dlc.is_dir():
                 environment["PS4_ADDCONT_DIR"] = str(dlc)
         if args.graphics_capture:
