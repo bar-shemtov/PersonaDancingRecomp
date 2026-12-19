@@ -17,12 +17,17 @@
 #   PS4GPU_FONT_EMBED    host build of imgui's binary_to_compressed_c
 # Only the static libraries are built for iOS; the tools and tests are macOS programs.
 cmake_minimum_required(VERSION 3.24)
-project(ps4gpu C CXX OBJCXX)
+project(ps4gpu C CXX)
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_OSX_ARCHITECTURES arm64)
-set(CMAKE_OSX_DEPLOYMENT_TARGET 26.0)
+if(APPLE)
+    set(CMAKE_OSX_ARCHITECTURES arm64)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 26.0)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     foreach(var PS4GPU_DEPS_PREFIX PS4GPU_FONT_EMBED)
@@ -36,7 +41,7 @@ else()
 endif()
 
 foreach(var PS4GPU_SHADPS4_DIR PS4GPU_SIRIT_DIR PS4GPU_SPIRV_HEADERS_DIR PS4GPU_VULKAN_HEADERS_DIR
-            PS4GPU_VMA_DIR PS4GPU_HALF_DIR PS4GPU_IMGUI_DIR PS4GPU_MAGIC_ENUM_DIR PS4GPU_BREW_PREFIX)
+            PS4GPU_VMA_DIR PS4GPU_HALF_DIR PS4GPU_IMGUI_DIR PS4GPU_MAGIC_ENUM_DIR)
     if(NOT DEFINED ${var} OR NOT IS_DIRECTORY "${${var}}")
         message(FATAL_ERROR "${var} must name an existing directory (use tools/build_ps4gpu.py)")
     endif()
@@ -46,7 +51,17 @@ set(GPU ${CMAKE_CURRENT_LIST_DIR})
 set(SRC ${PS4GPU_SHADPS4_DIR}/src)
 set(EXT ${PS4GPU_SHADPS4_DIR}/externals)
 set(BREW ${PS4GPU_BREW_PREFIX})
-if(PS4GPU_IOS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(DEPS_INCLUDE ${PS4GPU_DEPS_PREFIX}/include)
+    find_program(GLSLANG_COMPILER NAMES glslangValidator glslang HINTS ${PS4GPU_DEPS_PREFIX}/bin REQUIRED)
+    find_library(FMT_LIBRARY NAMES fmt REQUIRED)
+    foreach(lib xxhash absl_raw_hash_set absl_hash)
+        find_library(${lib}_LIBRARY NAMES ${lib} REQUIRED)
+        list(APPEND HASH_LIBRARIES ${${lib}_LIBRARY})
+    endforeach()
+    find_library(SDL_LIBRARY NAMES SDL3 libSDL3.so.0 REQUIRED)
+    find_path(SDL_INCLUDE SDL3/SDL.h REQUIRED)
+elseif(PS4GPU_IOS)
     # Static iOS libraries are linked into ps4_app by tools/ios_build.py, not here.
     set(DEPS_INCLUDE ${PS4GPU_DEPS_PREFIX}/include)
     set(FMT_LIBRARY "")
@@ -89,7 +104,9 @@ target_compile_definitions(ps4gpu_recompiler PUBLIC BOOST_ASIO_STANDALONE)
 target_link_libraries(ps4gpu_recompiler PUBLIC sirit ${FMT_LIBRARY})
 
 # --- host shaders (glslangValidator from Homebrew; shadPS4 pins glslang ba16404) ---
-set(GLSLANG_COMPILER ${BREW}/bin/glslangValidator)
+if(APPLE)
+    set(GLSLANG_COMPILER ${BREW}/bin/glslangValidator)
+endif()
 add_subdirectory(${SRC}/video_core/host_shaders ${CMAKE_BINARY_DIR}/host_shaders)
 
 # --- video_core (no ImGui or shadPS4 presenter; ps4gpu/presenter.cpp presents; FSR 1 is used by
@@ -111,7 +128,9 @@ add_library(ps4gpu_video STATIC ${VC_SOURCES} ${VC_COMMON})
 add_dependencies(ps4gpu_video host_shaders)
 target_include_directories(ps4gpu_video PUBLIC ${HOST_SHADERS_INCLUDE}
     ${PS4GPU_VMA_DIR}/include ${PS4GPU_HALF_DIR}/include ${EXT}/renderdoc ${EXT}/stb)
-target_compile_definitions(ps4gpu_video PUBLIC VK_USE_PLATFORM_METAL_EXT)
+if(APPLE)
+    target_compile_definitions(ps4gpu_video PUBLIC VK_USE_PLATFORM_METAL_EXT)
+endif()
 target_link_libraries(ps4gpu_video PUBLIC ps4gpu_recompiler ${HASH_LIBRARIES})
 
 # --- Dear ImGui (settings menu): core, shadPS4's Vulkan renderer, embedded NotoSans (OFL-1.1) ---
@@ -167,7 +186,23 @@ add_dependencies(ps4gpu ps4gpu_shaders)
 target_include_directories(ps4gpu PRIVATE ${PS4GPU_SHADER_DIR})
 target_link_libraries(ps4gpu PUBLIC ps4gpu_video ps4gpu_imgui)
 
-if(PS4GPU_IOS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_include_directories(ps4gpu PRIVATE ${SDL_INCLUDE})
+    target_link_libraries(ps4gpu PUBLIC ${SDL_LIBRARY})
+    add_executable(ps4gpu_seam_test ${GPU}/tools/ps4gpu_seam_test.cpp ${GPU}/../linux/guest_memory.c)
+    # The generated game uses a C link rule. Keep its complete GPU link line here,
+    # alongside the dependencies used by the standalone seam test.
+    set(link_flags "")
+    foreach(target ps4gpu ps4gpu_imgui ps4gpu_video ps4gpu_recompiler sirit)
+        string(APPEND link_flags "\"$<TARGET_FILE:${target}>\"\n")
+    endforeach()
+    foreach(lib ${FMT_LIBRARY} ${HASH_LIBRARIES} ${SDL_LIBRARY})
+        string(APPEND link_flags "\"${lib}\"\n")
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/link.rsp" CONTENT "${link_flags}-lstdc++ -lm -ldl -pthread\n")
+    target_link_libraries(ps4gpu_seam_test PRIVATE ps4gpu)
+    return()
+elseif(PS4GPU_IOS)
     return()
 endif()
 

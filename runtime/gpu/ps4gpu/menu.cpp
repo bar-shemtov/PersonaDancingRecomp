@@ -16,7 +16,9 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
 #include <TargetConditionals.h>
+#endif
 
 #include <imgui.h>
 #include <imgui_internal.h> // SetKeyOwner: left/right step the render-resolution slider
@@ -710,7 +712,7 @@ void DrawDisplayTab(HostCopy& host) {
     FocusFirstItem();
     EnvNote(host, PS4GPU_MENU_ENV_SHOW_FPS_COUNTER);
 
-#if !TARGET_OS_IPHONE
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
     // iOS: the host never enables Apple's Metal HUD (it can lock up the GPU; decision 0009), so the
     // checkbox is left out there instead of doing nothing.
     bool hud = next.metal_hud != 0;

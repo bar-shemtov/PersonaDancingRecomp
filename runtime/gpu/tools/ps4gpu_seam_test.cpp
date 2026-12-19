@@ -32,6 +32,11 @@
 
 #include "core/signals.h"
 #include "ps4gpu.h"
+#if defined(__linux__)
+extern "C" {
+#include "../../linux/guest_memory.h"
+}
+#endif
 
 namespace {
 
@@ -43,6 +48,9 @@ constexpr uint32_t kRingDw = 256;
 constexpr uint32_t kNopPrepareFlip = 0x68750777u, kNopPrepareFlipIntLabel = 0x68750781u;
 
 uint8_t* g_guest = nullptr;
+#if defined(__linux__)
+LinuxGuestMemory g_window{};
+#endif
 int g_failures = 0;
 
 void Check(bool ok, const char* what) {
@@ -158,6 +166,13 @@ bool TestFaultHandler(void*, void* guest_fault_address) {
 }
 
 void SetupWindow() {
+#if defined(__linux__)
+    if (linux_guest_create(&g_window, kWindow)) {
+        std::perror("linux_guest_create");
+        std::exit(2);
+    }
+    g_guest = g_window.cpu;
+#else
     void* p = mmap(nullptr, kWindow, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_NORESERVE,
                    -1, 0);
     if (p == MAP_FAILED) {
@@ -165,13 +180,18 @@ void SetupWindow() {
         std::exit(2);
     }
     g_guest = static_cast<uint8_t*>(p);
+#endif
 }
 
 int InitGpu() {
+#if defined(__linux__)
+    uint8_t* backing = g_window.backing;
+#else
     uint8_t* backing = nullptr;
     if (ps4gpu_create_backing_view(g_guest, kWindow, &backing) != 0) {
         return -1;
     }
+#endif
     Ps4GpuConfig cfg{};
     cfg.guest_base = g_guest;
     cfg.backing_base = backing;
@@ -573,6 +593,9 @@ int main() {
     }
 
     ps4gpu_shutdown();
+#if defined(__linux__)
+    Check(linux_guest_destroy(&g_window) == 0, "release both guest memory views");
+#endif
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "ALL PASSED", g_failures);
     return g_failures ? 1 : 0;
 }

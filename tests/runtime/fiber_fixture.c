@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include "ps4_fiber.h"
+#if defined(__linux__) && defined(__x86_64__)
+#include "guest_memory.h"
+#define LINUX_FIBER_FIXTURE 1
+#endif
 #include <assert.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -95,11 +102,12 @@ static void callback_a(GuestContext *ctx) {
     nested_a(ctx);
     abort();
 }
+#if defined(__aarch64__) || defined(LINUX_FIBER_FIXTURE)
+uint64_t fixture_callee_saved(void (*function)(void *), void *argument, uint64_t seed);
 #if defined(__aarch64__)
 // uint64_t fixture_callee_saved(void (*function)(void *), void *argument, uint64_t seed):
 // loads seed+1..seed+18 into x19-x28 and d8-d15, calls function(argument) and
 // returns how many of the eighteen registers no longer hold their value.
-uint64_t fixture_callee_saved(void (*function)(void *), void *argument, uint64_t seed);
 #define FIXTURE_STR2(x) #x
 #define FIXTURE_STR(x) FIXTURE_STR2(x)
 #define FIXTURE_SYM FIXTURE_STR(__USER_LABEL_PREFIX__) "fixture_callee_saved"
@@ -226,13 +234,22 @@ __asm__(
     "    ldp x29, x30, [sp, #0]\n"
     "    add sp, sp, #176\n"
     "    ret\n");
-static unsigned host_faults;
+#endif
+static volatile sig_atomic_t host_faults;
 static uint8_t *host_fault_page;
-static uintptr_t host_fault_sp;
+static volatile uintptr_t host_fault_sp;
 static bool on_thread_stack(uintptr_t address) {
 #ifdef __APPLE__
     uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
     return address <= top && address > top - pthread_get_stacksize_np(pthread_self());
+#elif defined(LINUX_FIBER_FIXTURE)
+    pthread_attr_t attr;
+    void *base;
+    size_t size;
+    assert(!pthread_getattr_np(pthread_self(), &attr));
+    assert(!pthread_attr_getstack(&attr, &base, &size));
+    assert(!pthread_attr_destroy(&attr));
+    return address >= (uintptr_t)base && address - (uintptr_t)base < size;
 #else
     (void)address;
     return false;
@@ -269,7 +286,7 @@ static uint64_t host_depth(unsigned depth) {
     return frame[0] + below;
 }
 // Host-side contract of the continuation switch: own host stack, 16-byte
-// alignment, every AAPCS64 callee-saved register, longjmp inside a fiber, a
+// alignment, host callee-saved registers, longjmp inside a fiber, a
 // fault handled on the fiber stack and one MiB of usable host stack.
 static void callback_host_a(GuestContext *ctx) {
     volatile char marker = 0;
@@ -354,9 +371,6 @@ static void *migrate(void *opaque) {
 static int fixture(int argc, char **argv, GuestContext *ctx) {
     assert(argc == 2);
     mode = argv[1];
-    ctx->mem_size = 0x100000;
-    ctx->mem_base = calloc(1, ctx->mem_size);
-    assert(ctx->mem_base);
     ctx->rsp = 0xf0000; ctx->rbp = 0xfeed; ctx->r12 = 0xdddd;
     ctx->thread_id = 123; ctx->fs_base = 0x8000;
     g_current_ctx = ctx;
@@ -365,7 +379,7 @@ static int fixture(int argc, char **argv, GuestContext *ctx) {
     g_dispatch_l1[0] = level2; level2[0] = level3;
     level3[0x1000] = callback_a; level3[0x1100] = callback_b;
     if (!strcmp(mode, "host")) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(LINUX_FIBER_FIXTURE)
         volatile char marker = 0;
         assert(on_thread_stack((uintptr_t)&marker));
         level3[0x1300] = callback_host_a; level3[0x1400] = callback_host_b;
@@ -383,8 +397,7 @@ static int fixture(int argc, char **argv, GuestContext *ctx) {
         assert(on_thread_stack((uintptr_t)&marker));
         ctx->rdi = 0x2000; ok(ctx, shim_sceFiberFinalize);
         ctx->rdi = 0x2100; ok(ctx, shim_sceFiberFinalize);
-        free(ctx->mem_base);
-        puts("PASS host continuation: own stack, alignment, callee-saved x19-x28/d8-d15, longjmp, fault on fiber stack, 1 MiB depth");
+        puts("PASS host continuation: own stack, alignment, callee-saved registers, longjmp, fault on fiber stack, 1 MiB depth");
         return 0;
 #else
         puts("SKIP host continuation case: not an AArch64 host");
@@ -453,11 +466,25 @@ static int fixture(int argc, char **argv, GuestContext *ctx) {
     ctx->rdi = 0x2000; invoke(ctx, shim_sceFiberRun); assert(ctx->rax == 0x80590006u);
     invoke(ctx, shim_sceFiberFinalize); assert(ctx->rax == 0x80590006u);
     ctx->rdi = 0x2100; ok(ctx, shim_sceFiberFinalize);
-    free(ctx->mem_base);
     puts("PASS callback/yield/resume/switch: native frames, guest registers/stack/memory, thread TLS and lock ownership");
     return 0;
 }
 int main(int argc, char **argv) {
-    GuestContext ctx = {0};
-    return fixture(argc, argv, &ctx);
+    GuestContext ctx = {.mem_size = 0x100000};
+#ifdef LINUX_FIBER_FIXTURE
+    LinuxGuestMemory memory = {0};
+    assert(!linux_guest_create(&memory, ctx.mem_size));
+    ctx.mem_base = memory.cpu;
+#else
+    ctx.mem_base = calloc(1, ctx.mem_size);
+    assert(ctx.mem_base);
+#endif
+    int result = fixture(argc, argv, &ctx);
+#ifdef LINUX_FIBER_FIXTURE
+    assert(!memcmp(memory.cpu, memory.backing, memory.size));
+    assert(!linux_guest_destroy(&memory));
+#else
+    free(ctx.mem_base);
+#endif
+    return result;
 }

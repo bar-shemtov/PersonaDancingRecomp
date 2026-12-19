@@ -1,0 +1,74 @@
+"""Wire the Linux game services into the CPU translator's Ninja graph.
+
+Expects these ignored local inputs under build/linux: gpu (the runtime/gpu CMake build
+and its extracted dependency sysroot), sdl (SDL3 headers), and codecs (pinned libatrac9
+and minimp3 checkouts plus FFmpeg headers). The executable links the system SDL3,
+FFmpeg, FreeType and OpenSSL libraries.
+"""
+import io
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+
+import bootstrap
+
+ROOT = Path(__file__).resolve().parents[1]
+
+SERVICES = """
+modules/libSceNet/ps4_net modules/libSceNetCtl/ps4_netctl
+modules/libSceVideodec/ps4_videodec modules/libSceVideodec/ps4_videodec_h264
+modules/libSceVideoOut/ps4_videoout modules/libSceGnmDriver/ps4_gnmdriver
+modules/libSceGnmDriver/ps4_gpu_shadps4 linux/linux_host linux/pad linux/dialogs linux/audio
+core/ps4_host_pause core/ps4_input_map
+kernel/syscalls/ps4_syscalls
+modules/libkernel/ps4_kernel_sys modules/libkernel/ps4_ulobjmgr
+modules/libScePosix/ps4_posix
+modules/libSceAppContent/ps4_app_content modules/libSceAudioIn/ps4_audioin
+modules/libSceAudioOut/ps4_audioout modules/libSceAjm/ps4_ajm
+modules/libSceFreeType/ps4_freetype modules/libSceHttp/ps4_http
+modules/libSceIme/ps4_ime modules/libSceJson2/ps4_json2
+modules/libSceNp/ps4_np modules/libSceNpTrophy/ps4_trophy
+modules/libScePlayGo/ps4_playgo modules/libSceRandom/ps4_random
+modules/libSceRtc/ps4_rtc modules/libSceSaveData/ps4_savedata
+modules/libSceScreenShot/ps4_screenshot modules/libSceSharePlay/ps4_shareplay
+modules/libSceSsl/ps4_ssl modules/libSceSystemService/ps4_system_service
+modules/libSceUserService/ps4_user_service modules/libSceVideoRecording/ps4_video_recording
+""".split()
+
+
+def configure(out, graph):
+    gpu = ROOT / "build/linux/gpu/cmake"
+    if not (gpu / "link.rsp").is_file():
+        raise ValueError(f"Configure the Linux GPU library first (missing {gpu / 'link.rsp'})")
+    # Keep the GPU library current with runtime/gpu before linking against it.
+    subprocess.run(["ninja", "-C", gpu, "ps4gpu"], check=True)
+    sources = ["runtime/" + source + ".c" for source in SERVICES]
+    for name, _, pin in bootstrap.PS4RECOMP_3RDPARTY[:2]:
+        repo = ROOT / "build/linux/codecs" / name
+        if bootstrap.git_head(repo) != pin:
+            raise ValueError(f"Missing {name} at {pin} under {repo}")
+        folder = out / name
+        if not folder.exists():
+            folder.mkdir()
+            files = ["C/src"] if name == "libatrac9" else ["minimp3.h"]
+            data = subprocess.check_output(["git", "-C", repo, "archive", pin, *files])
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                archive.extractall(folder, filter="data")
+    sources += sorted(str(p.relative_to(out)) for p in (out / "libatrac9/C/src").glob("*.c"))
+    include = sorted(str(p.relative_to(out)) for p in (out / "runtime").rglob("*") if p.is_dir())
+    flags = " ".join("-I" + d for d in include) + " -Ilibatrac9/C/src -Iminimp3 -I/usr/include/freetype2"
+    for name in ("linux_host.h","linux_host.c","pad.c","dialogs.c","audio.c"):
+        shutil.copy2(ROOT / "runtime/linux" / name, out / "runtime/linux" / name)
+    for prefix, dst in ((ROOT / "build/linux/sdl/usr/include", "sdl"),
+                        (ROOT / "runtime/gpu/ps4gpu", "gpu"),
+                        (ROOT / "build/linux/gpu", "gpu-build")):
+        if not (out / dst).is_symlink():
+            (out / dst).symlink_to(prefix, target_is_directory=True)
+    flags += " -Igpu-build/../codecs/usr/include/ffmpeg -Isdl -Igpu -DPS4_LINUX_GAME -DPS4_GPU_BACKEND_SHADPS4=1"
+    link = "-l:libavcodec.so.62 -l:libavutil.so.60 -lfreetype @gpu-build/cmake/link.rsp -Wl,--disable-new-dtags,-rpath,'$$ORIGIN/gpu-build/sysroot/usr/lib64'"
+    graph = graph.replace("build main.c.o: cc main.c\n", f"build main.c.o: cc main.c\n  cflags = $cflags {flags}\n")
+    edges = "".join(f"build {src}.o: cc {src}\n  cflags = $cflags {flags}\n" for src in sources)
+    objects = " ".join(src + ".o" for src in sources)
+    graph = graph.replace("build ps4_app: link ", edges + "build ps4_app: link " + objects + " ")
+    (out / "build.ninja").write_text(graph.replace("-lcrypto -o", f"-lcrypto {link} -o"))

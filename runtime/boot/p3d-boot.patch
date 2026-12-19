@@ -9,7 +9,7 @@ License: GPL-2.0 (PS4Recomp's LICENSE; most patched files carry no "or later" gr
   GPL-2.0-only and so compatible with it.
 
 diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
-index 10fb45a..ed897a9 100644
+index 10fb45a..36a0dd2 100644
 --- a/pkg/cli/cli.go
 +++ b/pkg/cli/cli.go
 @@ -3,6 +3,8 @@ package cli
@@ -21,49 +21,107 @@ index 10fb45a..ed897a9 100644
  	"errors"
  	"flag"
  	"fmt"
-@@ -38,6 +40,7 @@ type Config struct {
+@@ -38,6 +40,9 @@ type Config struct {
  	AppDir        string
  	CopyResources bool
  	Asan          bool
 +	HooksPath     string
++	CheckHooks    string
++	LinuxCPU      string
  }
  
  const banner = `
-@@ -64,6 +67,7 @@ Options:
+@@ -53,6 +58,7 @@ Usage:
+ Options:
+   -o, -out <dir>          Output directory for generated C code and binaries (default: "build")
+   -e, -elf <file>         Path to input PS4 ELF binary
++  -linux-cpu <dir>        Emit a Linux x86-64 CPU-only Ninja build using runtime/linux (requires -compile=false)
+   -c, -compile            Compile generated C code to native ARM64 binary with clang (default: true)
+   -j, -jobs <num>         Number of parallel clang workers (default: NumCPU)
+   -O, -opt <level>        Clang optimization level (0, 1, 2, 3, s, z) (default: "2")
+@@ -64,6 +70,8 @@ Options:
        -app-dir <dir>      Host directory mapping to /app0 for game assets (auto-detected if omitted)
        -copy-resources     Copy all game assets/resources into macOS .app bundle Resources/ (default: false)
        -asan               Compile with AddressSanitizer and LeakSanitizer (default: false)
++      -check-hooks <file> Verify profile sites without inserting host UI calls (Linux CPU only)
 +      -hooks <file>       Executable-profile instruction hooks (JSON; checked against the ELF SHA-256)
    -h, -help               Show this help message
  `
  
-@@ -78,6 +82,7 @@ func normalizeArgs(args []string) ([]string, []string) {
+@@ -71,6 +79,7 @@ func normalizeArgs(args []string) ([]string, []string) {
+ 	var flags []string
+ 	var positional []string
+ 	valueFlags := map[string]bool{
++		"-linux-cpu": true, "--linux-cpu": true,
+ 		"-o": true, "-out": true, "--out": true,
+ 		"-e": true, "-elf": true, "--elf": true,
+ 		"-t": true, "-timeout": true, "--timeout": true,
+@@ -78,6 +87,8 @@ func normalizeArgs(args []string) ([]string, []string) {
  		"-O": true, "-opt": true, "--opt": true,
  		"-k": true, "-chunk-size": true, "--chunk-size": true,
  		"-app-dir": true, "--app-dir": true,
++		"-check-hooks": true, "--check-hooks": true,
 +		"-hooks": true, "--hooks": true,
  	}
  
  	for i := 0; i < len(args); i++ {
-@@ -135,6 +140,7 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -117,6 +128,7 @@ func ParseArgs(args []string) (*Config, error) {
+ 	fs.StringVar(&cfg.ElfPath, "e", "", "Path to input PS4 ELF binary (short)")
+ 	fs.StringVar(&cfg.OutDir, "out", cfg.OutDir, "Output directory for recompiled C code and binaries")
+ 	fs.StringVar(&cfg.OutDir, "o", cfg.OutDir, "Output directory (short)")
++	fs.StringVar(&cfg.LinuxCPU, "linux-cpu", "", "Linux guest memory source directory")
+ 	fs.BoolVar(&cfg.Compile, "compile", cfg.Compile, "Compile generated C code to native ARM64 binary with clang")
+ 	fs.BoolVar(&cfg.Compile, "c", cfg.Compile, "Compile generated C code (short)")
+ 	fs.BoolVar(&cfg.Run, "run", cfg.Run, "Run the compiled binary after successful compilation")
+@@ -135,6 +147,8 @@ func ParseArgs(args []string) (*Config, error) {
  	fs.BoolVar(&cfg.CopyResources, "copy-resources", false, "Copy all game assets/resources into macOS .app bundle Resources/")
  	fs.BoolVar(&cfg.CopyResources, "bundle-resources", false, "Copy all game assets/resources into macOS .app bundle Resources/ (alias)")
  	fs.BoolVar(&cfg.Asan, "asan", false, "Compile with AddressSanitizer and LeakSanitizer")
++	fs.StringVar(&cfg.CheckHooks, "check-hooks", "", "Verify profile sites only (Linux CPU)")
 +	fs.StringVar(&cfg.HooksPath, "hooks", "", "Executable-profile instruction hooks (JSON)")
  	fs.BoolVar(&cfg.Verbose, "verbose", cfg.Verbose, "Verbose logging")
  	fs.BoolVar(&cfg.Verbose, "v", cfg.Verbose, "Verbose logging (short)")
  	fs.BoolVar(&help, "help", false, "Show help message")
-@@ -376,11 +382,30 @@ func Execute(args []string) error {
+@@ -169,6 +183,22 @@ func ParseArgs(args []string) (*Config, error) {
+ 		return nil, fmt.Errorf("no input PS4 ELF binary specified\n%s", usageText)
+ 	}
+ 
++	if cfg.CheckHooks != "" && cfg.LinuxCPU == "" {
++		return nil, fmt.Errorf("-check-hooks requires -linux-cpu")
++	}
++	if cfg.LinuxCPU != "" {
++		if cfg.HooksPath != "" {
++			return nil, fmt.Errorf("Linux CPU builds cannot link host UI hooks. Use -check-hooks to verify sites only")
++		}
++		if cfg.Compile || cfg.Run || cfg.Asan || cfg.CopyResources {
++			return nil, fmt.Errorf("-linux-cpu requires -compile=false and does not support -run, -asan or -copy-resources")
++		}
++		switch cfg.OptLevel {
++		case "0", "1", "2", "3", "s":
++		default:
++			return nil, fmt.Errorf("unsupported Linux optimization level %q", cfg.OptLevel)
++		}
++	}
+ 	// Auto-detect AppDir (directory containing game files/assets if omitted)
+ 	if cfg.AppDir == "" && cfg.ElfPath != "" {
+ 		elfDir := filepath.Dir(cfg.ElfPath)
+@@ -376,11 +406,40 @@ func Execute(args []string) error {
  	em.ChunkSize = cfg.ChunkSize
  	em.Funcs = funcs
  	em.HLE = hle
-+	if cfg.HooksPath != "" {
++	profile := cfg.HooksPath
++	if cfg.CheckHooks != "" {
++		profile = cfg.CheckHooks
++		em.VerifyHooksOnly = true
++		fmt.Println("Linux CPU: checking profile instructions without inserting host UI calls")
++	}
++	if profile != "" {
 +		elfBytes, err := os.ReadFile(cfg.ElfPath)
 +		if err != nil {
 +			return fmt.Errorf("instruction hooks: %w", err)
 +		}
 +		sum := sha256.Sum256(elfBytes)
-+		hooks, err := emitter.LoadInstructionHooks(cfg.HooksPath, hex.EncodeToString(sum[:]))
++		hooks, err := emitter.LoadInstructionHooks(profile, hex.EncodeToString(sum[:]))
 +		if err != nil {
 +			return fmt.Errorf("instruction hooks: %w", err)
 +		}
@@ -78,13 +136,27 @@ index 10fb45a..ed897a9 100644
 +		return err
 +	}
 +	for _, h := range em.Hooks {
++		if em.VerifyHooksOnly {
++			fmt.Printf("             Verified site %s at 0x%x (%s), %d matches\n", h.Function, h.Address, h.Expect, h.Emitted)
++			continue
++		}
 +		fmt.Printf("             Instruction hook %s before 0x%x (%s), %d cop%s\n", h.Function, h.Address, h.Expect,
 +			h.Emitted, map[bool]string{true: "y", false: "ies"}[h.Emitted == 1])
 +	}
  	hlePath := filepath.Join(cfg.OutDir, "hle_report.txt")
  	if err := hle.WriteFile(hlePath); err != nil {
  		return fmt.Errorf("failed to write HLE report: %w", err)
-@@ -517,7 +542,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+@@ -388,6 +447,9 @@ func Execute(args []string) error {
+ 	fmt.Print(hle.SyscallSummary())
+ 	fmt.Printf("             Wrote %s\n", hlePath)
+ 
++	if cfg.LinuxCPU != "" {
++		return emitLinuxCPU(cfg, cFiles)
++	}
+ 	if cfg.AppDir != "" {
+ 		srcAssets := filepath.Join(cfg.AppDir, "assets")
+ 		dstAssets := filepath.Join(cfg.OutDir, "assets")
+@@ -517,7 +579,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	if runtime.GOOS == "darwin" {
  		ldflags = append(ldflags, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -94,7 +166,7 @@ index 10fb45a..ed897a9 100644
  	} else {
  		ldflags = append(ldflags, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -707,7 +733,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
+@@ -707,7 +770,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
  	}
  	if runtime.GOOS == "darwin" {
  		linkArgs = append(linkArgs, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -104,6 +176,117 @@ index 10fb45a..ed897a9 100644
  	} else {
  		linkArgs = append(linkArgs, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
+@@ -1184,4 +1248,3 @@ func findMinimp3() string {
+ 	}
+ 	return ""
+ }
+-
+diff --git a/pkg/cli/linux_cpu.go b/pkg/cli/linux_cpu.go
+new file mode 100644
+index 0000000..ec5032d
+--- /dev/null
++++ b/pkg/cli/linux_cpu.go
+@@ -0,0 +1,100 @@
++// SPDX-License-Identifier: GPL-2.0-only
++package cli
++
++import (
++	"crypto/sha256"
++	"fmt"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++)
++
++// Select the CPU runtime explicitly. Unavailable imports keep the generated
++// weak shims that identify the missing service and abort on first use.
++var linuxSources = []string{
++	"runtime/linux/guest_memory.c",
++	"runtime/core/recomp_runtime.c",
++	"runtime/core/ps4_address_layout.c",
++	"runtime/core/ps4_sfo.c",
++	"runtime/core/ps4_config.c",
++	"runtime/core/ps4_addcont.c",
++	"runtime/kernel/aio/ps4_aio.c",
++	"runtime/kernel/equeue/ps4_equeue.c",
++	"runtime/kernel/memory/ps4_direct_mem.c",
++	"runtime/kernel/sync/ps4_sync.c",
++	"runtime/kernel/sync/ps4_event_flag.c",
++	"runtime/kernel/sync/ps4_semaphore.c",
++	"runtime/kernel/threading/ps4_threading.c",
++	"runtime/kernel/vfs/ps4_vfs.c",
++	"runtime/modules/libkernel/ps4_sysmodule.c",
++	"runtime/modules/libSceFiber/ps4_fiber.c",
++}
++
++func emitLinuxCPU(cfg *Config, generated []string) error {
++	dst := filepath.Join(cfg.OutDir, "runtime", "linux")
++	if err := os.MkdirAll(dst, 0755); err != nil {
++		return err
++	}
++	for _, name := range []string{"guest_memory.c", "guest_memory.h"} {
++		if err := copyFile(filepath.Join(cfg.LinuxCPU, name), filepath.Join(dst, name)); err != nil {
++			return err
++		}
++	}
++	// Bind this executable to the image emitted alongside its translated code.
++	image, err := os.Open(filepath.Join(cfg.OutDir, "guest_image.bin"))
++	if err != nil {
++		return err
++	}
++	defer image.Close()
++	digest := sha256.New()
++	size, err := io.Copy(digest, image)
++	if err != nil {
++		return err
++	}
++	var header strings.Builder
++	fmt.Fprintf(&header, "static const size_t linux_image_size = %dULL;\n", size)
++	header.WriteString("static const unsigned char linux_image_sha256[32] = {")
++	for _, v := range digest.Sum(nil) {
++		fmt.Fprintf(&header, "0x%02x,", v)
++	}
++	header.WriteString("};\n")
++	if err := os.WriteFile(filepath.Join(dst, "linux_image.h"), []byte(header.String()), 0644); err != nil {
++		return err
++	}
++
++	var graph strings.Builder
++	fmt.Fprintf(&graph, "cflags = -O%s -std=gnu11 -mcx16 -D_GNU_SOURCE -DPS4_LINUX_CPU -pthread -fno-strict-aliasing -ffp-contract=off -ffunction-sections -fdata-sections -I.", cfg.OptLevel)
++	seen := map[string]bool{}
++	for _, src := range linuxSources {
++		dir := filepath.Dir(src)
++		if !seen[dir] {
++			fmt.Fprintf(&graph, " -I%s", dir)
++			seen[dir] = true
++		}
++	}
++	graph.WriteString(`
++rule cc
++  command = $${CC:-cc} $cflags -MMD -MF $out.d -c $in -o $out
++  depfile = $out.d
++  deps = gcc
++  description = CC $in
++rule link
++  command = $${CC:-cc} -Wl,--gc-sections -pthread $in -lm -lcrypto -o $out
++  description = LINK $out
++`)
++	var objs []string
++	add := func(src string) {
++		obj := src + ".o"
++		fmt.Fprintf(&graph, "build %s: cc %s\n", obj, src)
++		objs = append(objs, obj)
++	}
++	for _, file := range generated {
++		add(filepath.Base(file))
++	}
++	for _, src := range linuxSources {
++		add(src)
++	}
++	fmt.Fprintf(&graph, "build ps4_app: link %s\ndefault ps4_app\n", strings.Join(objs, " "))
++	return os.WriteFile(filepath.Join(cfg.OutDir, "build.ninja"), []byte(graph.String()), 0644)
++}
 diff --git a/pkg/disasm/cfg.go b/pkg/disasm/cfg.go
 index 6bdb2fd..4ec3e6f 100644
 --- a/pkg/disasm/cfg.go
@@ -2539,23 +2722,28 @@ index fe23366..3525d3c 100644
  }
 -
 diff --git a/pkg/emitter/c_emitter.go b/pkg/emitter/c_emitter.go
-index 9d7028b..442052f 100644
+index 9d7028b..9cb5e1c 100644
 --- a/pkg/emitter/c_emitter.go
 +++ b/pkg/emitter/c_emitter.go
-@@ -44,8 +44,10 @@ type CEmitter struct {
+@@ -44,10 +44,13 @@ type CEmitter struct {
  	ChunkSize int
  	// Funcs is an optional compact index of reachable functions. When set,
  	// emission re-disassembles each address instead of requiring d.Functions.
 -	Funcs    []disasm.ReachableFunc
 -	HLE      *HLEReport
+-	linesBuf     []string
+-	knownFuncSet map[uint64]bool
 +	Funcs []disasm.ReachableFunc
 +	HLE   *HLEReport
 +	// Hooks are executable-profile instruction hooks (hooks.go), keyed by guest address.
-+	Hooks        map[uint64]*InstructionHook
- 	linesBuf     []string
- 	knownFuncSet map[uint64]bool
++	Hooks           map[uint64]*InstructionHook
++	VerifyHooksOnly bool // Verify original guest instructions without inserting host calls.
++	linesBuf        []string
++	knownFuncSet    map[uint64]bool
  }
-@@ -592,6 +594,16 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+ 
+ // NewCEmitter creates a new C emitter.
+@@ -592,6 +595,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
  		}
  		for _, inst := range block.Insts {
  			nextPC := inst.Address + uint64(inst.Inst.Len)
@@ -2563,6 +2751,9 @@ index 9d7028b..442052f 100644
 +				line, err := hookLine(hook, inst.Inst, inst.Address)
 +				if err != nil {
 +					return err
++				}
++				if e.VerifyHooksOnly {
++					line = fmt.Sprintf("    /* Verified profile site 0x%x */", inst.Address)
 +				}
 +				if _, err := w.WriteString(line + "\n"); err != nil {
 +					return err
@@ -2572,12 +2763,14 @@ index 9d7028b..442052f 100644
  			lines, err := e.lifter.LiftInstructionToBuf(inst, nextPC, fn, e.linesBuf[:0])
  			if err != nil {
  				if _, err := fmt.Fprintf(w, "    /* 0x%x: %s [UNSUPPORTED: %v] */\n", inst.Address, inst.Inst.String(), err); err != nil {
-@@ -923,10 +935,13 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
+@@ -923,10 +939,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
  
  	content := fmt.Sprintf(`#include "recomp_runtime.h"
  #include "ps4_vfs.h"
 +#ifdef __APPLE__
 +#include "ps4_macos_host.h"
++#elif defined(PS4_LINUX_GAME)
++#include "linux_host.h"
 +#endif
  
  extern void recomp_init_dispatch_table(void);
@@ -2587,7 +2780,7 @@ index 9d7028b..442052f 100644
      setvbuf(stdout, NULL, _IONBF, 0);
      setvbuf(stderr, NULL, _IONBF, 0);
      printf("[ps4-recomp] Initializing runtime...\n");
-@@ -966,6 +981,14 @@ int main(int argc, char **argv) {
+@@ -966,6 +987,16 @@ int main(int argc, char **argv) {
      recomp_free_runtime(ctx);
      return 0;
  }
@@ -2595,6 +2788,8 @@ index 9d7028b..442052f 100644
 +int main(int argc, char **argv) {
 +#ifdef __APPLE__
 +    return ps4_macos_host_run(argc, argv, ps4_guest_main);
++#elif defined(PS4_LINUX_GAME)
++    return linux_host_run(argc, argv, ps4_guest_main);
 +#else
 +    return ps4_guest_main(argc, argv);
 +#endif
@@ -5952,16 +6147,18 @@ index 0000000..3992015
 +#endif // PS4_ADDCONT_H
 diff --git a/pkg/runtime/core/ps4_address_layout.c b/pkg/runtime/core/ps4_address_layout.c
 new file mode 100644
-index 0000000..efc15a8
+index 0000000..886082e
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_address_layout.c
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,213 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Guest address-space layouts and the development address-space budget (ps4_address_layout.h).
 +#include "ps4_address_layout.h"
 +
 +#include <errno.h>
++#ifndef PS4_LINUX_CPU
 +#include <mach/mach.h>
++#endif
 +#include <pthread.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -5988,6 +6185,19 @@ index 0000000..efc15a8
 +const size_t ps4_address_layout_count = sizeof(ps4_address_layouts) / sizeof(ps4_address_layouts[0]);
 +
 +uint64_t ps4_address_space_in_use(void) {
++#ifdef PS4_LINUX_CPU
++    // The first statm field counts virtual pages, including both views and guards.
++    FILE *statm = fopen("/proc/self/statm", "r");
++    unsigned long long pages;
++    long page_size = sysconf(_SC_PAGESIZE);
++    if (!statm || fscanf(statm, "%llu", &pages) != 1 || page_size <= 0 ||
++        pages > UINT64_MAX / page_size) {
++        fprintf(stderr, "Cannot measure virtual address space via /proc/self/statm\n");
++        abort();
++    }
++    fclose(statm);
++    return pages * page_size;
++#else
 +    // vm_region_recurse_64 (mach/vm_map.h): <mach/mach_vm.h> is unavailable in the iOS SDK; on 64-bit
 +    // hosts vm_address_t and vm_size_t are 64-bit, so this walks the whole map.
 +    uint64_t total = 0;
@@ -6005,6 +6215,7 @@ index 0000000..efc15a8
 +        address += size;
 +    }
 +    return total;
++#endif
 +}
 +
 +static uint64_t parse_gib(const char *text, const char **end) {
@@ -6233,10 +6444,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..317001b
+index 0000000..945b55b
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1011 @@
+@@ -0,0 +1,1025 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -6846,7 +7057,8 @@ index 0000000..317001b
 +    append(buf, buf_size, &used,
 +           "\n"
 +           "[saves]\n"
-+           "# Save-data root: the game's saves are kept under it. \"\" = ~/Library/Application Support/PS4Recomp/saves.\n"
++           "# Save-data root: the game's saves are kept under it. \"\" = saves in the per-user PS4Recomp folder\n"
++           "# (macOS ~/Library/Application Support/PS4Recomp, Linux ~/.local/share/PS4Recomp).\n"
 +           "# Applies at next launch; existing saves are not moved. Relative paths are relative to this file.\n"
 +           "# PS4_SAVEDATA_DIR overrides this for one run.\n"
 +           "folder = ");
@@ -7087,6 +7299,22 @@ index 0000000..317001b
 +    return j > 0;
 +}
 +
++// Per-user data root. macOS: ~/Library/Application Support/PS4Recomp. Linux follows the
++// XDG base directories: $XDG_DATA_HOME/PS4Recomp (an absolute path), else ~/.local/share/PS4Recomp.
++static int data_root(Ps4GetenvFn get, char *buf, size_t size) {
++    const char *home = get ? get("HOME") : NULL;
++    int n;
++#ifdef PS4_LINUX_CPU
++    const char *xdg = get ? get("XDG_DATA_HOME") : NULL;
++    if (xdg && xdg[0] == '/') n = snprintf(buf, size, "%s/PS4Recomp", xdg);
++    else if (home && *home) n = snprintf(buf, size, "%s/.local/share/PS4Recomp", home);
++#else
++    if (home && *home) n = snprintf(buf, size, "%s/Library/Application Support/PS4Recomp", home);
++#endif
++    else n = snprintf(buf, size, "/tmp/PS4Recomp");
++    return n > 0 && (size_t)n < size ? 0 : -1;
++}
++
 +int ps4_config_default_path(char *buf, size_t size, Ps4GetenvFn get) {
 +    const char *explicit_path = get("PS4_CONFIG_PATH");
 +    if (explicit_path && *explicit_path) {
@@ -7111,12 +7339,9 @@ index 0000000..317001b
 +        fprintf(stderr, "[config] no usable TITLE_ID in param.sfo; using the 'default' settings folder\n");
 +        snprintf(title_id, sizeof(title_id), "default");
 +    }
-+    const char *home = get("HOME");
-+    int n;
-+    if (home && *home)
-+        n = snprintf(buf, size, "%s/Library/Application Support/PS4Recomp/%s/config.toml", home, title_id);
-+    else
-+        n = snprintf(buf, size, "/tmp/PS4Recomp/%s/config.toml", title_id);
++    char root[1024];
++    if (data_root(get, root, sizeof(root)) != 0) return -1;
++    int n = snprintf(buf, size, "%s/%s/config.toml", root, title_id);
 +    return n > 0 && (size_t)n < size ? 0 : -1;
 +}
 +
@@ -7188,9 +7413,9 @@ index 0000000..317001b
 +    else *source = PS4_SAVE_FOLDER_DEFAULT;
 +    if (*source == PS4_SAVE_FOLDER_DEFAULT) {
 +        // The same fallback the save module used before the setting existed.
-+        const char *home = get ? get("HOME") : NULL;
-+        n = home && *home ? snprintf(buf, size, "%s/Library/Application Support/PS4Recomp/saves", home)
-+                          : snprintf(buf, size, "/tmp/PS4Recomp/saves");
++        char root[1024];
++        if (data_root(get, root, sizeof(root)) != 0) return -1;
++        n = snprintf(buf, size, "%s/saves", root);
 +        return n > 0 && (size_t)n < size ? 0 : -1;
 +    }
 +    return resolve_folder_value(cfg, get, value, *source == PS4_SAVE_FOLDER_ENV, buf, size);
@@ -9379,10 +9604,10 @@ index 0000000..39bd5ce
 +#endif // PS4_MACH_VM_H
 diff --git a/pkg/runtime/core/ps4_process_start.h b/pkg/runtime/core/ps4_process_start.h
 new file mode 100644
-index 0000000..13b952a
+index 0000000..4a3277d
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_process_start.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,44 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Kernel start time of this process (the clock origin of PS4_PAD_SCRIPT, PS4_MOUSE_SCRIPT and the
 +// flip log; it survives an execv restart). macOS reads it with libproc as before; the iOS SDK
@@ -9390,6 +9615,15 @@ index 0000000..13b952a
 +#ifndef PS4_PROCESS_START_H
 +#define PS4_PROCESS_START_H
 +
++#ifdef PS4_LINUX_CPU
++#include <sys/stat.h>
++static inline int ps4_process_start_us(double *start_us) {
++    struct stat st;
++    if (stat("/proc/self", &st)) return 0;
++    *start_us = st.st_ctim.tv_sec * 1e6 + st.st_ctim.tv_nsec / 1e3;
++    return 1;
++}
++#else
 +#include <TargetConditionals.h>
 +#include <unistd.h>
 +#if TARGET_OS_OSX
@@ -9416,6 +9650,7 @@ index 0000000..13b952a
 +#endif
 +}
 +
++#endif
 +#endif // PS4_PROCESS_START_H
 diff --git a/pkg/runtime/core/ps4_view_area.h b/pkg/runtime/core/ps4_view_area.h
 new file mode 100644
@@ -9641,10 +9876,30 @@ index 0000000..b9b5795
 +
 +#endif
 diff --git a/pkg/runtime/core/recomp_context.h b/pkg/runtime/core/recomp_context.h
-index caf2567..92889f0 100644
+index caf2567..0a8b8d7 100644
 --- a/pkg/runtime/core/recomp_context.h
 +++ b/pkg/runtime/core/recomp_context.h
-@@ -183,6 +183,8 @@ static inline uint8_t compute_parity(uint8_t val) {
+@@ -3,6 +3,9 @@
+ #ifndef RECOMP_CONTEXT_H
+ #define RECOMP_CONTEXT_H
+ 
++#ifdef PS4_LINUX_CPU
++#include "guest_memory.h"
++#endif
+ #include <math.h>
+ #include <pthread.h>
+ #include <setjmp.h>
+@@ -89,6 +92,9 @@ typedef struct GuestContext {
+   // Guest memory mapping
+   uint8_t *mem_base;
+   size_t mem_size;
++#ifdef PS4_LINUX_CPU
++  LinuxGuestMemory linux_memory; // Owned only by the root process context.
++#endif
+   uint64_t heap_ptr;
+ 
+   // Guest virtual memory extent manager
+@@ -183,6 +189,8 @@ static inline uint8_t compute_parity(uint8_t val) {
  // 64-bit flag setters
  static inline void set_flags_add_u64(GuestContext *ctx, uint64_t a, uint64_t b,
                                       uint64_t res) {
@@ -9653,7 +9908,7 @@ index caf2567..92889f0 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
-@@ -191,6 +193,8 @@ static inline void set_flags_add_u64(GuestContext *ctx, uint64_t a, uint64_t b,
+@@ -191,6 +199,8 @@ static inline void set_flags_add_u64(GuestContext *ctx, uint64_t a, uint64_t b,
  
  static inline void set_flags_sub_u64(GuestContext *ctx, uint64_t a, uint64_t b,
                                       uint64_t res) {
@@ -9662,7 +9917,7 @@ index caf2567..92889f0 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
-@@ -198,6 +202,8 @@ static inline void set_flags_sub_u64(GuestContext *ctx, uint64_t a, uint64_t b,
+@@ -198,6 +208,8 @@ static inline void set_flags_sub_u64(GuestContext *ctx, uint64_t a, uint64_t b,
  }
  
  static inline void set_flags_logic_u64(GuestContext *ctx, uint64_t res) {
@@ -9671,7 +9926,7 @@ index caf2567..92889f0 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -206,7 +212,8 @@ static inline void set_flags_logic_u64(GuestContext *ctx, uint64_t res) {
+@@ -206,7 +218,8 @@ static inline void set_flags_logic_u64(GuestContext *ctx, uint64_t res) {
  
  static inline void set_flags_inc_u64(GuestContext *ctx, uint64_t a,
                                       uint64_t res) {
@@ -9681,7 +9936,7 @@ index caf2567..92889f0 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
    ctx->of = (res == 0x8000000000000000ULL);
-@@ -214,7 +221,8 @@ static inline void set_flags_inc_u64(GuestContext *ctx, uint64_t a,
+@@ -214,7 +227,8 @@ static inline void set_flags_inc_u64(GuestContext *ctx, uint64_t a,
  
  static inline void set_flags_dec_u64(GuestContext *ctx, uint64_t a,
                                       uint64_t res) {
@@ -9691,7 +9946,7 @@ index caf2567..92889f0 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 63) & 1;
    ctx->of = (a == 0x8000000000000000ULL);
-@@ -223,6 +231,8 @@ static inline void set_flags_dec_u64(GuestContext *ctx, uint64_t a,
+@@ -223,6 +237,8 @@ static inline void set_flags_dec_u64(GuestContext *ctx, uint64_t a,
  // 32-bit flag setters
  static inline void set_flags_add_u32(GuestContext *ctx, uint32_t a, uint32_t b,
                                       uint32_t res) {
@@ -9700,7 +9955,7 @@ index caf2567..92889f0 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
-@@ -231,6 +241,8 @@ static inline void set_flags_add_u32(GuestContext *ctx, uint32_t a, uint32_t b,
+@@ -231,6 +247,8 @@ static inline void set_flags_add_u32(GuestContext *ctx, uint32_t a, uint32_t b,
  
  static inline void set_flags_sub_u32(GuestContext *ctx, uint32_t a, uint32_t b,
                                       uint32_t res) {
@@ -9709,7 +9964,7 @@ index caf2567..92889f0 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
-@@ -238,6 +250,8 @@ static inline void set_flags_sub_u32(GuestContext *ctx, uint32_t a, uint32_t b,
+@@ -238,6 +256,8 @@ static inline void set_flags_sub_u32(GuestContext *ctx, uint32_t a, uint32_t b,
  }
  
  static inline void set_flags_logic_u32(GuestContext *ctx, uint32_t res) {
@@ -9718,7 +9973,7 @@ index caf2567..92889f0 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -246,7 +260,8 @@ static inline void set_flags_logic_u32(GuestContext *ctx, uint32_t res) {
+@@ -246,7 +266,8 @@ static inline void set_flags_logic_u32(GuestContext *ctx, uint32_t res) {
  
  static inline void set_flags_inc_u32(GuestContext *ctx, uint32_t a,
                                       uint32_t res) {
@@ -9728,7 +9983,7 @@ index caf2567..92889f0 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
    ctx->of = (res == 0x80000000U);
-@@ -254,6 +269,8 @@ static inline void set_flags_inc_u32(GuestContext *ctx, uint32_t a,
+@@ -254,6 +275,8 @@ static inline void set_flags_inc_u32(GuestContext *ctx, uint32_t a,
  
  static inline void set_flags_dec_u32(GuestContext *ctx, uint32_t a,
                                       uint32_t res) {
@@ -9737,7 +9992,7 @@ index caf2567..92889f0 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 31) & 1;
    ctx->of = (a == 0x80000000U);
-@@ -262,6 +279,8 @@ static inline void set_flags_dec_u32(GuestContext *ctx, uint32_t a,
+@@ -262,6 +285,8 @@ static inline void set_flags_dec_u32(GuestContext *ctx, uint32_t a,
  // 16-bit flag setters
  static inline void set_flags_add_u16(GuestContext *ctx, uint16_t a, uint16_t b,
                                       uint16_t res) {
@@ -9746,7 +10001,7 @@ index caf2567..92889f0 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
-@@ -270,6 +289,8 @@ static inline void set_flags_add_u16(GuestContext *ctx, uint16_t a, uint16_t b,
+@@ -270,6 +295,8 @@ static inline void set_flags_add_u16(GuestContext *ctx, uint16_t a, uint16_t b,
  
  static inline void set_flags_sub_u16(GuestContext *ctx, uint16_t a, uint16_t b,
                                       uint16_t res) {
@@ -9755,7 +10010,7 @@ index caf2567..92889f0 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
-@@ -277,6 +298,8 @@ static inline void set_flags_sub_u16(GuestContext *ctx, uint16_t a, uint16_t b,
+@@ -277,6 +304,8 @@ static inline void set_flags_sub_u16(GuestContext *ctx, uint16_t a, uint16_t b,
  }
  
  static inline void set_flags_logic_u16(GuestContext *ctx, uint16_t res) {
@@ -9764,7 +10019,7 @@ index caf2567..92889f0 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -285,7 +308,8 @@ static inline void set_flags_logic_u16(GuestContext *ctx, uint16_t res) {
+@@ -285,7 +314,8 @@ static inline void set_flags_logic_u16(GuestContext *ctx, uint16_t res) {
  
  static inline void set_flags_inc_u16(GuestContext *ctx, uint16_t a,
                                       uint16_t res) {
@@ -9774,7 +10029,7 @@ index caf2567..92889f0 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
    ctx->of = (res == 0x8000);
-@@ -293,6 +317,8 @@ static inline void set_flags_inc_u16(GuestContext *ctx, uint16_t a,
+@@ -293,6 +323,8 @@ static inline void set_flags_inc_u16(GuestContext *ctx, uint16_t a,
  
  static inline void set_flags_dec_u16(GuestContext *ctx, uint16_t a,
                                       uint16_t res) {
@@ -9783,7 +10038,7 @@ index caf2567..92889f0 100644
    ctx->zf = (res == 0);
    ctx->sf = (res >> 15) & 1;
    ctx->of = (a == 0x8000);
-@@ -301,6 +327,8 @@ static inline void set_flags_dec_u16(GuestContext *ctx, uint16_t a,
+@@ -301,6 +333,8 @@ static inline void set_flags_dec_u16(GuestContext *ctx, uint16_t a,
  // 8-bit flag setters
  static inline void set_flags_add_u8(GuestContext *ctx, uint8_t a, uint8_t b,
                                      uint8_t res) {
@@ -9792,7 +10047,7 @@ index caf2567..92889f0 100644
    ctx->cf = res < a;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 7) & 1;
-@@ -309,6 +337,8 @@ static inline void set_flags_add_u8(GuestContext *ctx, uint8_t a, uint8_t b,
+@@ -309,6 +343,8 @@ static inline void set_flags_add_u8(GuestContext *ctx, uint8_t a, uint8_t b,
  
  static inline void set_flags_sub_u8(GuestContext *ctx, uint8_t a, uint8_t b,
                                      uint8_t res) {
@@ -9801,7 +10056,7 @@ index caf2567..92889f0 100644
    ctx->cf = a < b;
    ctx->zf = (res == 0);
    ctx->sf = (res >> 7) & 1;
-@@ -316,6 +346,8 @@ static inline void set_flags_sub_u8(GuestContext *ctx, uint8_t a, uint8_t b,
+@@ -316,6 +352,8 @@ static inline void set_flags_sub_u8(GuestContext *ctx, uint8_t a, uint8_t b,
  }
  
  static inline void set_flags_logic_u8(GuestContext *ctx, uint8_t res) {
@@ -9810,7 +10065,7 @@ index caf2567..92889f0 100644
    ctx->cf = 0;
    ctx->of = 0;
    ctx->zf = (res == 0);
-@@ -323,18 +355,42 @@ static inline void set_flags_logic_u8(GuestContext *ctx, uint8_t res) {
+@@ -323,18 +361,42 @@ static inline void set_flags_logic_u8(GuestContext *ctx, uint8_t res) {
  }
  
  static inline void set_flags_inc_u8(GuestContext *ctx, uint8_t a, uint8_t res) {
@@ -9854,7 +10109,7 @@ index caf2567..92889f0 100644
  // Function pointer type for recompiled functions
  typedef void (*recomp_fn_t)(GuestContext *__restrict__ ctx);
  
-@@ -430,6 +486,7 @@ void recomp_unwind_to(GuestContext *ctx, uint64_t target_ip);
+@@ -430,6 +492,7 @@ void recomp_unwind_to(GuestContext *ctx, uint64_t target_ip);
  
  // SIMD helpers
  void recomp_vpcmpistri(GuestContext *ctx, const void *src2_ptr, const void *src1_ptr, uint8_t imm8);
@@ -9863,10 +10118,10 @@ index caf2567..92889f0 100644
  
  // AES-NI and PCLMULQDQ helpers
 diff --git a/pkg/runtime/core/recomp_runtime.c b/pkg/runtime/core/recomp_runtime.c
-index e6a2f88..a2ef374 100644
+index e6a2f88..3f5669a 100644
 --- a/pkg/runtime/core/recomp_runtime.c
 +++ b/pkg/runtime/core/recomp_runtime.c
-@@ -1,6 +1,8 @@
+@@ -1,8 +1,17 @@
  #include "recomp_runtime.h"
  #include "ps4_sysmodule.h"
  #include "ps4_vfs.h"
@@ -9874,8 +10129,17 @@ index e6a2f88..a2ef374 100644
 +#include "ps4_address_layout.h"
  
  #include <signal.h>
++#if defined(__linux__)
++#include <execinfo.h>
++#endif
++#ifdef PS4_LINUX_CPU
++#include "linux_image.h"
++#include <openssl/sha.h>
++#endif
  #if defined(__APPLE__)
-@@ -15,8 +17,12 @@
+ #include <execinfo.h>
+ #include <libgen.h>
+@@ -15,8 +24,12 @@
  recomp_fn_t **g_dispatch_l1[DISPATCH_LEVEL_SIZE] = {0};
  _Thread_local GuestContext *g_current_ctx = NULL;
  pthread_mutex_t g_heap_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -9888,7 +10152,7 @@ index e6a2f88..a2ef374 100644
    if (g_current_ctx) {
      fprintf(stderr,
              "\nFATAL: Signal %d at host address %p (mem_base=%p)\n"
-@@ -152,21 +158,20 @@ void shim_unresolved_stub(GuestContext *ctx) {
+@@ -152,21 +165,20 @@ void shim_unresolved_stub(GuestContext *ctx) {
  
  void recomp_unimplemented_shim(GuestContext *ctx, const char *shim_name) {
    uint64_t caller_rip = 0;
@@ -9916,7 +10180,32 @@ index e6a2f88..a2ef374 100644
  }
  
  void recomp_register_fn(uint64_t guest_addr, recomp_fn_t fn) {
-@@ -249,6 +254,9 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
+@@ -245,10 +257,34 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
+     guest_mem_sz = 0x8000000000ULL; // 512 GB virtual address space
+   }
+ 
++#ifdef PS4_LINUX_CPU
++  // The low window holds the aligned image, TLS, arguments and a 64 MiB stack.
++  size_t low = guest_mem_sz < 0x800000000ULL ? guest_mem_sz : 0x800000000ULL;
++  size_t reserved = (64ULL << 20) + 0x30000ULL;
++  if (low < reserved || image_size > low - reserved ||
++      guest_mem_sz > (PTRDIFF_MAX - 4 * GUEST_PAGE_SIZE) / 2) {
++    fprintf(stderr, "Invalid Linux guest window for image and stack\n");
++    g_current_ctx = NULL;
++    free(ctx);
++    return NULL;
++  }
++  ps4_address_budget_check("guest views and guards", 2 * guest_mem_sz + 4 * GUEST_PAGE_SIZE);
++  ps4_address_budget_monitor_start();
++  if (linux_guest_create(&ctx->linux_memory, guest_mem_sz)) {
++    perror("create Linux guest views");
++    g_current_ctx = NULL;
++    free(ctx);
++    return NULL;
++  }
++  uint8_t *mem = ctx->linux_memory.cpu;
++#else
+   if (image_size > 0 && guest_mem_sz < image_size + 0x20000ULL) {
      guest_mem_sz = image_size + 0x20000ULL;
    }
  
@@ -9926,8 +10215,54 @@ index e6a2f88..a2ef374 100644
    uint8_t *mem = (uint8_t *)mmap(NULL, guest_mem_sz, PROT_READ | PROT_WRITE,
                                   MAP_ANON | MAP_PRIVATE, -1, 0);
    if (mem == MAP_FAILED) {
-@@ -441,6 +449,9 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
+@@ -257,6 +293,7 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
+     return NULL;
+   }
+ 
++#endif
+   ctx->mem_base = mem;
+   ctx->mem_size = guest_mem_sz;
+ 
+@@ -416,9 +453,19 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
+     return NULL;
+   }
+ 
++#ifdef PS4_LINUX_CPU
++  long sz;
++  if (fseek(fp, 0, SEEK_END) || (sz = ftell(fp)) <= 0 ||
++      (size_t)sz != linux_image_size || fseek(fp, 0, SEEK_SET)) {
++    fprintf(stderr, "Invalid guest image size for %s\n", path);
++    fclose(fp);
++    return NULL;
++  }
++#else
+   fseek(fp, 0, SEEK_END);
+   long sz = ftell(fp);
+   fseek(fp, 0, SEEK_SET);
++#endif
+ 
+   size_t image_sz = (sz > 0) ? (size_t)sz : 0;
+   GuestContext *ctx =
+@@ -434,13 +481,27 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
+ 
+   if (sz > 0) {
+     size_t nread = fread(ctx->mem_base, 1, sz, fp);
++#ifdef PS4_LINUX_CPU
++    unsigned char digest[SHA256_DIGEST_LENGTH];
++    if (nread != image_sz || !SHA256(ctx->mem_base, image_sz, digest) ||
++        memcmp(digest, linux_image_sha256, sizeof(digest))) {
++      fprintf(stderr, "Guest image does not match translated code: %s\n", path);
++      fclose(fp);
++      recomp_free_runtime(ctx);
++      return NULL;
++    }
++#else
+     if (nread != (size_t)sz) {
+       fprintf(stderr,
+               "[ps4-recomp] Warning: only read %zu of %ld bytes from %s\n",
+               nread, sz, path);
      }
++#endif
    }
    fclose(fp);
 +  // Compact address-space layouts may lower P3D's GPU pool (decision 0008). Fails closed.
@@ -9936,7 +10271,7 @@ index e6a2f88..a2ef374 100644
    return ctx;
  }
  
-@@ -453,13 +464,14 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -453,13 +514,14 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
    }
    if (!ctx->mem_base || proc_param_addr == 0)
      return;
@@ -9953,7 +10288,7 @@ index e6a2f88..a2ef374 100644
      uint64_t lp_size = *(uint64_t *)(ctx->mem_base + libc_param_addr);
      uint32_t lp_maj = *(uint32_t *)(ctx->mem_base + libc_param_addr + 0x8ULL);
      uint32_t lp_min = *(uint32_t *)(ctx->mem_base + libc_param_addr + 0xcULL);
-@@ -472,7 +484,8 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -472,7 +534,8 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
             (unsigned long long)malloc_replace_addr, (unsigned long long)new_replace_addr);
  
      if (malloc_replace_addr != 0 &&
@@ -9963,7 +10298,7 @@ index e6a2f88..a2ef374 100644
        uint64_t mr_size = *(uint64_t *)(ctx->mem_base + malloc_replace_addr);
        uint64_t init_func =
            *(uint64_t *)(ctx->mem_base + malloc_replace_addr + 0x10ULL);
-@@ -480,17 +493,11 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -480,17 +543,11 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
        printf("[ps4-mem] SceLibcMallocReplace at 0x%llx: size=0x%llx init=0x%llx malloc=0x%llx\n",
               (unsigned long long)malloc_replace_addr, (unsigned long long)mr_size,
               (unsigned long long)init_func, (unsigned long long)malloc_func);
@@ -9983,7 +10318,7 @@ index e6a2f88..a2ef374 100644
      uint64_t malloc_init_addr = recomp_resolve_symbol("libc.prx", "z8GPiQwaAEY");
      if (!malloc_init_addr) {
        malloc_init_addr = recomp_resolve_symbol("libc.prx", "_malloc_init");
-@@ -499,18 +506,26 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -499,18 +556,26 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
        printf("[ps4-recomp] Initializing libc malloc subsystem via _malloc_init at 0x%llx...\n",
               (unsigned long long)malloc_init_addr);
        recomp_call_guest(ctx, malloc_init_addr);
@@ -10021,7 +10356,62 @@ index e6a2f88..a2ef374 100644
      }
    }
  }
-@@ -773,6 +788,8 @@ uint64_t recomp_vm_alloc_named_aligned(GuestContext *ctx, size_t size,
+@@ -518,6 +583,20 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+ void recomp_setup_entry_args(GuestContext *ctx, int argc, char **argv, uint64_t entry_addr) {
+   if (!ctx || !ctx->mem_base) return;
+ 
++#ifdef PS4_LINUX_CPU
++  // Each guest argument has a 256-byte slot. Reject truncation and keep
++  // subsequent strings within the reserved startup area.
++  if (argc > 32) {
++    fprintf(stderr, "Too many Linux guest arguments\n");
++    exit(2);
++  }
++  for (int i = 0; i < argc; ++i) {
++    if (argv && argv[i] && strlen(argv[i]) > 255) {
++      fprintf(stderr, "Linux guest argument %d exceeds 255 bytes\n", i);
++      exit(2);
++    }
++  }
++#endif
+   uint64_t args_addr = ctx->args_addr;
+   if (!args_addr) {
+     args_addr = ctx->fs_base + 0x10000ULL;
+@@ -588,20 +667,33 @@ void recomp_free_runtime(GuestContext *ctx) {
+   if (!ctx)
+     return;
+ 
++#ifndef PS4_LINUX_CPU
+   ps4_metal_screen_destroy();
+   ps4_keyboard_destroy();
+   ps4_videoout_destroy();
++#endif
+   ps4_equeue_destroy();
+   ps4_direct_mem_destroy();
+   ps4_event_flag_destroy();
+   ps4_sync_destroy();
+   ps4_vfs_destroy();
+   ps4_aio_destroy();
++#ifndef PS4_LINUX_CPU
+   ps4_gnmdriver_destroy();
+   ps4_ajm_destroy();
++#else
++  if (g_current_ctx == ctx) g_current_ctx = NULL;
++#endif
+ 
+   if (ctx->mem_base) {
++#ifdef PS4_LINUX_CPU
++    if (linux_guest_destroy(&ctx->linux_memory)) {
++      perror("unmap Linux guest views");
++      abort();
++    }
++#else
+     munmap(ctx->mem_base, ctx->mem_size);
++#endif
+   }
+   GuestVMExtent *ext = ctx->vm_extents;
+   while (ext) {
+@@ -773,6 +865,8 @@ uint64_t recomp_vm_alloc_named_aligned(GuestContext *ctx, size_t size,
           (unsigned long long)res);
    fflush(stdout);
    pthread_mutex_unlock(&proc->vm_mutex);
@@ -10030,7 +10420,7 @@ index e6a2f88..a2ef374 100644
    return res;
  }
  
-@@ -871,9 +888,56 @@ uint64_t recomp_vm_alloc_fixed(GuestContext *ctx, uint64_t desired_addr,
+@@ -871,9 +965,56 @@ uint64_t recomp_vm_alloc_fixed(GuestContext *ctx, uint64_t desired_addr,
    }
  
    pthread_mutex_unlock(&proc->vm_mutex);
@@ -10087,7 +10477,7 @@ index e6a2f88..a2ef374 100644
  GuestVMExtent *recomp_vm_find(GuestContext *ctx, uint64_t addr) {
    if (!ctx)
      return NULL;
-@@ -898,6 +962,8 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
+@@ -898,6 +1039,8 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
    uint64_t aligned_addr = addr & ~4095ULL;
    size_t aligned_size = (size + 4095ULL) & ~4095ULL;
  
@@ -10096,7 +10486,21 @@ index e6a2f88..a2ef374 100644
    pthread_mutex_lock(&proc->vm_mutex);
  
    GuestVMExtent *curr = proc->vm_extents;
-@@ -1040,202 +1106,169 @@ void recomp_free_thread_context(GuestContext *ctx) {
+@@ -915,7 +1058,12 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
+ 
+   // Release host physical pages
+   if (proc->mem_base && aligned_addr + aligned_size <= proc->mem_size) {
+-#if defined(__APPLE__) || defined(__linux__)
++#ifdef PS4_LINUX_CPU
++    if (linux_guest_discard(&proc->linux_memory, aligned_addr, aligned_size)) {
++      pthread_mutex_unlock(&proc->vm_mutex);
++      return -1;
++    }
++#elif defined(__APPLE__) || defined(__linux__)
+     madvise(proc->mem_base + aligned_addr, aligned_size, MADV_DONTNEED);
+ #endif
+   }
+@@ -1040,202 +1188,169 @@ void recomp_free_thread_context(GuestContext *ctx) {
    free(ctx);
  }
  
@@ -10560,7 +10964,7 @@ index da0a902..383937d 100644
  int sceKernelAddUserEventEdge(OrbisKernelEqueue eq, int id);
  int sceKernelTriggerUserEvent(OrbisKernelEqueue eq, int id, void *udata);
 diff --git a/pkg/runtime/kernel/memory/ps4_direct_mem.c b/pkg/runtime/kernel/memory/ps4_direct_mem.c
-index 52890b9..78e347c 100644
+index 52890b9..026f9f4 100644
 --- a/pkg/runtime/kernel/memory/ps4_direct_mem.c
 +++ b/pkg/runtime/kernel/memory/ps4_direct_mem.c
 @@ -34,6 +34,63 @@ static size_t get_total_direct_mem_size(void) {
@@ -10627,6 +11031,22 @@ index 52890b9..78e347c 100644
  int ps4_direct_mem_init(void) {
      pthread_mutex_lock(&g_direct_mutex);
      if (!g_direct_inited) {
+@@ -513,11 +570,13 @@ int sceKernelMemoryPoolDecommit(GuestContext *ctx, void *addr, size_t len, int f
+     if (!ctx || !addr || len == 0) return -EINVAL;
+     GuestContext *proc = ctx->process_ctx ? ctx->process_ctx : ctx;
+     uint64_t vaddr = (uint64_t)addr;
++#ifdef PS4_LINUX_CPU
++    if (linux_guest_discard(&proc->linux_memory, vaddr, len)) return -EINVAL;
++#elif defined(__APPLE__) || defined(__linux__)
+     if (proc->mem_base && vaddr + len <= proc->mem_size) {
+-#if defined(__APPLE__) || defined(__linux__)
+         madvise(proc->mem_base + vaddr, len, MADV_DONTNEED);
+-#endif
+     }
++#endif
+     return 0; // ORBIS_OK
+ }
+ 
 diff --git a/pkg/runtime/kernel/memory/ps4_direct_mem.h b/pkg/runtime/kernel/memory/ps4_direct_mem.h
 index 466d1d0..ab88112 100644
 --- a/pkg/runtime/kernel/memory/ps4_direct_mem.h
@@ -10674,7 +11094,7 @@ index 6801285..006defd 100644
      }
  
 diff --git a/pkg/runtime/kernel/syscalls/ps4_syscalls.c b/pkg/runtime/kernel/syscalls/ps4_syscalls.c
-index e3771ab..b0272c8 100644
+index e3771ab..a4f7fa4 100644
 --- a/pkg/runtime/kernel/syscalls/ps4_syscalls.c
 +++ b/pkg/runtime/kernel/syscalls/ps4_syscalls.c
 @@ -1,11 +1,13 @@
@@ -10691,7 +11111,20 @@ index e3771ab..b0272c8 100644
  #include <sys/ioctl.h>
  #include <sys/resource.h>
  #include <sys/stat.h>
-@@ -189,6 +191,7 @@ void shim_mmap(GuestContext *ctx) {
+@@ -89,7 +91,12 @@ void shim_sysconf(GuestContext *ctx) {
+   int host_name = -1;
+   switch (name) {
+   case 47: // FreeBSD _SC_PAGESIZE
++#ifdef PS4_LINUX_CPU
++    ctx->rax = GUEST_PAGE_SIZE;
++    SHIM_RETURN();
++#else
+     host_name = _SC_PAGESIZE;
++#endif
+     break;
+   case 57: // FreeBSD _SC_NPROCESSORS_CONF
+     host_name = _SC_NPROCESSORS_CONF;
+@@ -189,6 +196,7 @@ void shim_mmap(GuestContext *ctx) {
    } else {
      // If not anonymous and valid fd, read file data into the mapped memory
      if (!(flags & 0x1000) && fd >= 0) {
@@ -10699,7 +11132,7 @@ index e3771ab..b0272c8 100644
        ssize_t nread = pread(fd, ctx->mem_base + alloc_addr, len, offset);
        if (nread < 0) {
          fprintf(stderr, "[ps4-sys] mmap file read FAILED: fd=%d offset=%lld len=%zu errno=%d (%s)\n",
-@@ -247,6 +250,7 @@ void shim_read(GuestContext *ctx) {
+@@ -247,6 +255,7 @@ void shim_read(GuestContext *ctx) {
    int fd = (int)ctx->rdi;
    uint64_t buf_addr = ctx->rsi;
    size_t count = (size_t)ctx->rdx;
@@ -10707,7 +11140,7 @@ index e3771ab..b0272c8 100644
    ssize_t ret = read(fd, ctx->mem_base + buf_addr, count);
    if (ret < 0) {
      set_guest_errno(ctx, errno);
-@@ -274,6 +278,7 @@ void shim_readv(GuestContext *ctx) {
+@@ -274,6 +283,7 @@ void shim_readv(GuestContext *ctx) {
    for (int i = 0; i < iovcnt; i++) {
      host_iov[i].iov_base = ctx->mem_base + guest_iov[i].iov_base;
      host_iov[i].iov_len = (size_t)guest_iov[i].iov_len;
@@ -10715,7 +11148,7 @@ index e3771ab..b0272c8 100644
    }
  
    ssize_t ret = readv(fd, host_iov, iovcnt);
-@@ -291,6 +296,7 @@ void shim_sceKernelPread(GuestContext *ctx) {
+@@ -291,6 +301,7 @@ void shim_sceKernelPread(GuestContext *ctx) {
    size_t nbytes = (size_t)ctx->rdx;
    off_t offset = (off_t)ctx->rcx;
  
@@ -10723,7 +11156,7 @@ index e3771ab..b0272c8 100644
    ssize_t ret = pread(fd, ctx->mem_base + buf_addr, nbytes, offset);
    if (ret < 0) {
      set_guest_errno(ctx, errno);
-@@ -319,6 +325,7 @@ void shim_sceKernelPreadv(GuestContext *ctx) {
+@@ -319,6 +330,7 @@ void shim_sceKernelPreadv(GuestContext *ctx) {
    for (int i = 0; i < iovcnt; i++) {
      host_iov[i].iov_base = ctx->mem_base + guest_iov[i].iov_base;
      host_iov[i].iov_len = (size_t)guest_iov[i].iov_len;
@@ -10731,7 +11164,56 @@ index e3771ab..b0272c8 100644
    }
  
    ssize_t ret = preadv(fd, host_iov, iovcnt, offset);
-@@ -1033,6 +1040,7 @@ void shim_syscall(GuestContext *ctx) {
+@@ -444,8 +456,10 @@ static void fill_ps4_stat(struct ps4_stat *gst, const struct stat *st) {
+   gst->st_size = (int64_t)st->st_size;
+   gst->st_blocks = (int64_t)st->st_blocks;
+   gst->st_blksize = (uint32_t)st->st_blksize;
++#ifndef PS4_LINUX_CPU
+   gst->st_flags = (uint32_t)st->st_flags;
+   gst->st_gen = (uint32_t)st->st_gen;
++#endif
+   gst->st_lspare = 0;
+ }
+ 
+@@ -787,6 +801,9 @@ void shim_mlock(GuestContext *ctx) {
+   SHIM_RETURN();
+ }
+ 
++// Linux dirent64 is not the Orbis layout. Keep the generated diagnostic
++// for these calls until their records can be converted at the ABI boundary.
++#ifndef PS4_LINUX_CPU
+ // getdents
+ void shim_getdents(GuestContext *ctx) {
+   int fd = (int)ctx->rdi;
+@@ -875,6 +892,8 @@ void shim_sceKernelGetdirentries(GuestContext *ctx) {
+   SHIM_RETURN();
+ }
+ 
++#endif
++
+ void shim_sceKernelSleep(GuestContext *ctx) {
+   unsigned int seconds = (unsigned int)ctx->rdi;
+   sleep(seconds);
+@@ -977,6 +996,9 @@ void shim_sigaction(GuestContext *ctx) {
+   SHIM_RETURN();
+ }
+ 
++// Linux signal masks, signal numbers and mask operations differ from
++// Orbis. Never apply guest numbers directly to the host process.
++#ifndef PS4_LINUX_CPU
+ // sigprocmask
+ void shim_sigprocmask(GuestContext *ctx) {
+   int how = (int)ctx->rdi;
+@@ -1020,6 +1042,8 @@ void shim_raise(GuestContext *ctx) {
+   SHIM_RETURN();
+ }
+ 
++#endif
++
+ // syscall — numbers must match emitter.ImplementedSyscalls.
+ void shim_syscall(GuestContext *ctx) {
+   int num = (int)ctx->rdi;
+@@ -1033,6 +1057,7 @@ void shim_syscall(GuestContext *ctx) {
      int fd = (int)ctx->rsi;
      uint64_t buf = ctx->rdx;
      size_t count = (size_t)ctx->rcx;
@@ -10739,7 +11221,7 @@ index e3771ab..b0272c8 100644
      ssize_t ret = read(fd, ctx->mem_base + buf, count);
      if (ret < 0) set_guest_errno(ctx, errno);
      ctx->rax = (uint64_t)ret;
-@@ -1145,6 +1153,7 @@ void shim_syscall(GuestContext *ctx) {
+@@ -1145,6 +1170,7 @@ void shim_syscall(GuestContext *ctx) {
        ctx->rax = (uint64_t)-1;
      } else {
        if (!(flags & 0x1000) && fd >= 0) {
@@ -10747,7 +11229,7 @@ index e3771ab..b0272c8 100644
          ssize_t nread = pread(fd, ctx->mem_base + alloc_addr, len, offset);
          if (nread < 0) {
            fprintf(stderr, "[ps4-sys] syscall 477 file read FAILED: fd=%d offset=%lld len=%zu errno=%d (%s)\n",
-@@ -1223,6 +1232,24 @@ void shim_clock_gettime(GuestContext *ctx) {
+@@ -1223,6 +1249,24 @@ void shim_clock_gettime(GuestContext *ctx) {
  
    struct timespec host_ts;
    int ret = clock_gettime(host_clk, &host_ts);
@@ -10772,6 +11254,29 @@ index e3771ab..b0272c8 100644
    if (ret < 0) {
      set_guest_errno(ctx, errno);
      ctx->rax = (uint64_t)-1;
+diff --git a/pkg/runtime/kernel/threading/ps4_threading.c b/pkg/runtime/kernel/threading/ps4_threading.c
+index 5d0f0c6..3e744fe 100644
+--- a/pkg/runtime/kernel/threading/ps4_threading.c
++++ b/pkg/runtime/kernel/threading/ps4_threading.c
+@@ -524,6 +524,9 @@ void shim_sched_get_priority_min(GuestContext *ctx) {
+   SHIM_RETURN();
+ }
+ 
++// Linux sigset_t is not a scalar and signal numbers differ. Keep the
++// generated unresolved-import diagnostic until guest conversion is supported.
++#ifndef PS4_LINUX_CPU
+ void shim_pthread_sigmask(GuestContext *ctx) {
+   int how = (int)ctx->rdi;
+   uint64_t set_addr = ctx->rsi;
+@@ -556,6 +559,8 @@ void shim_pthread_sigmask(GuestContext *ctx) {
+   SHIM_RETURN();
+ }
+ 
++#endif
++
+ // scePthread management shims
+ void shim_scePthreadCreate(GuestContext *ctx) {
+   uint64_t thread_ptr_addr = ctx->rdi;
 diff --git a/pkg/runtime/modules/libSceAjm/ps4_ajm.c b/pkg/runtime/modules/libSceAjm/ps4_ajm.c
 index 1726cd4..ce294b2 100644
 --- a/pkg/runtime/modules/libSceAjm/ps4_ajm.c
@@ -12153,10 +12658,10 @@ index 789818d..476c747 100644
  
  int32_t sceAppContentAddcontUnmount(const OrbisAppContentMountPoint *mount_point) {
 diff --git a/pkg/runtime/modules/libSceAudioOut/ps4_audioout.c b/pkg/runtime/modules/libSceAudioOut/ps4_audioout.c
-index 8e454dc..aa938a1 100644
+index 8e454dc..29832e2 100644
 --- a/pkg/runtime/modules/libSceAudioOut/ps4_audioout.c
 +++ b/pkg/runtime/modules/libSceAudioOut/ps4_audioout.c
-@@ -1,208 +1,738 @@
+@@ -1,208 +1,753 @@
 +// libSceAudioOut: guest ports mixed into one host output.
 +//
 +// Each open port owns a single-producer/single-consumer ring of host stereo
@@ -12164,7 +12669,8 @@ index 8e454dc..aa938a1 100644
 +// mono/stereo/8ch) into the ring and blocks while the ring holds more than the
 +// consumer needs, so the guest is paced by the device clock the way the PS4
 +// output blocks until the hardware consumed the previous buffer. The consumer
-+// is the CoreAudio output unit's render callback (default), a host timer
++// is the CoreAudio output unit's render callback (default; the SDL3 device
++// callback in the Linux game, runtime/linux/audio.c), a host timer
 +// thread (PS4_AUDIO_DEVICE=null, or when no device opens), or explicit
 +// ps4_audioout_render() calls (PS4_AUDIO_DEVICE=manual, fixtures only).
  #include "ps4_audioout.h"
@@ -12186,6 +12692,9 @@ index 8e454dc..aa938a1 100644
 +#include <dispatch/dispatch.h>
  #include <mach/mach_time.h>
  #endif
++#ifdef PS4_LINUX_GAME
++#include "linux_host.h"
++#endif
  
  #define MAX_AUDIO_PORTS 16
 +#define AUDIO_RING_FRAMES 16384u // power of two; host stereo frames per port
@@ -12352,7 +12861,7 @@ index 8e454dc..aa938a1 100644
 -static bool g_audio_inited = false;
  
 -static uint64_t get_time_micros(void) {
-+enum { BACKEND_NONE = 0, BACKEND_COREAUDIO, BACKEND_NULL, BACKEND_MANUAL };
++enum { BACKEND_NONE = 0, BACKEND_COREAUDIO, BACKEND_NULL, BACKEND_MANUAL, BACKEND_SDL };
 +static int g_backend;
 +static _Atomic uint32_t g_max_render_frames = 512; // largest consumer request seen
 +static pthread_t g_null_thread;
@@ -12528,7 +13037,7 @@ index 8e454dc..aa938a1 100644
 +  // iOS has no default-output unit: RemoteIO is the hardware output. The iOS host configures and
 +  // activates the AVAudioSession before the guest starts (ps4_ios_host.m).
 +  desc.componentSubType = kAudioUnitSubType_RemoteIO;
- #endif
++#endif
 +  desc.componentManufacturer = kAudioUnitManufacturer_Apple;
 +  AudioComponent comp = AudioComponentFindNext(NULL, &desc);
 +  if (!comp || AudioComponentInstanceNew(comp, &g_output_unit) != noErr) {
@@ -12560,9 +13069,9 @@ index 8e454dc..aa938a1 100644
 +    return -1;
 +  }
 +  return 0;
- }
++}
 +#endif
- 
++
 +// Null device: consumes at the host rate on an absolute schedule (no drift). The schedule is on
 +// the game clock, which stands still during a host pause: nothing is consumed then and there is
 +// no catch-up afterwards.
@@ -12590,17 +13099,17 @@ index 8e454dc..aa938a1 100644
 +static int audio_host_pause(void *user) {
 +  (void)user;
 +  atomic_store_explicit(&g_host_paused, 1, memory_order_release);
- #ifdef __APPLE__
--static void recomp_audio_queue_callback(void *userData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer) {
--  (void)userData;
--  AudioQueueFreeBuffer(inAQ, inBuffer);
++#ifdef __APPLE__
 +  if (g_backend == BACKEND_COREAUDIO && g_output_unit) {
 +    OSStatus st = AudioOutputUnitStop(g_output_unit);
 +    if (st != noErr) return (int)st;
 +  }
 +#endif
++#ifdef PS4_LINUX_GAME
++  if (g_backend == BACKEND_SDL && linux_audio_pause() != 0) return -1;
++#endif
 +  return 0;
- }
++}
 +
 +static void audio_host_resume(void *user, uint64_t offset_ns) {
 +  (void)user; (void)offset_ns;
@@ -12611,10 +13120,15 @@ index 8e454dc..aa938a1 100644
 +      fprintf(stderr, "[audio] ERROR: the output unit did not restart after the host pause (%d); no audio is "
 +                      "consumed, output calls drop after the stall time\n", (int)st);
 +  }
++#endif
++#ifdef PS4_LINUX_GAME
++  if (g_backend == BACKEND_SDL && linux_audio_resume() != 0)
++    fprintf(stderr, "[audio] ERROR: the SDL device did not restart after the host pause; no audio is "
++                    "consumed, output calls drop after the stall time\n");
  #endif
 +  atomic_store_explicit(&g_host_paused, 0, memory_order_release);
-+}
-+
+ }
+ 
 +static void backend_init_locked(void) {
 +  if (g_backend != BACKEND_NONE) return;
 +  // The device is opened while the host runs: during a host pause the iOS audio session may be
@@ -12627,8 +13141,14 @@ index 8e454dc..aa938a1 100644
 +  } else if (dev && strcmp(dev, "null") == 0) {
 +    g_backend = BACKEND_NULL;
 +  } else {
-+#ifdef __APPLE__
+ #ifdef __APPLE__
+-static void recomp_audio_queue_callback(void *userData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer) {
+-  (void)userData;
+-  AudioQueueFreeBuffer(inAQ, inBuffer);
 +    g_backend = coreaudio_open() == 0 ? BACKEND_COREAUDIO : BACKEND_NULL;
++#elif defined(PS4_LINUX_GAME)
++    g_backend = linux_audio_open(ps4_audioout_render, AUDIO_HOST_RATE) == 0 ? BACKEND_SDL : BACKEND_NULL;
++    if (g_backend == BACKEND_NULL) fprintf(stderr, "[audio] using the null device\n");
 +#else
 +    g_backend = BACKEND_NULL;
 +#endif
@@ -12652,7 +13172,7 @@ index 8e454dc..aa938a1 100644
 +  uint64_t margin = 2 * (io > port->length ? io : port->length);
 +  uint64_t high = port->length + margin;
 +  return high > AUDIO_RING_FRAMES ? AUDIO_RING_FRAMES : high;
-+}
+ }
 +
 +// Blocks until the port can take one more guest buffer. Returns 0, or -1 when
 +// the consumer made no progress for AUDIO_STALL_US (the caller then drops).
@@ -12683,7 +13203,7 @@ index 8e454dc..aa938a1 100644
 +    dispatch_semaphore_wait(port->space, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC));
 +#else
 +    usleep(1000);
-+#endif
+ #endif
 +  }
 +}
 +
@@ -12844,12 +13364,12 @@ index 8e454dc..aa938a1 100644
 +  Ps4AudioPort *port = port_lookup(handle);
 +  if (!port) {
 +    ctx->rax = (uint64_t)(int64_t)AUDIO_OUT_ERROR_NOT_OPENED;
-+    SHIM_RETURN();
-+  }
-+  if (pcm_addr != 0 && !pcm_range_ok(ctx, port, pcm_addr)) {
-+    ctx->rax = (uint64_t)(int64_t)AUDIO_OUT_ERROR_INVALID_POINTER;
      SHIM_RETURN();
    }
++  if (pcm_addr != 0 && !pcm_range_ok(ctx, port, pcm_addr)) {
++    ctx->rax = (uint64_t)(int64_t)AUDIO_OUT_ERROR_INVALID_POINTER;
++    SHIM_RETURN();
++  }
 +  uint64_t t0 = get_time_micros();
 +  int ok = port_wait_space(port) == 0;
 +  if (pcm_addr != 0 && ok) port_push(ctx, port, pcm_addr);
@@ -13000,7 +13520,7 @@ index 8e454dc..aa938a1 100644
    SHIM_RETURN();
  }
  
-@@ -218,37 +748,47 @@ typedef struct {
+@@ -218,37 +763,47 @@ typedef struct {
  void shim_sceAudioOutGetPortState(GuestContext *ctx) {
    int32_t handle = (int32_t)ctx->rdi;
    uint64_t state_gaddr = ctx->rsi;
@@ -13062,7 +13582,7 @@ index 8e454dc..aa938a1 100644
    ctx->rax = 0;
    SHIM_RETURN();
  }
-@@ -257,3 +797,8 @@ void shim_sceAudioOutSetMixLevelPadSpk(GuestContext *ctx) {
+@@ -257,3 +812,8 @@ void shim_sceAudioOutSetMixLevelPadSpk(GuestContext *ctx) {
    ctx->rax = 0;
    SHIM_RETURN();
  }
@@ -21478,10 +21998,10 @@ index 5fc37d5..b139123 100644
  }
 +#endif
 diff --git a/pkg/runtime/modules/libSceGnmDriver/ps4_gnmdriver.c b/pkg/runtime/modules/libSceGnmDriver/ps4_gnmdriver.c
-index f38fb7e..649270c 100644
+index f38fb7e..945dcbd 100644
 --- a/pkg/runtime/modules/libSceGnmDriver/ps4_gnmdriver.c
 +++ b/pkg/runtime/modules/libSceGnmDriver/ps4_gnmdriver.c
-@@ -8,12 +8,57 @@
+@@ -8,12 +8,64 @@
  #include "ps4_gnmdriver.h"
  #include "ps4_videoout.h"
  #include "ps4_gnm_metal.h"
@@ -21521,9 +22041,16 @@ index f38fb7e..649270c 100644
 +
 +static uint64_t graphics_stack_arg(GuestContext *ctx, uint64_t offset) {
 +    uint64_t value;
++#ifdef PS4_LINUX_GAME
++    if (!ctx || ctx->rsp > ctx->mem_size || offset > ctx->mem_size - ctx->rsp ||
++        sizeof(value) > ctx->mem_size - ctx->rsp - offset)
++        graphics_abort(ctx, "GNM submit stack argument", -1);
++    memcpy(&value, ctx->mem_base + ctx->rsp + offset, sizeof(value));
++#else
 +    if (!ctx || ctx->rsp > UINT64_MAX - offset ||
 +        ps4_gnm_strict_read_guest(ctx, ctx->rsp + offset, &value, sizeof(value)) != 0)
 +        graphics_abort(ctx, "GNM submit stack argument", -1);
++#endif
 +    return value;
 +}
 +
@@ -21539,7 +22066,7 @@ index f38fb7e..649270c 100644
  #define MAX_GNM_OWNERS    256
  #define MAX_GNM_RESOURCES 4096
  
-@@ -36,6 +81,96 @@ typedef struct GnmResource {
+@@ -36,6 +88,96 @@ typedef struct GnmResource {
  } GnmResource;
  
  static pthread_mutex_t g_gnm_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -21636,7 +22163,7 @@ index f38fb7e..649270c 100644
  static uint64_t g_tessellation_ring_addr = 0;
  static GnmOwner g_owners[MAX_GNM_OWNERS];
  static GnmResource g_resources[MAX_GNM_RESOURCES];
-@@ -144,6 +279,17 @@ static inline uint32_t *write_trailing_nop(uint32_t *cmdbuf, uint32_t data_block
+@@ -144,6 +286,17 @@ static inline uint32_t *write_trailing_nop(uint32_t *cmdbuf, uint32_t data_block
      return cmdbuf + data_block_size + 1;
  }
  
@@ -21654,7 +22181,14 @@ index f38fb7e..649270c 100644
  static inline uint32_t *clear_context_state(uint32_t *cmdbuf) {
      cmdbuf[0] = PM4_TYPE3_HEADER(PM4_IT_CLEAR_STATE, 0, 0, 0);
      cmdbuf[1] = 0;
-@@ -175,6 +321,7 @@ void ps4_gnmdriver_destroy(void) {
+@@ -170,11 +323,14 @@ void ps4_gnmdriver_init(GuestContext *ctx) {
+ }
+ 
+ void ps4_gnmdriver_destroy(void) {
++#ifndef PS4_LINUX_GAME
+     ps4_gnm_metal_destroy();
++#endif
+     pthread_mutex_lock(&g_gnm_mutex);
      memset(g_owners, 0, sizeof(g_owners));
      memset(g_resources, 0, sizeof(g_resources));
      g_tessellation_ring_addr = 0;
@@ -21662,7 +22196,7 @@ index f38fb7e..649270c 100644
      g_gnm_initialized = false;
      pthread_mutex_unlock(&g_gnm_mutex);
  }
-@@ -374,8 +521,7 @@ int32_t sceGnmInsertPushColorMarker(uint32_t *cmdbuf, uint32_t size, const char
+@@ -374,8 +530,7 @@ int32_t sceGnmInsertPushColorMarker(uint32_t *cmdbuf, uint32_t size, const char
      cmdbuf[1] = 3; // DebugColorMarkerPush
      char *payload = (char *)(&cmdbuf[2]);
      memcpy(payload, marker, len + 1);
@@ -21672,7 +22206,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -628,49 +774,64 @@ int32_t sceGnmDestroyWorkloadStream(void) {
+@@ -628,49 +783,64 @@ int32_t sceGnmDestroyWorkloadStream(void) {
  }
  
  void sceGnmDingDong(uint32_t gnm_vqid, uint32_t next_offs_dw) {
@@ -21759,7 +22293,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -679,21 +840,30 @@ int32_t sceGnmGetLastWaitedAddress(void) {
+@@ -679,21 +849,30 @@ int32_t sceGnmGetLastWaitedAddress(void) {
  }
  
  int32_t sceGnmAddEqEvent(uint64_t eq, uint64_t id, void *udata) {
@@ -21792,7 +22326,7 @@ index f38fb7e..649270c 100644
  }
  
  // Diagnostics & validation
-@@ -791,40 +961,25 @@ int32_t sceGnmRequestMipStatsReportAndReset(void) {
+@@ -791,40 +970,25 @@ int32_t sceGnmRequestMipStatsReportAndReset(void) {
  
  // Command Buffer Processing & Submission
  static uint64_t g_submitted_frames = 0;
@@ -21841,7 +22375,7 @@ index f38fb7e..649270c 100644
  }
  
  int32_t sceGnmSubmitCommandBuffersForWorkload(GuestContext *ctx, uint32_t workload, uint32_t count,
-@@ -838,36 +993,30 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(GuestContext *ctx, uint32_t count,
+@@ -838,36 +1002,30 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(GuestContext *ctx, uint32_t count,
                                            const uint64_t *dcb_gpu_addrs, const uint32_t *dcb_sizes_in_bytes,
                                            const uint64_t *ccb_gpu_addrs, const uint32_t *ccb_sizes_in_bytes,
                                            uint32_t vo_handle, uint32_t buf_idx, uint32_t flip_mode, int64_t flip_arg) {
@@ -21898,7 +22432,7 @@ index f38fb7e..649270c 100644
  }
  
  int32_t sceGnmSubmitAndFlipCommandBuffersForWorkload(GuestContext *ctx, uint32_t workload, uint32_t count,
-@@ -879,18 +1028,19 @@ int32_t sceGnmSubmitAndFlipCommandBuffersForWorkload(GuestContext *ctx, uint32_t
+@@ -879,18 +1037,19 @@ int32_t sceGnmSubmitAndFlipCommandBuffersForWorkload(GuestContext *ctx, uint32_t
  }
  
  int32_t sceGnmSubmitDone(void) {
@@ -21923,7 +22457,7 @@ index f38fb7e..649270c 100644
  }
  
  // Shims
-@@ -1224,35 +1374,56 @@ void shim_sceGnmDestroyWorkloadStream(GuestContext *ctx) {
+@@ -1224,35 +1383,56 @@ void shim_sceGnmDestroyWorkloadStream(GuestContext *ctx) {
  }
  
  void shim_sceGnmDingDong(GuestContext *ctx) {
@@ -21986,7 +22520,7 @@ index f38fb7e..649270c 100644
      SHIM_RETURN();
  }
  
-@@ -1274,7 +1445,11 @@ void shim_sceGnmGetLastWaitedAddress(GuestContext *ctx) {
+@@ -1274,7 +1454,11 @@ void shim_sceGnmGetLastWaitedAddress(GuestContext *ctx) {
  }
  
  void shim_sceGnmAddEqEvent(GuestContext *ctx) {
@@ -21998,7 +22532,7 @@ index f38fb7e..649270c 100644
      ctx->rax = (uint64_t)(int64_t)sceGnmAddEqEvent(ctx->rdi, ctx->rsi, udata);
      SHIM_RETURN();
  }
-@@ -1450,7 +1625,7 @@ int32_t sceGnmDrawIndexAuto(uint32_t *cmdbuf, uint32_t size, uint32_t index_coun
+@@ -1450,7 +1634,7 @@ int32_t sceGnmDrawIndexAuto(uint32_t *cmdbuf, uint32_t size, uint32_t index_coun
      if (!cmdbuf || size != 7 || (flags & 0x1ffffffe) != 0) {
          return -1;
      }
@@ -22007,7 +22541,7 @@ index f38fb7e..649270c 100644
      cmdbuf[1] = index_count;
      cmdbuf[2] = 2u;
      write_trailing_nop(cmdbuf + 3, 3);
-@@ -1460,7 +1635,7 @@ int32_t sceGnmDrawIndexAuto(uint32_t *cmdbuf, uint32_t size, uint32_t index_coun
+@@ -1460,7 +1644,7 @@ int32_t sceGnmDrawIndexAuto(uint32_t *cmdbuf, uint32_t size, uint32_t index_coun
  int32_t sceGnmDrawIndexOffset(uint32_t *cmdbuf, uint32_t size, uint32_t index_offset, uint32_t index_count, uint32_t flags) {
      if (!cmdbuf || size != 9) return -1;
      uint32_t pred = (flags & 1) ? 1 : 0;
@@ -22016,7 +22550,7 @@ index f38fb7e..649270c 100644
      cmdbuf[1] = index_count;
      cmdbuf[2] = index_offset;
      cmdbuf[3] = index_count;
-@@ -1472,7 +1647,7 @@ int32_t sceGnmDrawIndexOffset(uint32_t *cmdbuf, uint32_t size, uint32_t index_of
+@@ -1472,7 +1656,7 @@ int32_t sceGnmDrawIndexOffset(uint32_t *cmdbuf, uint32_t size, uint32_t index_of
  int32_t sceGnmDrawIndexIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset, uint32_t shader_stage, uint32_t vertex_sgpr_offset, uint32_t instance_sgpr_offset, uint32_t flags) {
      if (!cmdbuf || size != 9 || shader_stage >= 7 || vertex_sgpr_offset >= 0x10 || instance_sgpr_offset >= 0x10) return -1;
      uint32_t pred = (flags & 1) ? 1 : 0;
@@ -22025,7 +22559,7 @@ index f38fb7e..649270c 100644
      uint32_t sgpr_offset = indirect_sgpr_offsets[shader_stage];
      cmdbuf[1] = data_offset;
      cmdbuf[2] = (vertex_sgpr_offset == 0) ? 0 : (vertex_sgpr_offset & 0xffffu) + sgpr_offset;
-@@ -1485,7 +1660,7 @@ int32_t sceGnmDrawIndexIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_o
+@@ -1485,7 +1669,7 @@ int32_t sceGnmDrawIndexIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_o
  int32_t sceGnmDrawIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset, uint32_t shader_stage, uint32_t vertex_sgpr_offset, uint32_t instance_sgpr_offset, uint32_t flags) {
      if (!cmdbuf || size != 9 || shader_stage >= 7 || vertex_sgpr_offset >= 0x10 || instance_sgpr_offset >= 0x10) return -1;
      uint32_t pred = (flags & 1) ? 1 : 0;
@@ -22034,7 +22568,7 @@ index f38fb7e..649270c 100644
      uint32_t sgpr_offset = indirect_sgpr_offsets[shader_stage];
      cmdbuf[1] = data_offset;
      cmdbuf[2] = (vertex_sgpr_offset == 0) ? 0 : (vertex_sgpr_offset & 0xffffu) + sgpr_offset;
-@@ -1497,11 +1672,11 @@ int32_t sceGnmDrawIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset
+@@ -1497,11 +1681,11 @@ int32_t sceGnmDrawIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset
  
  int32_t sceGnmDrawIndexIndirectCountMulti(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset, uint32_t max_count, uint64_t count_addr, uint32_t shader_stage, uint32_t vertex_sgpr_offset, uint32_t instance_sgpr_offset, uint32_t flags) {
      if (!cmdbuf || size != 16 || vertex_sgpr_offset >= 0x10 || instance_sgpr_offset >= 0x10) return -1;
@@ -22048,7 +22582,7 @@ index f38fb7e..649270c 100644
      uint32_t sgpr_offset = (shader_stage < 7) ? indirect_sgpr_offsets[shader_stage] : 0;
      cmdbuf[4] = data_offset;
      cmdbuf[5] = (vertex_sgpr_offset == 0) ? 0 : (vertex_sgpr_offset & 0xffffu) + sgpr_offset;
-@@ -1522,7 +1697,7 @@ int32_t sceGnmDrawIndirectCountMulti(void) {
+@@ -1522,7 +1706,7 @@ int32_t sceGnmDrawIndirectCountMulti(void) {
  int32_t sceGnmDrawIndexIndirectMulti(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset, uint32_t max_count, uint32_t shader_stage, uint32_t vertex_sgpr_offset, uint32_t instance_sgpr_offset, uint32_t flags) {
      if (!cmdbuf || size != 11 || vertex_sgpr_offset >= 0x10 || instance_sgpr_offset >= 0x10) return -1;
      uint32_t pred = (flags & 1) ? 1 : 0;
@@ -22057,7 +22591,7 @@ index f38fb7e..649270c 100644
      uint32_t sgpr_offset = (shader_stage < 7) ? indirect_sgpr_offsets[shader_stage] : 0;
      cmdbuf[1] = data_offset;
      cmdbuf[2] = (vertex_sgpr_offset == 0) ? 0 : (vertex_sgpr_offset & 0xffffu) + sgpr_offset;
-@@ -1545,7 +1720,7 @@ int32_t sceGnmDrawOpaqueAuto(void) {
+@@ -1545,7 +1729,7 @@ int32_t sceGnmDrawOpaqueAuto(void) {
  int32_t sceGnmDispatchDirect(uint32_t *cmdbuf, uint32_t size, uint32_t threads_x, uint32_t threads_y, uint32_t threads_z, uint32_t flags) {
      if (!cmdbuf || size != 9) return -1;
      uint32_t pred = (flags & 1) ? 1 : 0;
@@ -22066,7 +22600,7 @@ index f38fb7e..649270c 100644
      cmdbuf[1] = threads_x;
      cmdbuf[2] = threads_y;
      cmdbuf[3] = threads_z;
-@@ -1557,7 +1732,7 @@ int32_t sceGnmDispatchDirect(uint32_t *cmdbuf, uint32_t size, uint32_t threads_x
+@@ -1557,7 +1741,7 @@ int32_t sceGnmDispatchDirect(uint32_t *cmdbuf, uint32_t size, uint32_t threads_x
  int32_t sceGnmDispatchIndirect(uint32_t *cmdbuf, uint32_t size, uint32_t data_offset, uint32_t flags) {
      if (!cmdbuf || size != 7) return -1;
      uint32_t pred = (flags & 1) ? 1 : 0;
@@ -22075,7 +22609,7 @@ index f38fb7e..649270c 100644
      cmdbuf[1] = data_offset;
      cmdbuf[2] = (flags & 0x18) + 1;
      write_trailing_nop(cmdbuf + 3, 3);
-@@ -1571,6 +1746,8 @@ int32_t sceGnmDispatchIndirectOnMec(uint32_t *cmdbuf, uint32_t size, uint64_t ar
+@@ -1571,6 +1755,8 @@ int32_t sceGnmDispatchIndirectOnMec(uint32_t *cmdbuf, uint32_t size, uint64_t ar
      cmdbuf[3] = (modifier & 0x18) | 1u;
      cmdbuf[4] = 0xc0021000u;
      cmdbuf[5] = 0;
@@ -22084,7 +22618,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1602,7 +1779,7 @@ int32_t sceGnmSetVsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *vs_re
+@@ -1602,7 +1788,7 @@ int32_t sceGnmSetVsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *vs_re
      *c++ = 0x1c3u; // SPI_SHADER_POS_FORMAT
      *c++ = vs_regs[5];
  
@@ -22093,7 +22627,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1640,7 +1817,7 @@ int32_t sceGnmSetPsShader350(uint32_t *cmdbuf, uint32_t size, const uint32_t *ps
+@@ -1640,7 +1826,7 @@ int32_t sceGnmSetPsShader350(uint32_t *cmdbuf, uint32_t size, const uint32_t *ps
          *c++ = 0x8fu; // CB_SHADER_MASK
          *c++ = 0xfu;
  
@@ -22102,7 +22636,7 @@ index f38fb7e..649270c 100644
          return ORBIS_GNM_OK;
      }
  
-@@ -1682,7 +1859,7 @@ int32_t sceGnmSetPsShader350(uint32_t *cmdbuf, uint32_t size, const uint32_t *ps
+@@ -1682,7 +1868,7 @@ int32_t sceGnmSetPsShader350(uint32_t *cmdbuf, uint32_t size, const uint32_t *ps
      *c++ = 0x8fu; // CB_SHADER_MASK
      *c++ = ps_regs[11];
  
@@ -22111,7 +22645,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1728,7 +1905,7 @@ int32_t sceGnmSetGsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *gs_re
+@@ -1728,7 +1914,7 @@ int32_t sceGnmSetGsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *gs_re
      *c++ = 0x2e4u; // VGT_GS_INSTANCE_CNT
      *c++ = gs_regs[6];
  
@@ -22120,7 +22654,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1763,7 +1940,7 @@ int32_t sceGnmSetHsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *hs_re
+@@ -1763,7 +1949,7 @@ int32_t sceGnmSetHsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *hs_re
      *c++ = 0x2d6u; // VGT_LS_HS_CONFIG
      *c++ = param4;
  
@@ -22129,7 +22663,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1786,7 +1963,7 @@ int32_t sceGnmSetEsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *es_re
+@@ -1786,7 +1972,7 @@ int32_t sceGnmSetEsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *es_re
      *c++ = var;
      *c++ = es_regs[3];
  
@@ -22138,7 +22672,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1802,12 +1979,16 @@ int32_t sceGnmSetLsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *ls_re
+@@ -1802,12 +1988,16 @@ int32_t sceGnmSetLsShader(uint32_t *cmdbuf, uint32_t size, const uint32_t *ls_re
      *c++ = ls_regs[0];
      *c++ = 0u;
  
@@ -22156,7 +22690,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -1836,7 +2017,7 @@ int32_t sceGnmSetCsShaderWithModifier(uint32_t *cmdbuf, uint32_t size, const uin
+@@ -1836,7 +2026,7 @@ int32_t sceGnmSetCsShaderWithModifier(uint32_t *cmdbuf, uint32_t size, const uin
      *c++ = cs_regs[5];
      *c++ = cs_regs[6];
  
@@ -22165,7 +22699,7 @@ index f38fb7e..649270c 100644
      return ORBIS_GNM_OK;
  }
  
-@@ -2063,10 +2244,10 @@ void shim_sceGnmGetShaderProgramBaseAddress(GuestContext *ctx) {
+@@ -2063,10 +2253,10 @@ void shim_sceGnmGetShaderProgramBaseAddress(GuestContext *ctx) {
  
  void shim_sceGnmSubmitCommandBuffers(GuestContext *ctx) {
      uint32_t count = (uint32_t)ctx->rdi;
@@ -22180,7 +22714,7 @@ index f38fb7e..649270c 100644
      ctx->rax = (uint64_t)(int64_t)sceGnmSubmitCommandBuffers(ctx, count, dcb_gpu_addrs, dcb_sizes_in_bytes, ccb_gpu_addrs, ccb_sizes_in_bytes);
      SHIM_RETURN();
  }
-@@ -2074,29 +2255,27 @@ void shim_sceGnmSubmitCommandBuffers(GuestContext *ctx) {
+@@ -2074,29 +2264,27 @@ void shim_sceGnmSubmitCommandBuffers(GuestContext *ctx) {
  void shim_sceGnmSubmitCommandBuffersForWorkload(GuestContext *ctx) {
      uint32_t workload = (uint32_t)ctx->rdi;
      uint32_t count = (uint32_t)ctx->rsi;
@@ -22221,7 +22755,7 @@ index f38fb7e..649270c 100644
      ctx->rax = (uint64_t)(int64_t)sceGnmSubmitAndFlipCommandBuffers(ctx, count, dcb_gpu_addrs, dcb_sizes_in_bytes, ccb_gpu_addrs, ccb_sizes_in_bytes, vo_handle, buf_idx, flip_mode, flip_arg);
      SHIM_RETURN();
  }
-@@ -2104,20 +2283,18 @@ void shim_sceGnmSubmitAndFlipCommandBuffers(GuestContext *ctx) {
+@@ -2104,20 +2292,18 @@ void shim_sceGnmSubmitAndFlipCommandBuffers(GuestContext *ctx) {
  void shim_sceGnmSubmitAndFlipCommandBuffersForWorkload(GuestContext *ctx) {
      uint32_t workload = (uint32_t)ctx->rdi;
      uint32_t count = (uint32_t)ctx->rsi;
@@ -22250,7 +22784,7 @@ index f38fb7e..649270c 100644
      ctx->rax = (uint64_t)(int64_t)sceGnmSubmitAndFlipCommandBuffersForWorkload(ctx, workload, count, dcb_gpu_addrs, dcb_sizes_in_bytes, ccb_gpu_addrs, ccb_sizes_in_bytes, vo_handle, buf_idx, flip_mode, flip_arg);
      SHIM_RETURN();
  }
-@@ -2129,13 +2306,15 @@ void shim_sceGnmSubmitDone(GuestContext *ctx) {
+@@ -2129,13 +2315,15 @@ void shim_sceGnmSubmitDone(GuestContext *ctx) {
  }
  
  void shim_sceGnmRequestFlipAndSubmitDone(GuestContext *ctx) {
@@ -22919,10 +23453,10 @@ index 0000000..44f3f27
 +#endif /* PS4_GPU_REPLAY_H */
 diff --git a/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c b/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c
 new file mode 100644
-index 0000000..95bf690
+index 0000000..77d875e
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,263 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// shadPS4 GPU backend glue (see ps4_gpu_shadps4.h).
 +#include "ps4_gpu_shadps4.h"
@@ -22934,6 +23468,9 @@ index 0000000..95bf690
 +#include "ps4_host_pause.h"
 +#include "ps4_metal_screen.h"
 +#include "ps4_settings_menu.h"
++#ifdef PS4_LINUX_GAME
++#include "linux_host.h"
++#endif
 +#include "ps4gpu.h"
 +
 +#include <inttypes.h>
@@ -22965,7 +23502,11 @@ index 0000000..95bf690
 +}
 +
 +static double uptime_ms(void) {
++#ifdef PS4_LINUX_GAME
++    return (double)ps4_host_clock_ns() / 1e6;
++#else
 +    return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6;
++#endif
 +}
 +
 +/* Command-processor thread: the packet's label writes are already visible in guest memory. */
@@ -23018,6 +23559,10 @@ index 0000000..95bf690
 +    GuestContext *proc = ctx && ctx->process_ctx ? ctx->process_ctx : ctx;
 +    if (!proc || !proc->mem_base) gpu_fatal("init without a guest context", 0);
 +    const double t0 = uptime_ms();
++#ifdef PS4_LINUX_GAME
++    uint8_t *backing = proc->linux_memory.backing;
++    int rc;
++#else
 +    uint8_t *backing = NULL;
 +    ps4_address_budget_check("the GPU alias of the guest window", proc->mem_size); // development budget
 +    int rc = ps4gpu_create_backing_view(proc->mem_base, proc->mem_size, &backing);
@@ -23026,6 +23571,7 @@ index 0000000..95bf690
 +    if (rc != 0) gpu_fatal("game window", rc);
 +    void *layer = ps4_metal_screen_get_layer();
 +    if (!layer) gpu_fatal("game window CAMetalLayer", 0);
++#endif
 +    /* VideoOut buffer labels live in guest memory (written by patched flip packets). */
 +    uint64_t labels = recomp_vm_alloc_named_aligned(proc, 4096, 4096, PROT_READ | PROT_WRITE, 0, "vo_labels");
 +    if (labels == (uint64_t)-1) gpu_fatal("VideoOut label allocation", 0);
@@ -23036,9 +23582,15 @@ index 0000000..95bf690
 +    cfg.guest_base = proc->mem_base;
 +    cfg.backing_base = backing;
 +    cfg.guest_size = proc->mem_size;
++#ifdef PS4_LINUX_GAME
++    linux_gpu_surface(&cfg);
++    const char *display = cfg.linux_window ? "SDL3" : "headless";
++#else
 +    cfg.metal_layer = getenv("PS4GPU_HEADLESS") ? NULL : layer;
 +    cfg.surface_width = 1920;
 +    cfg.surface_height = 1080;
++    const char *display = cfg.metal_layer ? "CAMetalLayer" : "headless";
++#endif
 +    cfg.validation = getenv("PS4GPU_VK_VALIDATION") != NULL;
 +    cfg.vo_label_addr = labels;
 +    cfg.on_irq = on_irq;
@@ -23051,14 +23603,16 @@ index 0000000..95bf690
 +    recomp_set_gpu_hooks(proc, &hooks);
 +    const uint32_t every = ps4_scanout_dump_every();
 +    if (every) ps4gpu_set_frame_dump(every, on_frame, NULL);
++#ifndef PS4_LINUX_GAME
 +    ps4_settings_menu_attach(layer);
++#endif
 +    static const Ps4HostPauseClient pause_client = {"GPU backend", gpu_host_pause, gpu_host_resume, NULL};
 +    ps4_host_pause_register(&pause_client);
 +    g_ready = 1;
 +    fprintf(stderr, "[ps4-gpu] shadPS4 GPU backend ready in %.0f ms (window %p..+0x%llx, backing %p, "
 +                    "labels 0x%llx, %s)\n",
 +            uptime_ms() - t0, (void *)proc->mem_base, (unsigned long long)proc->mem_size, (void *)backing,
-+            (unsigned long long)labels, cfg.metal_layer ? "CAMetalLayer" : "headless");
++            (unsigned long long)labels, display);
 +    pthread_mutex_unlock(&g_init_mutex);
 +}
 +
@@ -24080,6 +24634,84 @@ index dc46311..dbea522 100644
  
    pthread_mutex_lock(&g_dialog_mutex);
    if (resp == NSAlertFirstButtonReturn) {
+diff --git a/pkg/runtime/modules/libSceNet/ps4_net.c b/pkg/runtime/modules/libSceNet/ps4_net.c
+index 9ed7667..b6cf516 100644
+--- a/pkg/runtime/modules/libSceNet/ps4_net.c
++++ b/pkg/runtime/modules/libSceNet/ps4_net.c
+@@ -9,7 +9,11 @@
+ #include <netinet/in.h>
+ #include <arpa/inet.h>
+ #include <sys/select.h>
++#ifdef PS4_LINUX_CPU
++#include <sys/epoll.h>
++#else
+ #include <sys/event.h>
++#endif
+ #include <pthread.h>
+ #include <netdb.h>
+ 
+@@ -426,7 +430,11 @@ void shim_sceNetEpollCreate(GuestContext *ctx) {
+     int flags = (int)ctx->rsi;
+     (void)name; (void)flags;
+ 
++#ifdef PS4_LINUX_CPU
++    int kq = epoll_create1(EPOLL_CLOEXEC);
++#else
+     int kq = kqueue();
++#endif
+     if (kq < 0) {
+         set_net_errno(ctx, errno);
+         ctx->rax = (uint64_t)-1;
+@@ -448,6 +456,7 @@ void shim_sceNetEpollDestroy(GuestContext *ctx) {
+     SHIM_RETURN();
+ }
+ 
++#ifndef PS4_LINUX_CPU
+ void shim_sceNetEpollControl(GuestContext *ctx) {
+     // sceNetEpollControl(epfd, op, fd, event)
+     int epfd = (int)ctx->rdi;
+@@ -477,6 +486,7 @@ void shim_sceNetEpollAbort(GuestContext *ctx) {
+     SHIM_RETURN();
+ }
+ 
++#endif
+ void shim_sceNetResolverGetError(GuestContext *ctx) {
+     int resolverid = (int)ctx->rdi;
+     int32_t *status = (int32_t *)guest_to_host(ctx, ctx->rsi);
+diff --git a/pkg/runtime/modules/libSceNetCtl/ps4_netctl.c b/pkg/runtime/modules/libSceNetCtl/ps4_netctl.c
+index f58ccd1..19e0976 100644
+--- a/pkg/runtime/modules/libSceNetCtl/ps4_netctl.c
++++ b/pkg/runtime/modules/libSceNetCtl/ps4_netctl.c
+@@ -5,7 +5,11 @@
+ #include <pthread.h>
+ #include <ifaddrs.h>
+ #include <net/if.h>
++#ifdef PS4_LINUX_CPU
++#include <netpacket/packet.h>
++#else
+ #include <net/if_dl.h>
++#endif
+ #include <arpa/inet.h>
+ #include <netinet/in.h>
+ 
+@@ -73,10 +77,17 @@ static void query_local_network(char *ip_out, char *netmask_out, uint8_t *mac_ou
+     if (mac_out && active_if_name[0] != '\0') {
+         for (struct ifaddrs *ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+             if (!ifa->ifa_addr) continue;
++#ifdef PS4_LINUX_CPU
++            if (ifa->ifa_addr->sa_family == AF_PACKET && strcmp(ifa->ifa_name, active_if_name) == 0) {
++                struct sockaddr_ll *sll = (struct sockaddr_ll *)ifa->ifa_addr;
++                if (sll->sll_halen >= ORBIS_NET_ETHER_ADDR_LEN) {
++                    memcpy(mac_out, sll->sll_addr, ORBIS_NET_ETHER_ADDR_LEN);
++#else
+             if (ifa->ifa_addr->sa_family == AF_LINK && strcmp(ifa->ifa_name, active_if_name) == 0) {
+                 struct sockaddr_dl *sdl = (struct sockaddr_dl *)ifa->ifa_addr;
+                 if (sdl->sdl_alen >= ORBIS_NET_ETHER_ADDR_LEN) {
+                     memcpy(mac_out, LLADDR(sdl), ORBIS_NET_ETHER_ADDR_LEN);
++#endif
+                     break;
+                 }
+             }
 diff --git a/pkg/runtime/modules/libSceNp/ps4_np.c b/pkg/runtime/modules/libSceNp/ps4_np.c
 index 918ff6d..d1b1940 100644
 --- a/pkg/runtime/modules/libSceNp/ps4_np.c
@@ -27731,6 +28363,40 @@ index 0000000..753c096
 +}
 +#endif
 +#endif
+diff --git a/pkg/runtime/modules/libScePosix/ps4_posix.c b/pkg/runtime/modules/libScePosix/ps4_posix.c
+index f973376..0480457 100644
+--- a/pkg/runtime/modules/libScePosix/ps4_posix.c
++++ b/pkg/runtime/modules/libScePosix/ps4_posix.c
+@@ -388,12 +388,29 @@ void shim_pthread_exit(GuestContext *ctx) {
+ 
+ void shim_pthread_rename_np(GuestContext *ctx) {
+     // pthread_rename_np(pthread_t thread, const char *name)
++#ifdef PS4_LINUX_CPU
++    RecompThread *thread = recomp_find_thread(ctx->rdi);
++    if (!thread || thread->finished || !thread->host_thread) {
++        ctx->rax = ESRCH;
++    } else if (!ctx->rsi || ctx->rsi >= ctx->mem_size) {
++        ctx->rax = EFAULT;
++    } else {
++        // pthread_setname_np accepts at most 15 bytes plus the terminator.
++        const char *name = (const char *)guest_to_host(ctx, ctx->rsi);
++        size_t remaining = ctx->mem_size - ctx->rsi;
++        if (!memchr(name, 0, remaining < 16 ? remaining : 16))
++            ctx->rax = remaining < 16 ? EFAULT : ERANGE;
++        else
++            ctx->rax = pthread_setname_np(thread->host_thread, name);
++    }
++#else
+     // On macOS: pthread_setname_np(const char *name) for self, or nothing if external.
+     const char *name = (const char *)guest_to_host(ctx, ctx->rsi);
+     if (name) {
+         pthread_setname_np(name);
+     }
+     ctx->rax = 0;
++#endif
+     SHIM_RETURN();
+ }
+ 
 diff --git a/pkg/runtime/modules/libSceSaveData/ps4_savedata.c b/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
 index d8eb910..e481042 100644
 --- a/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
@@ -35763,10 +36429,10 @@ index 0000000..870134a
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_vblank_clock.h b/pkg/runtime/modules/libSceVideoOut/ps4_vblank_clock.h
 new file mode 100644
-index 0000000..561373d
+index 0000000..3cb2a89
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_vblank_clock.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,133 @@
 +#ifndef PS4_VBLANK_CLOCK_H
 +#define PS4_VBLANK_CLOCK_H
 +
@@ -35885,11 +36551,23 @@ index 0000000..561373d
 +  return (int)thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
 +                                (thread_policy_t)&policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
 +}
++#elif defined(PS4_LINUX_CPU)
++#include <errno.h>
++#include <time.h>
++#include <stdlib.h>
++static inline void ps4_vblank_wait_until_ns(uint64_t target) {
++  struct timespec ts = {target / 1000000000ULL, target % 1000000000ULL};
++  int error;
++  do {
++    error = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
++  } while (error == EINTR);
++  if (error) abort();
++}
 +#endif
 +
 +#endif // PS4_VBLANK_CLOCK_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_videoout.c b/pkg/runtime/modules/libSceVideoOut/ps4_videoout.c
-index ea21c69..d14d965 100644
+index ea21c69..274c137 100644
 --- a/pkg/runtime/modules/libSceVideoOut/ps4_videoout.c
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_videoout.c
 @@ -1,5 +1,12 @@
@@ -35930,7 +36608,7 @@ index ea21c69..d14d965 100644
  static uint64_t get_fake_tsc(void) {
  #if defined(__aarch64__)
      uint64_t val;
-@@ -57,14 +75,30 @@ static uint64_t get_fake_tsc(void) {
+@@ -57,14 +75,34 @@ static uint64_t get_fake_tsc(void) {
  #endif
  }
  
@@ -35942,11 +36620,15 @@ index ea21c69..d14d965 100644
 -    struct timespec ts;
 -    ts.tv_sec = 0;
 -    ts.tv_nsec = 16666666L; // ~60 Hz (16.666 ms)
++#ifdef PS4_LINUX_CPU
++    pthread_setname_np(pthread_self(), "ps4:vblank");
++#else
 +    pthread_setname_np("ps4:VideoOutVblank");
 +    int kr = ps4_vblank_thread_set_realtime(500000);
 +    if (kr != 0) {
 +        fprintf(stderr, "[videoout] vblank thread: time-constraint policy failed (%d); ticks may be late\n", kr);
 +    }
++#endif
 +    // Ticks are on the game clock (core/ps4_host_pause.h): it stands still during a host pause,
 +    // so no vblank is posted then and the count does not jump afterwards.
 +    uint64_t tick = ps4_vblank_tick_at_or_after(ps4_host_clock_ns() + 1);
@@ -35965,7 +36647,7 @@ index ea21c69..d14d965 100644
  
          pthread_mutex_lock(&g_video_table_mutex);
          for (int i = 0; i < MAX_VIDEO_HANDLES; i++) {
-@@ -72,7 +106,7 @@ static void *vblank_thread_func(void *arg) {
+@@ -72,7 +110,7 @@ static void *vblank_thread_func(void *arg) {
              if (!vh->in_use) continue;
  
              pthread_mutex_lock(&vh->mutex);
@@ -35974,10 +36656,11 @@ index ea21c69..d14d965 100644
              vh->vblankStatus.process_time = get_time_usec();
              vh->vblankStatus.tsc = get_fake_tsc();
  
-@@ -101,6 +135,13 @@ static VideoOutHandle *find_video_handle_locked(int32_t handle) {
+@@ -101,6 +139,15 @@ static VideoOutHandle *find_video_handle_locked(int32_t handle) {
  }
  
  int32_t sceVideoOutOpen(int32_t userId, int32_t busType, int32_t index, const void *param) {
++    #ifndef PS4_LINUX_GAME
 +    // Do not publish a handle (or start vblank) if native UI startup fails.
 +    // Marshal before taking video locks: main delivers input callbacks.
 +    int status = ps4_metal_screen_init(1920, 1080, "PS4Recomp - Native Metal Screen");
@@ -35985,10 +36668,11 @@ index ea21c69..d14d965 100644
 +        fprintf(stderr, "[videoout] Native screen initialization failed: %d\n", status);
 +        return status;
 +    }
++    #endif
      pthread_mutex_lock(&g_video_table_mutex);
      VideoOutHandle *vh = NULL;
      for (int i = 0; i < MAX_VIDEO_HANDLES; i++) {
-@@ -133,16 +174,20 @@ int32_t sceVideoOutOpen(int32_t userId, int32_t busType, int32_t index, const vo
+@@ -133,16 +180,20 @@ int32_t sceVideoOutOpen(int32_t userId, int32_t busType, int32_t index, const vo
  
      if (!g_vblank_thread_started) {
          g_vblank_thread_running = 1;
@@ -36013,7 +36697,7 @@ index ea21c69..d14d965 100644
      return ret;
  }
  
-@@ -233,6 +278,9 @@ int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t fliprate) {
+@@ -233,6 +284,9 @@ int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t fliprate) {
      pthread_mutex_lock(&vh->mutex);
      vh->flipRate = fliprate;
      pthread_mutex_unlock(&vh->mutex);
@@ -36023,7 +36707,7 @@ index ea21c69..d14d965 100644
  
      pthread_mutex_unlock(&g_video_table_mutex);
      return 0;
-@@ -256,7 +304,90 @@ int32_t sceVideoOutAddFlipEvent(OrbisKernelEqueue eq, int32_t handle, void *flip
+@@ -256,7 +310,92 @@ int32_t sceVideoOutAddFlipEvent(OrbisKernelEqueue eq, int32_t handle, void *flip
      return 0;
  }
  
@@ -36105,16 +36789,18 @@ index ea21c69..d14d965 100644
 +}
 +
  int32_t sceVideoOutSubmitFlip(GuestContext *ctx, int32_t handle, int32_t bufferIndex, uint32_t flipMode, int64_t flipArg) {
++#if !PS4_GPU_BACKEND_SHADPS4
 +    /* Profile (PS4_GPU_PROFILE): period between flip starts, gap since the previous flip ended. */
 +    static double prof_last_start = 0.0, prof_last_end = 0.0;
 +    const double prof_start = ps4_gpu_prof_now_ms();
 +    const double prof_period = prof_last_start > 0.0 ? prof_start - prof_last_start : 0.0;
 +    const double prof_gap = prof_last_end > 0.0 ? prof_start - prof_last_end : 0.0;
 +    prof_last_start = prof_start;
++#endif
      pthread_mutex_lock(&g_video_table_mutex);
      VideoOutHandle *vh = find_video_handle_locked(handle);
      if (!vh) {
-@@ -267,20 +398,88 @@ int32_t sceVideoOutSubmitFlip(GuestContext *ctx, int32_t handle, int32_t bufferI
+@@ -267,20 +406,88 @@ int32_t sceVideoOutSubmitFlip(GuestContext *ctx, int32_t handle, int32_t bufferI
      pthread_mutex_lock(&vh->mutex);
      pthread_mutex_unlock(&g_video_table_mutex);
  
@@ -36139,7 +36825,7 @@ index ea21c69..d14d965 100644
 +        (void)flipMode;
 +        return 0;
 +    }
-+#endif
++#else
 +    if (bufferIndex < 0) {
          pthread_mutex_unlock(&vh->mutex);
          return -EINVAL;
@@ -36209,7 +36895,7 @@ index ea21c69..d14d965 100644
      }
  
      vh->flipStatus.num++;
-@@ -292,9 +491,83 @@ int32_t sceVideoOutSubmitFlip(GuestContext *ctx, int32_t handle, int32_t bufferI
+@@ -292,8 +499,83 @@ int32_t sceVideoOutSubmitFlip(GuestContext *ctx, int32_t handle, int32_t bufferI
      }
  
      pthread_mutex_unlock(&vh->mutex);
@@ -36219,8 +36905,9 @@ index ea21c69..d14d965 100644
 +        ps4_gpu_prof_flip((long long)flipArg, prof_period, prof_gap, prof_end - prof_start);
 +    }
      return 0;
- }
- 
++#endif
++}
++
 +#if PS4_GPU_BACKEND_SHADPS4
 +// The shadPS4 backend drives one VideoOut port: the handle whose buffers it registered.
 +static int32_t g_gpu_port_handle = 0;
@@ -36287,13 +36974,12 @@ index ea21c69..d14d965 100644
 +        second_flips = 0;
 +        second_start_usec = now;
 +    }
-+}
+ }
 +#endif
-+
+ 
  int32_t sceVideoOutGetFlipStatus(int32_t handle, OrbisVideoOutFlipStatus *status) {
      if (!status) return -EINVAL;
- 
-@@ -321,6 +594,9 @@ void shim_sceVideoOutOpen(GuestContext *ctx) {
+@@ -321,6 +603,9 @@ void shim_sceVideoOutOpen(GuestContext *ctx) {
      uint64_t paramGuest = ctx->rcx;
      const void *param = paramGuest ? (const void *)(ctx->mem_base + paramGuest) : NULL;
  
@@ -36303,7 +36989,7 @@ index ea21c69..d14d965 100644
      int32_t h = sceVideoOutOpen(userId, busType, index, param);
      ctx->rax = (uint64_t)(int64_t)h;
      SHIM_RETURN();
-@@ -360,6 +636,28 @@ void shim_sceVideoOutRegisterBuffers(GuestContext *ctx) {
+@@ -360,6 +645,28 @@ void shim_sceVideoOutRegisterBuffers(GuestContext *ctx) {
      const OrbisVideoOutBufferAttribute *attr = attrGuest ? (const OrbisVideoOutBufferAttribute *)(ctx->mem_base + attrGuest) : NULL;
  
      int32_t rc = sceVideoOutRegisterBuffers(handle, startIndex, bufferArray, bufferCount, attr);
@@ -36332,7 +37018,7 @@ index ea21c69..d14d965 100644
      ctx->rax = (uint64_t)(int64_t)rc;
      SHIM_RETURN();
  }
-@@ -374,8 +672,8 @@ void shim_sceVideoOutSetFlipRate(GuestContext *ctx) {
+@@ -374,8 +681,8 @@ void shim_sceVideoOutSetFlipRate(GuestContext *ctx) {
  void shim_sceVideoOutAddFlipEvent(GuestContext *ctx) {
      OrbisKernelEqueue eq = (OrbisKernelEqueue)ctx->rdi;
      int32_t handle = (int32_t)ctx->rsi;
@@ -36343,7 +37029,7 @@ index ea21c69..d14d965 100644
  
      ctx->rax = (uint64_t)(int64_t)sceVideoOutAddFlipEvent(eq, handle, flipArg);
      SHIM_RETURN();
-@@ -411,20 +709,33 @@ int32_t sceVideoOutGetResolutionStatus(int32_t handle, OrbisVideoOutResolutionSt
+@@ -411,20 +718,33 @@ int32_t sceVideoOutGetResolutionStatus(int32_t handle, OrbisVideoOutResolutionSt
      status->height = 1080;
      status->paneWidth = 1920;
      status->paneHeight = 1080;
@@ -36380,7 +37066,7 @@ index ea21c69..d14d965 100644
  }
  
  void shim_sceVideoOutGetResolutionStatus(GuestContext *ctx) {
-@@ -628,7 +939,7 @@ int32_t sceVideoOutGetEventId(const OrbisKernelEvent *ev) {
+@@ -628,7 +948,7 @@ int32_t sceVideoOutGetEventId(const OrbisKernelEvent *ev) {
  void shim_sceVideoOutAddVblankEvent(GuestContext *ctx) {
      OrbisKernelEqueue eq = (OrbisKernelEqueue)ctx->rdi;
      int32_t handle = (int32_t)ctx->rsi;
@@ -36583,14 +37269,14 @@ index 0000000..3a8bff0
 +#endif /* PS4_VIDEOOUT_SCANOUT_H */
 diff --git a/pkg/runtime/modules/libSceVideodec/ps4_videodec.c b/pkg/runtime/modules/libSceVideodec/ps4_videodec.c
 new file mode 100644
-index 0000000..c205098
+index 0000000..9026ffd
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideodec/ps4_videodec.c
-@@ -0,0 +1,931 @@
+@@ -0,0 +1,1086 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// libSceVideodec host implementation: H.264 Annex-B access units are decoded
-+// with Apple VideoToolbox and written to the guest frame buffer as linear NV12.
++// using VideoToolbox on Apple or libavcodec on Linux, then written as linear NV12.
 +//
 +// Provenance: the API contract (argument validation order, NV12 output with
 +// luma pitch AlignUp(width, 64), chroma plane at pitch * AlignUp(height, 16),
@@ -36610,10 +37296,15 @@ index 0000000..c205098
 +#include "ps4_videodec.h"
 +#include "ps4_videodec_h264.h"
 +
++#if defined(__linux__)
++#include <libavcodec/avcodec.h>
++#include <limits.h>
++#else
 +#include <CoreFoundation/CoreFoundation.h>
 +#include <CoreMedia/CoreMedia.h>
 +#include <CoreVideo/CoreVideo.h>
 +#include <VideoToolbox/VideoToolbox.h>
++#endif
 +
 +#include <pthread.h>
 +#include <stdarg.h>
@@ -36631,7 +37322,11 @@ index 0000000..c205098
 +#define VD_CTRL_VERSION 1  // value shadPS4 reports; the console value is unknown
 +
 +typedef struct {
++#if defined(__linux__)
++    AVFrame *image;
++#else
 +    CVPixelBufferRef image;
++#endif
 +    int64_t poc;
 +    uint64_t pts;
 +    uint64_t attached;
@@ -36652,12 +37347,16 @@ index 0000000..c205098
 +    size_t pps_raw_size[H264_MAX_PPS];
 +    uint64_t param_generation;
 +
++#if defined(__linux__)
++    AVCodecContext *session;
++#else
 +    VTDecompressionSessionRef session;
 +    CMVideoFormatDescriptionRef format;
 +    uint64_t session_param_generation;
 +    uint32_t session_sps_id;
 +    OSType session_pixel_format;
 +
++#endif
 +    H264PocState poc;
 +    bool seen_idr;
 +    VdPicture pending[VD_MAX_PENDING];
@@ -36666,11 +37365,13 @@ index 0000000..c205098
 +    int ready_head;
 +    int ready_count;
 +
++#if !defined(__linux__)
 +    // VideoToolbox output callback scratch (synchronous decode).
 +    int cb_count;
 +    OSStatus cb_status;
 +    VTDecodeInfoFlags cb_flags;
 +    CVPixelBufferRef cb_image;
++#endif
 +
 +    uint64_t decode_calls;
 +    uint64_t pictures_decoded;
@@ -36828,13 +37529,20 @@ index 0000000..c205098
 +}
 +
 +static void vd_release_picture(VdPicture *pic) {
++#if defined(__linux__)
++    av_frame_free(&pic->image);
++#else
 +    if (pic->image) {
 +        CVPixelBufferRelease(pic->image);
 +        pic->image = NULL;
 +    }
++#endif
 +}
 +
 +static void vd_drop_session(VdDecoder *d) {
++#if defined(__linux__)
++    avcodec_free_context(&d->session);
++#else
 +    if (d->session) {
 +        VTDecompressionSessionWaitForAsynchronousFrames(d->session);
 +        VTDecompressionSessionInvalidate(d->session);
@@ -36849,12 +37557,15 @@ index 0000000..c205098
 +        CVPixelBufferRelease(d->cb_image);
 +        d->cb_image = NULL;
 +    }
++#endif
 +}
 +
 +static void vd_drop_pictures(VdDecoder *d) {
++#if !defined(__linux__)
 +    for (int i = 0; i < d->pending_count; i++) {
 +        vd_release_picture(&d->pending[i]);
 +    }
++#endif
 +    d->pending_count = 0;
 +    for (int i = 0; i < d->ready_count; i++) {
 +        vd_release_picture(&d->ready[(d->ready_head + i) % VD_MAX_READY]);
@@ -36884,6 +37595,80 @@ index 0000000..c205098
 +    memset(pic, 0, sizeof(*pic));
 +}
 +
++#if defined(__linux__)
++// FFmpeg reorders frames into display order. COPY_OPAQUE associates each output
++// with its own guest PTS, attachedData and active SPS even across B pictures.
++static void vd_receive(const GuestContext *ctx, VdDecoder *d, bool draining) {
++    for (;;) {
++        AVFrame *image = av_frame_alloc();
++        if (!image) vd_fatal(ctx, d, "cannot allocate decoded frame");
++        int status = avcodec_receive_frame(d->session, image);
++        if (status == (draining ? AVERROR_EOF : AVERROR(EAGAIN))) {
++            av_frame_free(&image);
++            return;
++        }
++        if (status < 0 || (image->flags & AV_FRAME_FLAG_CORRUPT) || image->decode_error_flags) {
++            vd_fatal(ctx, d, "H.264 decode failed (status %d, errors 0x%x)", status, image->decode_error_flags);
++        }
++        if (!image->opaque_ref || image->opaque_ref->size != sizeof(VdPicture) || !d->pending_count) {
++            vd_fatal(ctx, d, "decoded frame without matching picture metadata");
++        }
++        VdPicture pic;
++        memcpy(&pic, image->opaque_ref->data, sizeof(pic));
++        pic.image = image;
++        d->pending_count--;
++        vd_push_ready(ctx, d, &pic);
++    }
++}
++
++static void vd_bump_all(const GuestContext *ctx, VdDecoder *d) {
++    if (!d->session) return;
++    int status = avcodec_send_packet(d->session, NULL);
++    if (status < 0) vd_fatal(ctx, d, "H.264 drain failed (%d)", status);
++    vd_receive(ctx, d, true);
++    if (d->pending_count) vd_fatal(ctx, d, "H.264 drain lost %d pictures", d->pending_count);
++    avcodec_flush_buffers(d->session);
++}
++
++static void vd_decode_linux(const GuestContext *ctx, VdDecoder *d, const uint8_t *data, size_t size,
++                            uint32_t pps_id, const VdPicture *metadata) {
++    if (!d->session) {
++        const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
++        if (!codec || !(d->session = avcodec_alloc_context3(codec))) vd_fatal(ctx, d, "no H.264 decoder");
++        d->session->thread_count = 1;
++        d->session->apply_cropping = 0;  // The guest receives the coded planes and explicit crop offsets.
++        d->session->max_pixels = VD_MAX_DIMENSION * VD_MAX_DIMENSION;
++        d->session->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
++        d->session->err_recognition = AV_EF_EXPLODE;
++        if (avcodec_open2(d->session, codec, NULL) < 0) vd_fatal(ctx, d, "cannot open H.264 decoder");
++    }
++    // Parameter sets can be sent in earlier, picture-less access units.
++    const uint32_t sps_id = d->pps[pps_id].sps_id;
++    const uint8_t *sets[] = {d->sps_raw[sps_id], d->pps_raw[pps_id]};
++    const size_t lengths[] = {d->sps_raw_size[sps_id], d->pps_raw_size[pps_id]};
++    size_t bytes = 8 + lengths[0] + lengths[1] + size;
++    if (bytes > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) vd_fatal(ctx, d, "H.264 packet too large");
++    AVPacket *packet = av_packet_alloc();
++    if (!packet || av_new_packet(packet, (int)bytes) < 0 ||
++        !(packet->opaque_ref = av_buffer_alloc(sizeof(*metadata)))) {
++        vd_fatal(ctx, d, "cannot allocate H.264 packet");
++    }
++    memcpy(packet->opaque_ref->data, metadata, sizeof(*metadata));
++    uint8_t *dst = packet->data;
++    for (unsigned i = 0; i < 2; i++) {
++        memcpy(dst, "\x00\x00\x00\x01", 4);
++        memcpy(dst + 4, sets[i], lengths[i]);
++        dst += 4 + lengths[i];
++    }
++    memcpy(dst, data, size);
++    int status = avcodec_send_packet(d->session, packet);
++    av_packet_free(&packet);
++    if (status < 0) vd_fatal(ctx, d, "H.264 packet rejected (%d)", status);
++    d->pending_count++;
++    vd_receive(ctx, d, false);
++    if (d->pending_count > VD_MAX_PENDING) vd_fatal(ctx, d, "H.264 reorder depth exceeded");
++}
++#else
 +// Moves the pending picture with the smallest POC to the output queue.
 +static void vd_bump_one(const GuestContext *ctx, VdDecoder *d) {
 +    int best = 0;
@@ -36921,6 +37706,8 @@ index 0000000..c205098
 +    }
 +}
 +
++#endif
++
 +static bool vd_store_param(uint8_t **slot, size_t *slot_size, const H264Nal *nal) {
 +    if (*slot && *slot_size == nal->size && memcmp(*slot, nal->data, nal->size) == 0) {
 +        return false;
@@ -36936,6 +37723,7 @@ index 0000000..c205098
 +    return true;
 +}
 +
++#if !defined(__linux__)
 +static void vd_ensure_session(const GuestContext *ctx, VdDecoder *d, uint32_t sps_id) {
 +    const H264Sps *sps = &d->sps[sps_id];
 +    OSType pixel_format = sps->video_full_range ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
@@ -37037,6 +37825,8 @@ index 0000000..c205098
 +    return image;
 +}
 +
++#endif
++
 +static void vd_check_stream_support(const GuestContext *ctx, VdDecoder *d, const H264Sps *sps) {
 +    if (sps->profile_idc != 66 && sps->profile_idc != 77 && sps->profile_idc != 100) {
 +        vd_fatal(ctx, d, "H.264 profile_idc %u is not supported by the host decoder", sps->profile_idc);
@@ -37089,6 +37879,35 @@ index 0000000..c205098
 +    }
 +    uint8_t *chroma = luma + pitch * frame_h;
 +
++#if defined(__linux__)
++    AVFrame *image = pic->image;
++    if ((image->format != AV_PIX_FMT_YUV420P && image->format != AV_PIX_FMT_YUVJ420P) ||
++        image->width != (int)coded_w || image->height != (int)coded_h ||
++        !image->data[0] || !image->data[1] || !image->data[2] ||
++        image->linesize[0] < (int)coded_w || image->linesize[1] < (int)coded_w / 2 ||
++        image->linesize[2] < (int)coded_w / 2) {
++        vd_fatal(ctx, d, "unexpected H.264 planes (format %d, %dx%d, expected %ux%u)",
++                 image->format, image->width, image->height, coded_w, coded_h);
++    }
++    const uint32_t left = sps->crop_left, top = sps->crop_top;
++    const uint32_t w = coded_w - left - sps->crop_right, h = coded_h - top - sps->crop_bottom;
++    if (!w || !h || w > coded_w || h > coded_h || ((w | h | left | top) & 1u)) {
++        vd_fatal(ctx, d, "invalid H.264 chroma crop");
++    }
++    vd_copy_plane(luma, pitch, coded_w, coded_h, image->data[0] + (size_t)top * image->linesize[0] + left,
++                  image->linesize[0], w, h, left, top, 1);
++    // Interleave U and V, replicating the nearest displayed sample in cropped margins.
++    for (uint32_t y = 0; y < coded_h / 2; y++) {
++        uint32_t sy = y < top / 2 ? top / 2 : y >= (top + h) / 2 ? (top + h) / 2 - 1 : y;
++        const uint8_t *u = image->data[1] + (size_t)sy * image->linesize[1];
++        const uint8_t *v = image->data[2] + (size_t)sy * image->linesize[2];
++        for (uint32_t x = 0; x < coded_w / 2; x++) {
++            uint32_t sx = x < left / 2 ? left / 2 : x >= (left + w) / 2 ? (left + w) / 2 - 1 : x;
++            chroma[y * pitch + 2 * x] = u[sx];
++            chroma[y * pitch + 2 * x + 1] = v[sx];
++        }
++    }
++#else
 +    CVPixelBufferRef image = pic->image;
 +    if (CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
 +        vd_fatal(ctx, d, "CVPixelBufferLockBaseAddress failed");
@@ -37122,6 +37941,7 @@ index 0000000..c205098
 +    vd_copy_plane(chroma, pitch, coded_w, coded_h / 2, CVPixelBufferGetBaseAddressOfPlane(image, 1),
 +                  CVPixelBufferGetBytesPerRowOfPlane(image, 1), w, h / 2, off_x, off_y / 2, 2);
 +    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
++#endif
 +
 +    OrbisVideodecPictureInfo info;
 +    vd_read(ctx, picture_addr, &info, sizeof(info));
@@ -37300,6 +38120,11 @@ index 0000000..c205098
 +    if (input.pAuData == 0) {
 +        return vd_error(ctx, api, ORBIS_VIDEODEC_ERROR_AU_POINTER, "null access unit");
 +    }
++#if defined(__linux__)
++    if (input.auSize > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) {
++        return vd_error(ctx, api, ORBIS_VIDEODEC_ERROR_AU_SIZE, "access unit too large");
++    }
++#endif
 +    if (input.auSize == 0) {
 +        return vd_error(ctx, api, ORBIS_VIDEODEC_ERROR_AU_SIZE, "empty access unit");
 +    }
@@ -37395,11 +38220,16 @@ index 0000000..c205098
 +            }
 +            continue;
 +        }
++#if defined(__linux__)
++        memcpy(avcc + avcc_size, "\x00\x00\x00\x01", 4);
++        avcc_size += 4;
++#else
 +        uint32_t len = (uint32_t)nal->size;
 +        avcc[avcc_size++] = (uint8_t)(len >> 24);
 +        avcc[avcc_size++] = (uint8_t)(len >> 16);
 +        avcc[avcc_size++] = (uint8_t)(len >> 8);
 +        avcc[avcc_size++] = (uint8_t)len;
++#endif
 +        memcpy(avcc + avcc_size, nal->data, nal->size);
 +        avcc_size += nal->size;
 +    }
@@ -37429,7 +38259,12 @@ index 0000000..c205098
 +                vd_fatal(ctx, d, "no_output_of_prior_pics_flag with %d undisplayed pictures is not supported",
 +                         d->pending_count);
 +            }
++#if defined(__linux__)
++            // libavcodec handles MMCO5 within the existing reference chain.
++            if (first.idr) vd_bump_all(ctx, d);
++#else
 +            vd_bump_all(ctx, d);
++#endif
 +            d->seen_idr = true;
 +        }
 +        int64_t poc = 0;
@@ -37437,6 +38272,11 @@ index 0000000..c205098
 +        if (perr) {
 +            vd_fatal(ctx, d, "POC: %s", perr);
 +        }
++#if defined(__linux__)
++        VdPicture metadata = {.poc = poc, .pts = input.ptsData, .attached = input.attachedData, .sps = *sps};
++        vd_decode_linux(ctx, d, avcc, avcc_size, first.pps_id, &metadata);
++        d->pictures_decoded++;
++#else
 +        vd_ensure_session(ctx, d, pps->sps_id);
 +        CVPixelBufferRef image = vd_decode_picture(ctx, d, avcc, avcc_size);
 +        d->pictures_decoded++;
@@ -37450,6 +38290,7 @@ index 0000000..c205098
 +        while ((uint32_t)d->pending_count > depth) {
 +            vd_bump_one(ctx, d);
 +        }
++#endif
 +    }
 +    free(avcc);
 +    vd_emit(ctx, d, fb.pFrameBuffer, picture_addr);
@@ -38477,10 +39318,10 @@ index 0000000..dca3f58
 +
 +#endif  // PS4_VIDEODEC_H264_H
 diff --git a/pkg/runtime/modules/libkernel/ps4_kernel_sys.c b/pkg/runtime/modules/libkernel/ps4_kernel_sys.c
-index b280666..64d44e8 100644
+index b280666..e748a0e 100644
 --- a/pkg/runtime/modules/libkernel/ps4_kernel_sys.c
 +++ b/pkg/runtime/modules/libkernel/ps4_kernel_sys.c
-@@ -1,5 +1,9 @@
+@@ -1,11 +1,19 @@
  #include "ps4_kernel_sys.h"
  #include "ps4_sysmodule.h"
 +#include "ps4_sfo.h"
@@ -38490,7 +39331,17 @@ index b280666..64d44e8 100644
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -14,17 +18,19 @@ void shim_clock_gettime(GuestContext *ctx);
+ #include <sys/time.h>
+ #include <errno.h>
++#ifdef PS4_LINUX_CPU
++#include <unistd.h>
++#else
+ #include <uuid/uuid.h>
++#endif
+ 
+ void shim_clock_gettime(GuestContext *ctx);
+ 
+@@ -14,17 +22,32 @@ void shim_clock_gettime(GuestContext *ctx);
  static mach_timebase_info_data_t g_timebase = {0};
  static uint64_t g_start_time = 0;
  
@@ -38510,10 +39361,23 @@ index b280666..64d44e8 100644
 -    uint64_t elapsed = mach_absolute_time() - g_start_time;
 -    return (elapsed * g_timebase.numer) / g_timebase.denom;
 +    return ps4_host_clock_ns() - g_start_time;
++}
++#elif defined(PS4_LINUX_CPU)
++// Keep the same pause-aware timebase as guest clock_gettime and vblank.
++static pthread_once_t g_clock_once = PTHREAD_ONCE_INIT;
++static uint64_t g_start_time_ns;
++
++static void init_time(void) {
++    g_start_time_ns = ps4_host_clock_ns();
++}
++
++uint64_t sceKernelGetProcessTimeCounter(void) {
++    pthread_once(&g_clock_once, init_time);
++    return ps4_host_clock_ns() - g_start_time_ns;
  }
  #else
  #include <time.h>
-@@ -54,13 +60,17 @@ uint64_t sceKernelGetProcessTime(void) {
+@@ -54,13 +77,17 @@ uint64_t sceKernelGetProcessTime(void) {
      return sceKernelGetProcessTimeCounter() / 1000ULL; // Microseconds
  }
  
@@ -38534,7 +39398,7 @@ index b280666..64d44e8 100644
  }
  
  int32_t sceKernelGettimeofday(OrbisKernelTimeval *tv) {
-@@ -81,20 +91,47 @@ int32_t sceKernelGetCurrentCpu(void) {
+@@ -81,20 +108,47 @@ int32_t sceKernelGetCurrentCpu(void) {
      return 0;
  }
  
@@ -38586,3 +39450,72 @@ index b280666..64d44e8 100644
  }
  
  int32_t sceKernelGetSystemSwVersion(OrbisKernelSwVersion *version) {
+@@ -188,8 +242,15 @@ void shim_sceKernelGetSystemSwVersion(GuestContext *ctx) {
+ 
+ int32_t sceKernelUuidCreate(void *uuid) {
+     if (!uuid) return 0x80020016; // ORBIS_KERNEL_ERROR_EINVAL
++#ifdef PS4_LINUX_CPU
++    uint8_t u[16];
++    if (getentropy(u, sizeof(u)) != 0) return 0x80020005; // ORBIS_KERNEL_ERROR_EIO
++    u[6] = (u[6] & 0x0f) | 0x40; // UUID version 4
++    u[8] = (u[8] & 0x3f) | 0x80; // RFC variant
++#else
+     uuid_t u;
+     uuid_generate(u);
++#endif
+     memcpy(uuid, u, sizeof(u));
+     return 0;
+ }
+@@ -432,7 +493,8 @@ static bool g_sigusr1_installed = false;
+ static void host_sigusr1_handler(int sig, siginfo_t *si, void *ucontext_raw) {
+     (void)si;
+     (void)ucontext_raw;
+-    if (sig != 30) return;
++    if (sig != SIGUSR1) return;
++    sig = 30; // Orbis SIGUSR1, independent of the host signal number.
+ 
+     uint64_t handler = __atomic_load_n(&g_exception_handlers[sig], __ATOMIC_ACQUIRE);
+     if (!handler) return;
+diff --git a/pkg/runtime/modules/libkernel/ps4_sysmodule.c b/pkg/runtime/modules/libkernel/ps4_sysmodule.c
+index 48df69a..69e389e 100644
+--- a/pkg/runtime/modules/libkernel/ps4_sysmodule.c
++++ b/pkg/runtime/modules/libkernel/ps4_sysmodule.c
+@@ -7,7 +7,11 @@
+ #include <pthread.h>
+ #include <errno.h>
+ #include <unistd.h>
++#ifdef PS4_LINUX_CPU
++#include <openssl/evp.h>
++#else
+ #include <CommonCrypto/CommonDigest.h>
++#endif
+ 
+ #define MAX_LOADED_MODULES 64
+ #define MAX_PRX_MODULES 64
+@@ -66,12 +70,26 @@ static const char k_b64[] =
+ 
+ // Sony NID: SHA-1(name || suffix), first 8 bytes byte-swapped, base64 without padding, '/' → '-'.
+ static void sce_nid(const char *name, char out[12]) {
++#ifdef PS4_LINUX_CPU
++    unsigned char hash[EVP_MAX_MD_SIZE];
++    unsigned int len;
++    EVP_MD_CTX *md = EVP_MD_CTX_new();
++    if (!md || !EVP_DigestInit_ex(md, EVP_sha1(), NULL) ||
++        !EVP_DigestUpdate(md, name, strlen(name)) ||
++        !EVP_DigestUpdate(md, k_nid_suffix, sizeof(k_nid_suffix)) ||
++        !EVP_DigestFinal_ex(md, hash, &len) || len != 20) {
++        fprintf(stderr, "Cannot compute PS4 symbol NID\n");
++        abort();
++    }
++    EVP_MD_CTX_free(md);
++#else
+     uint8_t hash[CC_SHA1_DIGEST_LENGTH];
+     CC_SHA1_CTX sha;
+     CC_SHA1_Init(&sha);
+     CC_SHA1_Update(&sha, name, strlen(name));
+     CC_SHA1_Update(&sha, k_nid_suffix, sizeof(k_nid_suffix));
+     CC_SHA1_Final(hash, &sha);
++#endif
+ 
+     uint8_t rev[8];
+     for (int i = 0; i < 8; i++) {

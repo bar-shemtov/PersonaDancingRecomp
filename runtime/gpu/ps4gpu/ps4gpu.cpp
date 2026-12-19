@@ -7,6 +7,13 @@
 // rewritten against guest addresses and the host runtime's event queues.
 #include "ps4gpu.h"
 
+#if defined(__linux__)
+#include <SDL3/SDL_init.h>
+#include <SDL3/SDL_video.h>
+#include <cerrno>
+#include <cstring>
+#include <unistd.h>
+#else
 #include <TargetConditionals.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -24,6 +31,7 @@ extern "C" kern_return_t mach_vm_remap(vm_map_t target_task, mach_vm_address_t* 
 #include <mach/thread_policy.h>
 #if TARGET_OS_IPHONE
 #include <os/proc.h>
+#endif
 #endif
 #include <pthread.h>
 #include <time.h>
@@ -117,6 +125,26 @@ State* g_state = nullptr;
 // The presentation window of the running library: set by ps4gpu_init, cleared before shutdown. The
 // host resizes it from the main thread (ps4gpu_set_surface_size).
 std::atomic<Frontend::WindowSDL*> g_surface_window{nullptr};
+
+#if defined(__linux__)
+// SDL3's property lookup is restricted to the main thread. Vulkan instance
+// creation can happen later on the guest's first graphics submission.
+SDL_Window* g_prepared_window = nullptr;
+Frontend::WindowSystemInfo g_prepared_info{};
+#endif
+
+u64 NowNs() {
+#if defined(__linux__)
+    timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        std::perror("ps4gpu: clock_gettime");
+        std::abort();
+    }
+    return u64(now.tv_sec) * 1'000'000'000 + now.tv_nsec;
+#else
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#endif
+}
 
 // Development counters (PS4GPU_STATS=1, see core/debug_state.h): the Vulkan commands shadPS4
 // records are counted by wrapping the dispatcher's entry points; the totals are printed once per
@@ -328,7 +356,7 @@ void Install() {
 void OnFlip() {
     static u64 frames = 0;
     static u64 window_start = 0;
-    const u64 now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const u64 now = NowNs();
     if (window_start == 0) {
         window_start = now;
     }
@@ -385,10 +413,6 @@ void OnFlip() {
     window_start = now;
 }
 } // namespace Stats
-
-u64 NowNs() {
-    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-}
 
 // Host pause (ps4gpu_pause / ps4gpu_resume). `requested` parks the command processor (inside a
 // command, so at a point where it holds no Vulkan state half-built), g_present_pause parks the
@@ -498,6 +522,17 @@ u32 FlipSpacingTicks(u32 rate, u32 hz) {
 }
 
 void WaitUntilNs(u64 t_ns) {
+#if defined(__linux__)
+    const timespec deadline{time_t(t_ns / 1'000'000'000), long(t_ns % 1'000'000'000)};
+    int rc;
+    do {
+        rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, nullptr);
+    } while (rc == EINTR);
+    if (rc != 0) {
+        std::fprintf(stderr, "ps4gpu: clock_nanosleep failed: %s\n", std::strerror(rc));
+        std::abort();
+    }
+#else
     static mach_timebase_info_data_t tb;
     if (tb.denom == 0) {
         mach_timebase_info(&tb);
@@ -507,8 +542,10 @@ void WaitUntilNs(u64 t_ns) {
     if (abs > mach_absolute_time()) {
         mach_wait_until(abs);
     }
+#endif
 }
 
+#if defined(__APPLE__)
 // Ordinary timed sleeps on macOS overshoot by several ms (about 4.4 ms median measured on the
 // development host); a time-constraint thread wakes within tens of microseconds. Same policy as
 // shadPS4's Common::SetCurrentThreadRealtime for its PresentThread (computation = period / 2).
@@ -529,6 +566,8 @@ void SetPresentThreadRealtime() {
         std::fprintf(stderr, "ps4gpu: present thread time-constraint policy failed (%d)\n", kr);
     }
 }
+
+#endif
 
 // Tick for the next flip: the first tick not earlier than (now - slack), and at least
 // rate + 1 ticks after the previous flip (one flip per (rate + 1) vblanks). A late request
@@ -600,6 +639,16 @@ void LogPresentStats(u32 hz) {
     if (!always && hz == kVblankHz) {
         return;
     }
+#if defined(__linux__)
+    double footprint_mb = -1.0;
+    if (auto* f = std::fopen("/proc/self/statm", "r")) {
+        unsigned long resident = 0;
+        if (std::fscanf(f, "%*s %lu", &resident) == 1) {
+            footprint_mb = double(resident) * sysconf(_SC_PAGESIZE) / 1048576.0;
+        }
+        std::fclose(f);
+    }
+#else
     task_vm_info_data_t vm{};
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     const double footprint_mb =
@@ -607,6 +656,7 @@ void LogPresentStats(u32 hz) {
                 KERN_SUCCESS
             ? double(vm.phys_footprint) / 1048576.0
             : -1.0;
+#endif
     char available[64] = "";
 #if TARGET_OS_IPHONE
     std::snprintf(available, sizeof available, ", available %.0f MB",
@@ -621,8 +671,12 @@ void LogPresentStats(u32 hz) {
 }
 
 void PresentThread() {
+#if defined(__linux__)
+    pthread_setname_np(pthread_self(), "ps4gpu:Present");
+#else
     pthread_setname_np("ps4gpu:Present");
     SetPresentThreadRealtime();
+#endif
     bool have_last = false;
     u64 last_tick = 0;
     u32 last_hz = 0;
@@ -830,6 +884,38 @@ int PatchFlipRequest(uint64_t dcb_addr, uint32_t dcb_bytes, s32 buffer_index) {
 
 } // namespace
 
+#if defined(__linux__)
+extern "C" int ps4gpu_linux_prepare_window(SDL_Window* window) {
+    if (g_state || !window || !SDL_IsMainThread() ||
+        !(SDL_GetWindowFlags(window) & SDL_WINDOW_VULKAN)) {
+        return -1;
+    }
+    const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (!props || !driver) {
+        std::fprintf(stderr, "[ps4gpu] SDL window properties unavailable: %s\n", SDL_GetError());
+        return -1;
+    }
+    Frontend::WindowSystemInfo info{};
+    if (std::strcmp(driver, "wayland") == 0) {
+        info.type = Frontend::WindowSystemType::Wayland;
+        info.display_connection = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+        info.render_surface = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+    } else if (std::strcmp(driver, "x11") == 0) {
+        info.type = Frontend::WindowSystemType::X11;
+        info.display_connection = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+        const auto id = SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+        info.render_surface = reinterpret_cast<void*>(static_cast<uintptr_t>(id));
+    }
+    if (!info.display_connection || !info.render_surface) {
+        std::fprintf(stderr, "[ps4gpu] no native Vulkan surface handles for SDL driver %s\n", driver);
+        return -1;
+    }
+    g_prepared_info = info;
+    g_prepared_window = window;
+    return 0;
+}
+#else
 extern "C" int ps4gpu_create_backing_view(uint8_t* guest_base, uint64_t size,
                                           uint8_t** backing_out) {
     if (!guest_base || !size || !backing_out) {
@@ -849,10 +935,34 @@ extern "C" int ps4gpu_create_backing_view(uint8_t* guest_base, uint64_t size,
     return 0;
 }
 
+#endif
+
 extern "C" int ps4gpu_init(const Ps4GpuConfig* cfg) {
     if (g_state || !cfg || !cfg->guest_base || !cfg->guest_size) {
         return -1;
     }
+    Frontend::WindowSystemInfo info{};
+#if defined(__linux__)
+    // A second private mmap would not observe writes to protected CPU pages.
+    // linux_guest_create supplies distinct views of one shared sparse file.
+    if (!cfg->backing_base || cfg->backing_base == cfg->guest_base) {
+        std::fprintf(stderr, "[ps4gpu] Linux requires the shared guest backing view\n");
+        return -1;
+    }
+    if (cfg->linux_window) {
+        if (g_prepared_window != cfg->linux_window && ps4gpu_linux_prepare_window(cfg->linux_window)) {
+            std::fprintf(stderr, "[ps4gpu] prepare the SDL Vulkan window on the main thread first\n");
+            return -1;
+        }
+        info = g_prepared_info;
+        g_prepared_window = nullptr;
+    }
+#else
+    if (cfg->metal_layer) {
+        info.type = Frontend::WindowSystemType::Metal;
+        info.render_surface = cfg->metal_layer;
+    }
+#endif
     Ps4Gpu::GuestMemoryConfig gm;
     gm.guest_base = cfg->guest_base;
     gm.backing_base = cfg->backing_base;
@@ -886,11 +996,8 @@ extern "C" int ps4gpu_init(const Ps4GpuConfig* cfg) {
 
     g_state->liverpool = std::make_unique<AmdGpu::Liverpool>();
     g_state->liverpool->SetVoPort(&g_state->vo_port);
-    Frontend::WindowSystemInfo info{};
     s32 width = 1920, height = 1080;
-    if (cfg->metal_layer) {
-        info.type = Frontend::WindowSystemType::Metal;
-        info.render_surface = cfg->metal_layer;
+    if (info.render_surface) {
         width = cfg->surface_width ? s32(cfg->surface_width) : width;
         height = cfg->surface_height ? s32(cfg->surface_height) : height;
     }
@@ -910,7 +1017,7 @@ extern "C" int ps4gpu_init(const Ps4GpuConfig* cfg) {
     g_state->liverpool->BindRasterizer(g_state->rasterizer.get());
     g_state->presenter = std::make_unique<Ps4Gpu::Presenter>(
         *g_state->instance, *g_state->scheduler, *g_state->rasterizer,
-        cfg->metal_layer ? g_state->window.get() : nullptr);
+        info.render_surface ? g_state->window.get() : nullptr);
     g_state->present_thread = std::thread(PresentThread);
     return 0;
 }

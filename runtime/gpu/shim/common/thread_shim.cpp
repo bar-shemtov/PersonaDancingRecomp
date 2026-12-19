@@ -14,7 +14,11 @@ void SetCurrentThreadRealtime(std::chrono::nanoseconds) {}
 void SetCurrentThreadPriority(ThreadPriority) {}
 
 void SetCurrentThreadName(const char* name) {
+#if defined(__linux__)
+    pthread_setname_np(pthread_self(), name);
+#else
     pthread_setname_np(name);
+#endif
 }
 
 void SetThreadName(void*, const char*) {}
