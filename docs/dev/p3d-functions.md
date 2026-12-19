@@ -84,6 +84,34 @@ by counting back from the end. Keep the action block last.
    widget. This keeps other pending edits intact until OK. A new boolean can follow
    the FPS row. A new numeric row requires separate evidence for the value store.
 
+## Main menu and its pictures
+
+`games/p3d/p3d_main_menu.c` adds QUIT as a seventh row and draws it from the game's own
+pictures. All sprites here come from one 2048 × 1024 layout texture; one texel is half a
+layout unit.
+
+| Guest window | Behavior and dependencies |
+| --- | --- |
+| `153a30–153be0` | Create. Six rows are added to the list at `object+0x20` with `200620(list, 0)`; a seventh is added at `153b5d`. |
+| `155a40–157f20` | Draw while the column slides in. The row loop at `155fc0–1560b6` asks for the width of part `28 + row` at `155ff1` and draws it at `156087`. After the loop, a switch at `1560c7` (rows 0–5) sums the selected row's letter widths into `xmm1`; other rows jump to `15622b` with `xmm1` as it is. |
+| `157f20–158b70` | Draw the settled column, also dimmed behind SYSTEM and CONFIG. Alpha is the low byte of `[rbp-30]`, the picture draw is at `158067`, and it tail-calls `158b70`. |
+| `158b70–158f10` | Selected row's letters. Per row it builds tables of letter parts, settled x and spread x, plus a y, and calls `158f10(stripes, layout, counter, parts, settled, spread, xmm0 x, xmm1 y, [rsp] count, [rsp+8] alpha)`. That function draws every outline part, then every face (`part + 14`), then the stripes masked by the letters. |
+| `45f10`, `45bd0–45e20` | Draw a layout part: `edi` RGBA colour (alpha in the low byte), `esi` part, `rdx` layout, `ecx` flags, `xmm0/1` x/y, `xmm2` depth (not a scale). Flag `4` mirrors left to right and `2` top to bottom (texture corner order, table `4511a0`). A part outside the layout asserts (`app_spr.c:563`). |
+| `45de6` | The quad call (`204780`). `rsi` points at the normalized texture rectangle and `rbx` at the part record (texel rectangle at `+28`). Rewriting the rectangle draws part of a picture; its size follows the rectangle, and a negative size only moves the quad. |
+| `458c0` | Width of a part in layout units (`rdi` layout, `esi` part). |
+| `1558d0` | Help line of the selected item, `13da90(row + 1)`. `13da60` hides it and `13da30` shows it again. |
+| `153be0` states 10–15 | SYSTEM and its CROSS-SAVE choice. The low three bits of `[object+18]` run the circle animation: `3` opens it and sets `8` when done, `5` closes it and sets `10`. State 10 opens SYSTEM's circle and state 11 is its list (`object+140`). On CROSS-SAVE, state 12 shrinks that list (`1580c0`) and opens a small "SELECT" circle. States 13–14 load resource `39` once and set flag `1a`. State 15 is the choice: Up/Down toggles byte `[object+150]` (`154ed4`), Cross plays sound 1 and saves (`13c200`) or loads (`13c250`), and Circle closes it back to state 11 through state 12 (`153eee`). |
+| `158430` | Draws the choice: `[object+148]` is the highlight y, eased to row × 40. The rows' text is drawn in the game's font by `2dbd0(edi colour, rdx text, xmm0 x, xmm1 y)`, first normally (`158626`, `158696`) and then masked by the highlight (`158714`, `158788`). The text is "Save" and "Load" for the language in `906620` (0 English … 4 Spanish). |
+
+Letter parts: `1`–`8` D A N C I (N) G !, `9` T, `a` U, `b` O, `c` R, `d` L, `12` S, `13` Y,
+`e`/`10` E/M. Unselected pictures: `28 + row`, i.e. `29` TUTORIAL, `2c` CONFIG and `2d` SYSTEM.
+QUIT's confirmation reuses that choice in a quit mode. Its rows read "Quit game" and the
+game's own "Back" (pause menu label 7 of the table at `5c9250`, 38 labels per language).
+"Back" is selected first. Cross on "Quit game" calls the host's quit handler
+(`ps4gpu_menu_quit_now`), and "Back" or Circle close the circle back to the main menu (state
+8). The pause menu (`167bd0`) and the notify windows (`160ce0`, `161c20`) are not usable
+there: the pause menu does not draw on the main menu, and the notify windows only offer OK.
+
 ## Changing a hook safely
 
 - Inspect the caller, return path and live registers in the local disassembly and

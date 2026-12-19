@@ -358,13 +358,118 @@
       "address": "0x153d9f",
       "function": "p3d_hook_main_menu_confirm",
       "expect": "test al, al",
-      "reason": "main menu (task state 8): al = Cross pressed; the P3D_DEV_START=config development route confirms here (pkg/runtime/games/p3d/p3d_intro.c)"
+      "reason": "main menu (task state 8): al = Cross pressed; the P3D_DEV_START=config development route confirms here (pkg/runtime/games/p3d/p3d_intro.c); Cross on the port's QUIT item opens the game's own quit choice instead (pkg/runtime/games/p3d/p3d_main_menu.c)"
     },
     {
       "address": "0x153db9",
       "function": "p3d_hook_main_menu_item",
       "expect": "cmp eax, 0x5",
       "reason": "main menu: eax = the confirmed item (4 = CONFIG, opened through 0x134800); the P3D_DEV_START=config development route answers CONFIG (pkg/runtime/games/p3d/p3d_intro.c)"
+    },
+    {
+      "address": "0x153b5d",
+      "function": "p3d_hook_main_menu_add_quit",
+      "expect": "mov rdi, qword ptr [rbx+0x140]",
+      "reason": "main menu create (mainmenu/mainMenu_P3.c 0x153a30): rbx = the menu object; after the six rows of the list at +0x20, appends a seventh, the port's QUIT, through the game's own row add (0x200620) (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x155ff1",
+      "function": "p3d_hook_main_menu_row_width",
+      "expect": "call 0x458c0",
+      "reason": "main menu draw, sliding column: the width of an unselected row's picture (rdi = layout, esi = part 0x28 + row), where it slides in from; QUIT's part 0x2e does not exist (app_spr.c assert), CONFIG's is asked for (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x155ff6",
+      "function": "p3d_hook_main_menu_row_width_done",
+      "expect": "lea eax, ptr [r15-0x3]",
+      "reason": "main menu draw, sliding column: xmm0 = that width, r13d = the part; for QUIT scaled from CONFIG's to the QUIT word's (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x156087",
+      "function": "p3d_hook_main_menu_draw_part",
+      "expect": "call 0x45f10",
+      "reason": "main menu draw, sliding column: an unselected row's picture (edi = colour, esi = layout part 0x28 + row, rdx = layout, xmm0..2 = x, y, scale); QUIT asks for part 0x2e, which the layout lacks (app_spr.c assert): the word is drawn here from crops of the CONFIG and TUTORIAL pictures and the game's call gets a real part with alpha 0 (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x1560c7",
+      "function": "p3d_hook_main_menu_draw_big",
+      "expect": "mov eax, r13d",
+      "reason": "main menu draw, after the row loop: r13d = the selected row, index of the switch that sums its letters' widths into xmm1 for the slide (rows 0..5; others jump past it to 0x15622b); for QUIT puts the width of its letters there (0x458c0 per part) (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x158067",
+      "function": "p3d_hook_main_menu_rows_part",
+      "expect": "call 0x45f10",
+      "reason": "main menu settled column (0x157f20, also drawn dimmed behind SYSTEM and CONFIG): an unselected row's picture; QUIT is drawn as in p3d_hook_main_menu_draw_part (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1558d0",
+      "function": "p3d_main_menu_help",
+      "expect": "push rbp",
+      "reason": "main menu: help line of the selected item (0x13da90(row + 1), pictures in helpstring/help.spr6); on QUIT hides the game's line (0x13da60), shown again (0x13da30) on the next item (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x158b70",
+      "function": "p3d_main_menu_letters",
+      "expect": "push rbp",
+      "reason": "main menu: the selected row's letters (edi = row; per-row tables of letter parts, settled and spread x, y for 0x158f10, which draws outlines, white faces and the stripes masked by them); row 6 (QUIT) gets a table of the game's letters O, R's leg (cropped) as Q, U, I, T (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x153eee",
+      "function": "p3d_hook_main_menu_choice_closed",
+      "expect": "mov dword ptr [r12+0x18], eax",
+      "reason": "main menu QUIT: state 12 (the Save/Load circle closed, the state already set to 11, the SYSTEM submenu); in quit mode the main menu comes back instead (pkg/runtime/games/p3d/p3d_main_menu.h)"
+    },
+    {
+      "address": "0x153f73",
+      "function": "p3d_hook_main_menu_choice_cross",
+      "expect": "test al, al",
+      "reason": "main menu QUIT: state 15 (the Save/Load choice), al = Cross pressed; in quit mode Cross quits through the host or closes the circle instead of saving or loading"
+    },
+    {
+      "address": "0x158626",
+      "function": "p3d_hook_main_menu_choice_top",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the Save/Load choice draw 0x158430, first row's text (rdx); in quit mode \"Quit game\""
+    },
+    {
+      "address": "0x158714",
+      "function": "p3d_hook_main_menu_choice_top",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the same row drawn highlighted"
+    },
+    {
+      "address": "0x158696",
+      "function": "p3d_hook_main_menu_choice_bottom",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the Save/Load choice draw 0x158430, second row's text (rdx); in quit mode the game's pause menu label Back"
+    },
+    {
+      "address": "0x158788",
+      "function": "p3d_hook_main_menu_choice_bottom",
+      "expect": "call 0x2dbd0",
+      "reason": "main menu QUIT: the same row drawn highlighted"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1580c0",
+      "function": "p3d_main_menu_system_list",
+      "expect": "push rbp",
+      "reason": "main menu QUIT: the SYSTEM submenu's list draw, which state 12 draws shrinking away while the Save/Load circle opens; not drawn in quit mode"
+    },
+    {
+      "address": "0x45c0d",
+      "function": "p3d_hook_sprite_part",
+      "expect": "mov r12d, esi",
+      "reason": "sprite part draw (0x45f10 -> 0x45bd0): esi = the layout part being drawn, for p3d_hook_sprite_quad (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "address": "0x45de6",
+      "function": "p3d_hook_sprite_quad",
+      "expect": "call 0x204780",
+      "reason": "sprite part draw: the quad (rsi = normalized texture rectangle, rbx = part record, texel rectangle at +0x28; xmm0..2 = x, y, scale); while the main menu draws QUIT, the part it crops gets the crop's texture rectangle and position (pkg/runtime/games/p3d/p3d_main_menu.c)"
     }
   ]
 }

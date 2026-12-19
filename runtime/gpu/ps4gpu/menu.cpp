@@ -1593,6 +1593,17 @@ extern "C" void ps4gpu_menu_escape(void) {
     }
 }
 
+extern "C" int ps4gpu_menu_quit_now(void) {
+    void (*quit)() = nullptr;
+    {
+        std::scoped_lock lk{g_mutex};
+        quit = g_quit_handler;
+    }
+    if (!quit) return 0;
+    quit();
+    return 1;
+}
+
 extern "C" void ps4gpu_menu_set_quit_handler(void (*quit)(void)) {
     std::scoped_lock lk{g_mutex};
     g_quit_handler = quit;

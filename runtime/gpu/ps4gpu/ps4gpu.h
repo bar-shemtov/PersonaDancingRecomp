@@ -370,10 +370,13 @@ void ps4gpu_menu_set_pixels_per_point(float pixels_per_point);
 /* Host, iOS: the left and right screen insets in points (notch or Dynamic Island side); the menu keeps
  * its window clear of them. */
 void ps4gpu_menu_set_side_insets(float left, float right);
-/* Host: called on the present thread when the player confirms Quit. The host must not return
- * control to the game from it (ps4_macos_host_user_quit exits the process). NULL: Quit only closes
- * the prompt. */
+/* Host: called on the present thread when the player confirms Quit, or on the game's thread by
+ * ps4gpu_menu_quit_now. The host must not return control to the game from it
+ * (ps4_macos_host_user_quit exits the process). NULL: Quit only closes the prompt. */
 void ps4gpu_menu_set_quit_handler(void (*quit)(void));
+/* Any thread: quit now through the host's quit handler, which does not return (the game's own quit
+ * choice, games/p3d/p3d_main_menu.c). Returns 0 when no handler is set. */
+int ps4gpu_menu_quit_now(void);
 /* Host: called on the present thread when the player confirms "Restart now" for launch-only settings
  * (render resolution, PS4 Pro mode) that differ from this run. The host re-executes the game; it must
  * not return. NULL: the menu only says the change applies at next launch. */
