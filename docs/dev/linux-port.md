@@ -6,8 +6,8 @@ uses the same ahead-of-time translator, [overlay](translator-overlay.md) and
 builds. Guest AMD64 state, imports, stack, TLS and address translation stay
 explicit even though the host is also AMD64. The [developer launcher](#launcher)
 builds and starts the game. CONFIG → PORT and F1 reach the
-[in-game settings](../user/settings-and-controls.md). A standalone Linux package
-is still pending.
+[in-game settings](../user/settings-and-controls.md). Players get the launcher as
+an [AppImage](../user/linux-app.md) ([decision 0012](../decisions/0012-linux-appimage.md)).
 
 ## Status (2026-12-19)
 
@@ -141,6 +141,31 @@ Details expands the log.
   change and on `SIGUSR1`. `PS4RECOMP_LAUNCHER_AUTOPLAY=1` plays once the game
   is ready.
 
+## AppImage and kit mode
+
+`tools/package_linux_app.py` builds the release AppImage in the pinned `manylinux_2_28`
+image (glibc 2.28, GCC 14). It needs Docker or the CI container; on a newer system the
+result only runs on that system's glibc or newer.
+
+```sh
+docker run --rm -v "$PWD:$PWD" -w "$PWD" <IMAGE from the tool> bash -c \
+  'P=/opt/python/cp312-cp312/bin/python3; $P tools/package_linux_app.py deps &&
+   $P tools/package_linux_app.py appimage --version 0.0.0 --label dev'
+python3 tools/package_linux_app.py check build/linux-app/PersonaDancingRecomp-0.0.0-dev-x86_64.AppImage
+```
+
+The AppImage holds a checkout-shaped tree with `tools/`, `runtime/` and `kit/`. When
+`kit/kit.json` exists, the tools run in kit mode:
+- `linux_build.py` copies the prebuilt translator and `pkg/runtime`, and puts
+  `kit/bin` (Ninja) on `PATH`.
+- `linux_runtime.py` compiles against the kit's headers and links the static FFmpeg,
+  OpenSSL and FreeType, plus `libps4gpu.so` and SDL3. It copies both shared libraries
+  to `translated/lib` (RPATH `$ORIGIN/lib`).
+- `linux_preflight.py` checks only the C compiler, the C library headers and the kit.
+
+The launcher also runs the kit's Python and reads the source revision from
+`kit.json`.
+
 ## Next steps
 
 1. Play a complete song with a physical controller and confirm audio by ear.
@@ -148,5 +173,5 @@ Details expands the log.
 2. Record frame-time distribution, underruns and audio-to-judgment drift.
    Compare against the same chart on a working Apple build.
 3. Repeat on X11 and the Intel GPU.
-4. Script the dependency acquisition in `build/linux/` with pinned
-   checksums, so the launcher can build on a machine without them.
+4. Run the AppImage on Ubuntu 22.04 and a current distribution, on Wayland and
+   X11, through a complete build and a song.

@@ -1,9 +1,10 @@
 # Release process
 
-The shared artifact is the game-free macOS app (decision
-[0010](../decisions/0010-distribution-without-game-code.md)). It contains no game code, data, title or
-artwork; each user builds the game from their own files on first launch. GitHub Actions builds and
-publishes it; the same steps also run by hand.
+The shared artifacts are the game-free macOS app (decision
+[0010](../decisions/0010-distribution-without-game-code.md)) and the game-free Linux AppImage (decision
+[0012](../decisions/0012-linux-appimage.md)). They contain no game code, data, title or artwork; each user
+builds the game from their own files on first launch. GitHub Actions builds and publishes them; the same
+steps also run by hand.
 
 ## What a release contains
 
@@ -12,6 +13,8 @@ Only these files, built on a runner that has no game files at all:
 | File | What it is |
 | --- | --- |
 | `PersonaDancingRecomp-<version>[-<label>].zip` | the launcher app from `tools/package_macos_app.py --release`: the translator, `recomp-builder`, the runtime sources, the prebuilt game-independent libraries for macOS and iPhoneOS (so the app can build the user's personal IPA) and the license texts |
+| `PersonaDancingRecomp-<version>[-<label>]-x86_64.AppImage` | the Linux launcher from `tools/package_linux_app.py appimage`: the launcher, the tools, a prebuilt kit (translator, Ninja, Python, `libps4gpu.so`, SDL3, static FFmpeg H.264, OpenSSL `libcrypto` and FreeType, codec sources) and the license texts |
+| `linux-package.json` | the AppImage's record: pinned sources and hashes, build image digest |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md` | the project license (GPL-2.0-only) and the third-party notices |
 | `package.json`, `bundle-scan.json` | packaging record (revisions, pins, hashes, sizes) and the no-game-content scan |
 | `SHA256SUMS.txt` | SHA-256 of every file above (`shasum -a 256 -c SHA256SUMS.txt`) |
@@ -33,7 +36,11 @@ also rejects game-like or IPA file names in the zip.
 | `workflow_dispatch` | on `main` with `publish` checked: the nightly. On any other ref, or without `publish`: a dry run; the files are only a workflow artifact (`release-files`, kept 14 days) |
 
 The `build` job (macOS runner, `contents: read`) fetches the pinned sources, builds the GPU stacks for
-macOS and iPhoneOS, packages the app and checks it. The `publish` job (Ubuntu, the only job with
+macOS and iPhoneOS, packages the app and checks it. The `linux` job (Ubuntu runner in the pinned
+`manylinux_2_28` container, glibc 2.28 and GCC 14) runs `tools/package_linux_app.py deps`, `appimage` and
+`check` (game-like names, no glibc symbol newer than 2.28, `libps4gpu.so` exporting only `ps4gpu_*`, the
+launcher drawing every screen offscreen). `workflow_dispatch` takes `platforms` (`both`, `macos`, `linux`)
+for a dry run of one platform; publishing needs both. The `publish` job (Ubuntu, the only job with
 `contents: write`) downloads that artifact and creates the release with `gh` and the workflow's
 `GITHUB_TOKEN`; no other secret is used. A newer push to the same ref cancels a running build
 (concurrency group per ref). The repository variable `NIGHTLY_DISABLED=true` stops nightly and dry-run branch builds on
