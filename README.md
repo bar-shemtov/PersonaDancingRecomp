@@ -1,10 +1,12 @@
 # Persona Dancing Recomp
 
-A native port of **Persona 3: Dancing in Moonlight** (PS4) to Mac, iPhone and iPad.
+A native PC and mobile port of **Persona 3: Dancing in Moonlight** (PS4) for macOS, iOS,
+iPadOS and Linux.
 
-The game's PS4 code is translated ahead of time into C and compiled with Apple's toolchain.
-There is no emulator and no JIT. A host runtime replaces the PS4 system libraries, and
-shadPS4's video core draws the game on Metal through the KosmicKrisp Vulkan driver.
+The game's PS4 code is translated ahead of time into C and compiled for each platform as a
+native program. There is no emulator and no JIT. A host runtime replaces the PS4 system
+libraries, and shadPS4's video core draws the game through Vulkan: natively on Linux, and
+on Metal through the KosmicKrisp driver on Apple devices.
 
 You need your own copy of the game. This repository contains no game code or assets.
 
@@ -15,7 +17,7 @@ You need your own copy of the game. This repository contains no game code or ass
 | macOS, Apple silicon | Playable: story, songs, DLC, saves, controllers, up to 4K and 240 Hz |
 | iPhone and iPad | Playable from a personal sideloaded build, with touch controls |
 | iPhone Duo | Playable open and closed, with a two-screen portrait layout and an editable pad |
-| Linux x86-64 | Experimental: reaches the story with scripted input; songs untested |
+| Linux x86-64 | New and experimental: reaches the story with scripted input; songs untested |
 | Persona 5: Dancing in Starlight | Early: boots on Linux to the tutorial; no song completed |
 
 Only the US release of P3D (CUSA12636, version 01.00) is supported. Code the port does
@@ -33,7 +35,13 @@ by playing and by targeted tests, not proven for every code path.
 **iPhone and iPad:** the Mac app builds a personal package for your device. See the
 [iOS guide](docs/user/ios-app.md).
 
-**Linux:** download the AppImage from the same release. See the [Linux guide](docs/user/linux-app.md).
+**Linux** (x86-64, glibc 2.28 or later, a Vulkan driver)
+
+1. Install a C compiler once, for example `sudo apt install build-essential` or `sudo dnf install gcc glibc-devel`.
+2. Download the AppImage from the same release, make it executable and run it.
+3. Choose your decrypted game folder. The launcher builds the game on your PC, then starts it.
+
+The [Linux guide](docs/user/linux-app.md) covers other distributions and FUSE.
 
 More help: [your game files](docs/user/game-files.md),
 [settings and controls](docs/user/settings-and-controls.md),
@@ -50,7 +58,9 @@ Interactive Entertainment, ATLUS or SEGA.
 
 ## Build from source
 
-You need an Apple silicon Mac with Xcode, Homebrew, Go and Python.
+For Linux, see the [Linux port](docs/dev/linux-port.md) (`tools/linux_build.py`).
+
+For macOS and iOS you need an Apple silicon Mac with Xcode, Homebrew, Go and Python.
 [Building](docs/dev/building.md) has the details. In short:
 
 ```sh
@@ -70,7 +80,7 @@ Contributors should read [CONTRIBUTING.md](CONTRIBUTING.md) and the
 | --- | --- |
 | `tools/` | Intake, build, packaging and run tools |
 | `runtime/` | Host runtime, the translator patch and P3D profile, the GPU library |
-| `apps/` | The Mac launcher and iOS app files |
+| `apps/` | The Mac and Linux launchers and iOS app files |
 | `tests/` | Game-free fixtures and tool tests |
 | `docs/` | [User guides](docs/user/), [developer docs](docs/dev/), [decisions](docs/decisions/), [past reviews](docs/reviews/README.md) |
 
