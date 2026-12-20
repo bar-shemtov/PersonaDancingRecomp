@@ -1,4 +1,358 @@
 {
   "executable_sha256": "7f06b9d29f4b99348b6f7baa30d990c824805e4badb02a19eabc9da51754d974",
-  "hooks": []
+  "hooks": [
+    {
+      "address": "0x1d6bee",
+      "function": "ps4_hook_p3d_render_size",
+      "expect": "mov dword ptr [rsp+0x2c], ebx",
+      "reason": "render size: P5D counterpart of the P3D hook at 0x1d40fe (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x2030e3",
+      "function": "ps4_hook_p3d_list_update",
+      "expect": "mov r14d, eax",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x2005f3 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1f42d6",
+      "function": "ps4_hook_p3d_pad_virtual",
+      "expect": "mov dword ptr [rbx+0x1c], 0x0",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1f17e6 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x21b7c4",
+      "function": "ps4_hook_p3d_title_press",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x218cd4 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x3c53f",
+      "function": "ps4_hook_p3d_message_advance",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x3c53f (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x74d00",
+      "function": "ps4_hook_p3d_result_update",
+      "expect": "push rbp",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x71bc0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x53dc0",
+      "function": "ps4_hook_p3d_yesno_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x50c80 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x53e79",
+      "function": "ps4_hook_p3d_yesno_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x50d39 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1af4d2",
+      "function": "ps4_hook_p3d_ms_rows_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ac9e2 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1afd99",
+      "function": "ps4_hook_p3d_ms_rows_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad2a9 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1affd6",
+      "function": "ps4_hook_p3d_ms_entries_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad4e6 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b13d5",
+      "function": "ps4_hook_p3d_ms_entries_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ae8e5 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1af6bc",
+      "function": "ps4_hook_p3d_ms_slots_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1acbcc (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b31bd",
+      "function": "ps4_hook_p3d_ms_slots_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1b06cd (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1aeb96",
+      "function": "ps4_hook_p3d_ms_chara_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ac0a6 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b00c5",
+      "function": "ps4_hook_p3d_ms_chara_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad5d5 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b0258",
+      "function": "ps4_hook_p3d_ms_setting_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad768 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b02bf",
+      "function": "ps4_hook_p3d_ms_setting_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad7cf (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1afd55",
+      "function": "ps4_hook_p3d_ms_start_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad265 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b18b4",
+      "function": "ps4_hook_p3d_ms_start_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1aedc4 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13a1a6",
+      "function": "ps4_hook_p3d_config_ok",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x137066 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x18746a",
+      "function": "ps4_hook_p3d_custom_ok",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1841aa (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b3d4b",
+      "function": "ps4_hook_p3d_ms_rows_single",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1b125b (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x195e54",
+      "function": "ps4_hook_p3d_gameplay_input",
+      "expect": "xor edi, edi",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x194424 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x164251",
+      "function": "ps4_hook_p3d_notify_press",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x160f91 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b1b19",
+      "function": "ps4_hook_p3d_ms_sort_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1af029 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b3233",
+      "function": "ps4_hook_p3d_ms_sort_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1b0743 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x142cc0",
+      "function": "ps4_hook_p3d_keyhelp_entry",
+      "expect": "push rbp",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x13fb80 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x142c94",
+      "function": "ps4_hook_p3d_keyhelp_end",
+      "expect": "mov rax, qword ptr [r13]",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x13fb54 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b5678",
+      "function": "ps4_hook_p3d_song_row_y",
+      "expect": "vmovss xmm0, dword ptr [rbp-0x118]",
+      "reason": "touch: P5D counterpart of the P3D hook at 0x1b2b88 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b53f6",
+      "function": "ps4_hook_p3d_song_band_y",
+      "expect": "vmovss xmm1, dword ptr [rbp-0xbc]",
+      "reason": "touch: P5D counterpart of the P3D hook at 0x1b2906 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x195efd",
+      "function": "ps4_hook_p3d_scratch_option",
+      "expect": "test al, al",
+      "reason": "touch: P5D counterpart of the P3D hook at 0x1944cd (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x5f160",
+      "function": "ps4_hook_p3d_dance_scene",
+      "expect": "push rbp",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x5c020 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x219c86",
+      "function": "ps4_hook_p3d_staffroll_skip",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x217196 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1aef5c",
+      "function": "ps4_hook_p3d_ms_mode_up",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ac46c (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1b01cb",
+      "function": "ps4_hook_p3d_ms_mode_down",
+      "expect": "test al, al",
+      "reason": "mouse: P5D counterpart of the P3D hook at 0x1ad6db (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x298982",
+      "function": "ps4_hook_p3d_frame_dt",
+      "expect": "vmovss dword ptr [r14+0x8], xmm0",
+      "reason": "frame time: P5D counterpart of the P3D hook at 0x295e92 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1379b0",
+      "function": "p3d_config_menu_create",
+      "expect": "push rbp",
+      "reason": "config menu create (mainmenu/config/configMenu.c): P5D counterpart of the P3D hook at 0x134870 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1379d6",
+      "function": "p3d_config_menu_size",
+      "expect": "xor esi, esi",
+      "reason": "config menu create: P5D counterpart of the P3D hook at 0x134896 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x137a86",
+      "function": "p3d_config_menu_loop",
+      "expect": "mov qword ptr [rbp+0xfffffe80], rax",
+      "reason": "config menu create, before its row loop (r15 = 0, ends at r15 == 0x1c at 0x134c6d): P5D counterpart of the P3D hook at 0x134946 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x137ba0",
+      "function": "p3d_config_menu_row",
+      "expect": "lea r14, ptr [rcx+8*rax]",
+      "reason": "config menu create row loop: P5D counterpart of the P3D hook at 0x134a60 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x137c9e",
+      "function": "p3d_config_switch_create",
+      "expect": "cmp edx, 0x1b",
+      "reason": "config menu create: P5D counterpart of the P3D hook at 0x134b5e (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x139c46",
+      "function": "p3d_config_switch_a",
+      "expect": "cmp ecx, 0x12",
+      "reason": "config menu update: P5D counterpart of the P3D hook at 0x136b06 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13a072",
+      "function": "p3d_config_switch_b",
+      "expect": "cmp eax, 0x12",
+      "reason": "config menu update: P5D counterpart of the P3D hook at 0x136f32 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13a446",
+      "function": "p3d_config_switch_input",
+      "expect": "cmp eax, 0x15",
+      "reason": "config menu update: P5D counterpart of the P3D hook at 0x137306 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13a053",
+      "function": "p3d_config_legend",
+      "expect": "call 0x1420d0",
+      "reason": "config button legend: P5D counterpart of the P3D hook at 0x136f13 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13a55a",
+      "function": "p3d_config_confirm",
+      "expect": "test al, al",
+      "reason": "config action: P5D counterpart of the P3D hook at 0x13741a (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13d6ff",
+      "function": "p3d_config_help_color",
+      "expect": "xor esi, esi",
+      "reason": "config help draw: P5D counterpart of the P3D hook at 0x13a5bf (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13c4fc",
+      "function": "p3d_config_help_color",
+      "expect": "xor esi, esi",
+      "reason": "config help draw in P5D's second draw routine 0x13be30: r13 = menu, edi = RGBA, as in P3D's help draw; suppresses the stale game help on port rows"
+    },
+    {
+      "address": "0x13ad21",
+      "function": "p3d_config_switch_change",
+      "expect": "cmp eax, 0x19",
+      "reason": "config menu update: P5D counterpart of the P3D hook at 0x137be1 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fccc0",
+      "function": "p3d_flag_get",
+      "expect": "mov rcx, qword ptr [rip+0x5f2089]",
+      "reason": "flag store get (edi = id, bit array at [0x7eacd0]); reserved ids 0xff00+ are the port's config rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md): P5D counterpart of the P3D hook at 0x1fa1d0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fcce0",
+      "function": "p3d_flag_set",
+      "expect": "push rbp",
+      "reason": "flag store set (edi = id, bound [0x7eacd8]); reserved ids 0xff00+ are the port's config rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md): P5D counterpart of the P3D hook at 0x1fa1f0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fcd30",
+      "function": "p3d_flag_clear",
+      "expect": "push rbp",
+      "reason": "flag store clear (edi = id); reserved ids 0xff00+ are the port's config rows (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md): P5D counterpart of the P3D hook at 0x1fa240 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13dfbb",
+      "function": "p3d_config_switch_row",
+      "expect": "cmp eax, 0x1b",
+      "reason": "config menu row draw (0x13ade0, called per visible item by the list draw 0x13a0e0): P5D counterpart of the P3D hook at 0x13ae7b (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x13cb1e",
+      "function": "p3d_config_switch_row",
+      "expect": "cmp eax, 0x1b",
+      "reason": "config menu row draw: P5D draws the CONFIG rows through the second draw routine 0x13be30 (P3D's 0x138cf0, which P3D uses only for an animation); same per-id switch, so port rows answer with their proxy id"
+    },
+    {
+      "address": "0x13e4f6",
+      "function": "p3d_config_switch_refresh",
+      "expect": "cmp edx, 0x19",
+      "reason": "config menu refresh of every item's value (0x13b330 loop; Default reads defaults through 0xd1970): P5D counterpart of the P3D hook at 0x13b3b6 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xd4ab0",
+      "function": "p3d_config_default",
+      "expect": "test dil, dil",
+      "reason": "config defaults (dil = 1 value / 0 flag, esi = id; unknown ids give 0); reserved ids 0xff00+ answer the port rows' defaults (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md): P5D counterpart of the P3D hook at 0xd1970 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x220552",
+      "function": "p3d_hook_boot_intro",
+      "expect": "cmp byte ptr [rip+0x6fa9ff], 0x0",
+      "reason": "boot sequence (task update 0x21d9a0, state 2): P5D counterpart of the P3D hook at 0x21da62 (tools/dev/port_hooks.py)"
+    }
+  ]
 }

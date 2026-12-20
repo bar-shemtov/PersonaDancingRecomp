@@ -26,11 +26,16 @@ class GameProfilesTest(unittest.TestCase):
                 self.assertIs(game_profiles.for_key(profile.key), profile)
         self.assertEqual(len(pins), len(profiles))
 
-    def test_p5d_starts_without_hooks(self):
-        # Phase 1 of docs/dev/p5d-plan.md: P5D hooks need P5D evidence before they are added.
-        p5d = game_profiles.for_title("CUSA12380")
-        self.assertEqual(json.loads(p5d.hooks.read_text())["hooks"], [])
-        self.assertTrue(json.loads(game_profiles.for_key("p3d").hooks.read_text())["hooks"])
+    def test_p5d_hooks_are_ports_of_p3d_hooks(self):
+        # docs/dev/p5d-plan.md phase 4: P5D's hooks are counterparts of P3D's in the P5D executable
+        # (tools/dev/port_hooks.py); the translator checks each address and instruction against it.
+        def hooks(key):
+            return json.loads(game_profiles.for_key(key).hooks.read_text())["hooks"]
+
+        p5d = hooks("p5d")
+        self.assertTrue(p5d)
+        self.assertEqual(len(p5d), len({h["address"] for h in p5d}))
+        self.assertLessEqual({h["function"] for h in p5d}, {h["function"] for h in hooks("p3d")})
 
     def test_unknown_titles_are_refused(self):
         for title in ("CUSA00001", "", None):

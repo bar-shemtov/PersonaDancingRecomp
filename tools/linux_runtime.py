@@ -20,7 +20,7 @@ modules/libSceNet/ps4_net modules/libSceNetCtl/ps4_netctl
 modules/libSceVideodec/ps4_videodec modules/libSceVideodec/ps4_videodec_h264
 modules/libSceVideoOut/ps4_videoout modules/libSceGnmDriver/ps4_gnmdriver
 modules/libSceGnmDriver/ps4_gpu_shadps4 linux/linux_host linux/pad linux/dialogs linux/audio linux/settings_menu modules/libSceVideoOut/ps4_render_size
-core/ps4_host_pause core/ps4_input_map core/ps4_game_mouse
+core/ps4_host_pause core/ps4_input_map core/ps4_game_mouse core/ps4_game
 modules/libScePad/ps4_p3d_menu_mouse modules/libSceVideoOut/ps4_frame_time games/p3d/p3d_config_menu games/p3d/p3d_intro games/p3d/p3d_main_menu
 kernel/syscalls/ps4_syscalls
 modules/libkernel/ps4_kernel_sys modules/libkernel/ps4_ulobjmgr
