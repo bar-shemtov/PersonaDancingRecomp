@@ -1,6 +1,6 @@
 # P5D plan: from intake to a playable song
 
-Status (2026-12-20): intake and phase 1 are done. Phase 2 is partly met and phase 3 has not started
+Status (2026-12-20): phases 1 to 3 are met on macOS and Linux, and most of phase 4 is ported
 (section 4). Written by one agent; not an independent review. P5D is Persona 5: Dancing in
 Starlight (PS4, US). Every address, hook and compatibility claim needs P5D evidence of its own
 ([strategy](strategy.md), [decision 0011](../decisions/0011-game-integration-layer.md)).
@@ -150,3 +150,25 @@ Open for phase 2:
 - The visual effect of the blend-op warning.
 
 Phase 3 needs scripted input that plays the notes, or a save past the tutorial.
+
+### macOS and the ported features (2026-12-20)
+
+The user played P5D on Linux and then on macOS (M1 Pro): songs reach the result screen and saves
+persist. A Vita save (`system.bin`) loads when copied in as `SYSTEM.DAT`; the format is the same.
+
+`tools/dev/port_hooks.py` proposed the P5D sites (19,125 of 19,264 functions match P3D's once
+branch targets and RIP displacements are masked). `runtime/boot/p5d-cusa12380-hooks.json` holds 58
+hooks; the runtime picks the title's data addresses and list-caller sites in `core/ps4_game.c`.
+P5D draws the CONFIG rows and help through a second routine, so it needs two hooks P3D does not.
+
+| Feature | P5D state (scripted macOS probes) |
+| --- | --- |
+| Skip intro | Works |
+| CONFIG port rows and help | Rows draw correctly. Toggling them, their pages and OK were not tested |
+| Mouse | Title, main menu, SYSTEM submenu, CONFIG value controls, song list, partner and dancer entries respond to clicks. Result screen, pause menu, tutorial, custom, social and collection screens use P3D's positions and are not verified. Some lists have no site yet (callers `0x105c4d`, `0x105ad4`) |
+| 120 FPS in songs | The present clock switches to 120 Hz. The GPU is the limit (97% busy): 70 to 75 frames/s at 720p, 52 to 64 at 1080p. P3D reaches 114 to 116 on the same Mac |
+| Render size | Setting applies |
+
+Not ported: the main menu QUIT item (P5D's main menu function differs), replay detection, the
+CROSS-SAVE hover, add-on content, the packaged app and launcher, and the iOS compact memory layout
+(its GPU pool size is P3D's).
