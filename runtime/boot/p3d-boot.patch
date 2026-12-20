@@ -30945,10 +30945,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..010608b
+index 0000000..7794f3a
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1391 @@
+@@ -0,0 +1,1359 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31736,84 +31736,20 @@ index 0000000..010608b
 +@end
 +
 +@interface PS4ViewController : UIViewController
-+@property(nonatomic, readonly) PS4MetalView *game;
 +@end
 +
-+@implementation PS4ViewController {
-+    BOOL _manual, _inverted;
-+    UIDeviceOrientation _lastDirection;
-+}
++@implementation PS4ViewController
 +- (void)loadView {
 +    PS4MetalView *view = [[PS4MetalView alloc] initWithFrame:CGRectZero]; // sized by the window
 +    view.backgroundColor = UIColor.blackColor;
 +    view.multipleTouchEnabled = YES;
 +    [view addPointerRecognizers];
 +    [view observeLayoutInputs];
-+    // UIKit owns the root view transform. Rotate a child so the Metal layer,
-+    // pad and UIKit touch conversion share exactly one coordinate system.
-+    self.view = [UIView new];
-+    _game = view;
-+    [self.view addSubview:view];
-+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(flipGame:)
-+                                              name:PS4PortraitFlipNotification object:view];
-+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceChanged:)
-+                                              name:UIDeviceOrientationDidChangeNotification object:nil];
-+    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
-+}
-+- (void)dealloc {
-+    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
-+}
-+- (void)deviceChanged:(NSNotification *)note {
-+    [self.view setNeedsLayout];
-+}
-+- (void)flipGame:(NSNotification *)note {
-+    _manual = YES;
-+    _inverted = !_inverted;
-+    [self.view setNeedsLayout];
-+}
-+- (void)viewDidLayoutSubviews {
-+    [super viewDidLayoutSubviews];
-+    const CGRect bounds = self.view.bounds;
-+    const UIDeviceOrientation physical = UIDevice.currentDevice.orientation;
-+    const UIInterfaceOrientation scene = self.view.window.windowScene.effectiveGeometry.interfaceOrientation;
-+    const BOOL inner = MIN(bounds.size.width, bounds.size.height) >= 600 &&
-+                       self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
-+    // On the open Duo the device axes are a quarter turn from the inner panel.
-+    // Measured with the horizontal hinge and camera down: LandscapeRight.
-+    // PortraitUpsideDown is a normal landscape hold here. Ignore flat readings.
-+    if (!inner) _lastDirection = UIDeviceOrientationUnknown;
-+    else if (UIDeviceOrientationIsValidInterfaceOrientation(physical) && _lastDirection != physical) {
-+        _lastDirection = physical;
-+        _manual = NO;
-+        fprintf(stderr, "[ps4-ios] inner device %ld scene %ld\n", (long)physical, (long)scene);
-+    }
-+    const BOOL down = _lastDirection == UIDeviceOrientationLandscapeRight;
-+    const BOOL sideways = down && bounds.size.width > bounds.size.height && UIInterfaceOrientationIsLandscape(scene);
-+    if (!sideways && bounds.size.width >= bounds.size.height) _manual = NO;
-+    if (!_manual) _inverted = inner && !sideways && UIInterfaceOrientationIsPortrait(scene) &&
-+                               (down != (scene == UIInterfaceOrientationPortraitUpsideDown));
-+    CGAffineTransform rotation = _inverted ? CGAffineTransformMakeScale(-1, -1) : CGAffineTransformIdentity;
-+    CGSize size = bounds.size;
-+    if (sideways) {
-+        size = CGSizeMake(size.height, size.width);
-+        const CGFloat sign = scene == UIInterfaceOrientationLandscapeLeft ? 1 : -1;
-+        rotation = CGAffineTransformConcat(rotation, CGAffineTransformMake(0, sign, -sign, 0, 0, 0));
-+    }
-+    if (!CGAffineTransformEqualToTransform(_game.transform, rotation)) {
-+        ps4_ios_touch_pad_release(_game);
-+        ps4_game_mouse_leave();
-+        _game.transform = rotation;
-+        [_game setNeedsLayout];
-+        fprintf(stderr, "[ps4-ios] portrait flip %d quarter-turn %d manual %d device %ld scene %ld\n",
-+                _inverted, sideways, _manual, (long)physical, (long)scene);
-+    }
-+    if (!CGSizeEqualToSize(_game.bounds.size, size))
-+        _game.bounds = (CGRect){CGPointZero, size};
-+    _game.center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
++    self.view = view;
 +}
 +- (void)viewDidAppear:(BOOL)animated {
 +    [super viewDidAppear:animated];
-+    [_game becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
++    [self.view becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
 +}
 +- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 +- (BOOL)prefersStatusBarHidden { return YES; }
@@ -31945,6 +31881,34 @@ index 0000000..010608b
 +
 +@implementation PS4SceneDelegate
 +
++// On the open Duo the camera-down hold reported LandscapeRight in device
++// coordinates, while the scene retained its previous landscape orientation.
++// Ask UIKit to rotate the whole scene. Never transform just the game view.
++- (void)requestPortraitIfNeeded {
++    UIWindowScene *scene = self.window.windowScene;
++    const CGSize size = scene.effectiveGeometry.coordinateSpace.bounds.size;
++    if (scene.activationState != UISceneActivationStateForegroundActive ||
++        self.window.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
++        MIN(size.width, size.height) < 600 || scene.effectiveGeometry.interfaceOrientationLocked ||
++        UIDevice.currentDevice.orientation != UIDeviceOrientationLandscapeRight ||
++        scene.effectiveGeometry.interfaceOrientation == UIInterfaceOrientationPortraitUpsideDown) return;
++    fprintf(stderr, "[ps4-ios] requesting upside-down portrait from scene %ld\n",
++            (long)scene.effectiveGeometry.interfaceOrientation);
++    UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc]
++        initWithInterfaceOrientations:UIInterfaceOrientationMaskPortraitUpsideDown];
++    [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
++        fprintf(stderr, "[ps4-ios] scene rotation declined: %s\n", error.localizedDescription.UTF8String);
++    }];
++}
++
++- (void)deviceDirectionChanged:(NSNotification *)notification {
++    [self requestPortraitIfNeeded];
++}
++
++- (void)dealloc {
++    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
++}
++
 +- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
 +      options:(UISceneConnectionOptions *)options {
 +    (void)session;
@@ -31955,11 +31919,13 @@ index 0000000..010608b
 +    self.window.rootViewController = controller;
 +    [self.window makeKeyAndVisible];
 +    g_window = self.window;
-+    [controller loadViewIfNeeded];
-+    g_view = controller.game;
++    g_view = controller.view;
 +    g_metalLayer = (CAMetalLayer *)g_view.layer;
 +    UIApplication.sharedApplication.idleTimerDisabled = YES; // no auto-lock while the game runs
 +
++    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
++    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceDirectionChanged:)
++                                              name:UIDeviceOrientationDidChangeNotification object:nil];
 +    start_or_explain(controller);
 +}
 +
@@ -31968,6 +31934,7 @@ index 0000000..010608b
 +    fprintf(stderr, "[ps4-ios] scene active\n");
 +    g_scene_active = YES;
 +    lifecycle_try_resume();
++    [self requestPortraitIfNeeded];
 +}
 +
 +- (void)sceneWillResignActive:(UIScene *)scene {
@@ -32005,6 +31972,7 @@ index 0000000..010608b
 +            now.coordinateSpace.bounds.size.width, now.coordinateSpace.bounds.size.height,
 +            previous.coordinateSpace.bounds.size.width, previous.coordinateSpace.bounds.size.height,
 +            windowScene.screen.bounds.size.width, windowScene.screen.bounds.size.height);
++    fprintf(stderr, "[ps4-ios] scene orientation %ld\n", (long)now.interfaceOrientation);
 +    display_rate_retarget_main();
 +    [g_view setNeedsLayout];
 +    // Measured in the iPhone Duo simulator: after closing the device the camera's occlusion region was
@@ -33394,10 +33362,10 @@ index 0000000..cd99821
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h
 new file mode 100644
-index 0000000..ebc2ba1
+index 0000000..aa89654
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,24 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the on-screen DualShock 4 style controls under the picture (iPhone held upright or in tabletop
 +// posture). Geometry and finger rules: modules/libScePad/ps4_touch_pad.h; where the controls go:
@@ -33407,8 +33375,6 @@ index 0000000..ebc2ba1
 +#if TARGET_OS_IPHONE
 +#import <UIKit/UIKit.h>
 +#include "ps4_ios_view_area.h"
-+
-+#define PS4PortraitFlipNotification @"PS4PortraitFlip"
 +
 +// Whether the setting (0 automatic, 1 always, 2 off) asks for the controls now: automatic means no game
 +// controller is connected.
@@ -33426,10 +33392,10 @@ index 0000000..ebc2ba1
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
 new file mode 100644
-index 0000000..7b1c893
+index 0000000..4fefb30
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,390 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the on-screen controls (ps4_ios_touch_pad.h). The pictures of the controls are drawn once per layout;
 +// a press only scales or moves a layer, so nothing is redrawn while playing.
@@ -33591,11 +33557,6 @@ index 0000000..7b1c893
 +        }];
 +        if (!reset && (sticks ? _layout.sticks : _layout.triggers)) action.state = UIMenuElementStateOn;
 +        [actions addObject:action];
-+    }
-+    if (self.superview.bounds.size.height > self.superview.bounds.size.width) {
-+        [actions addObject:[UIAction actionWithTitle:@"Flip 180°" image:nil identifier:nil handler:^(UIAction *unused) {
-+            [NSNotificationCenter.defaultCenter postNotificationName:PS4PortraitFlipNotification object:weak.superview];
-+        }]];
 +    }
 +    _more.menu = [UIMenu menuWithTitle:@"Layout" children:actions];
 +}

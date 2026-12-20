@@ -35,8 +35,9 @@ On iOS 27.3 the camera-down hold with a horizontal hinge reported device directi
 (landscape right) while the scene stayed in its previous landscape direction. Device direction 2
 (portrait upside down) was a landscape hold. Check both landscape directions with the hinge
 vertical. Neither should show a portrait pad. From each, turn to camera-down portrait and
-verify the game is upright above the controls, then tap a known button. A swapped drawable
-size alone cannot verify the orientation.
+verify the game is upright above the controls, then tap a known button. Check the scene orientation and system keyboard as well as the drawable.
+Record a declined UIKit request or a retained landscape scene separately. The app must never
+rotate the game independently of its window.
 
 The October Xcode 27.2 install on Duo establishes installation only. Prior simulator
 and geometry checks are in [review 0021](../reviews/0021-ios-settings-and-iphone-duo.md).
