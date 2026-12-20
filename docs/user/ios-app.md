@@ -69,8 +69,7 @@ saved layout. Editing disables pad input and does not pause the game.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
 With the Duo open, hold it upright with the hinge horizontal and the camera at the bottom.
-When UIKit reports upside-down portrait, the game turns the picture and pad together even if the
-window stays in landscape. It keeps the last direction when laid flat.
+The game turns the picture and pad together even if the window stays in landscape. It keeps the last direction when laid flat.
 For a manual half turn while the pad is visible, use **Edit layout → ••• → Flip 180°**.
 The override ends when you leave portrait or the phone reports the opposite portrait direction.
 

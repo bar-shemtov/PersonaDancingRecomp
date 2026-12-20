@@ -30945,7 +30945,7 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..3a7a236
+index 0000000..010608b
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 @@ -0,0 +1,1391 @@
@@ -31778,16 +31778,16 @@ index 0000000..3a7a236
 +    const UIInterfaceOrientation scene = self.view.window.windowScene.effectiveGeometry.interfaceOrientation;
 +    const BOOL inner = MIN(bounds.size.width, bounds.size.height) >= 600 &&
 +                       self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
-+    // A camera-down device can retain either landscape scene. Use the
-+    // explicit UIKit device direction only for this missing orientation.
-+    // A flat or face-down phone has no new direction.
++    // On the open Duo the device axes are a quarter turn from the inner panel.
++    // Measured with the horizontal hinge and camera down: LandscapeRight.
++    // PortraitUpsideDown is a normal landscape hold here. Ignore flat readings.
 +    if (!inner) _lastDirection = UIDeviceOrientationUnknown;
 +    else if (UIDeviceOrientationIsValidInterfaceOrientation(physical) && _lastDirection != physical) {
 +        _lastDirection = physical;
 +        _manual = NO;
 +        fprintf(stderr, "[ps4-ios] inner device %ld scene %ld\n", (long)physical, (long)scene);
 +    }
-+    const BOOL down = _lastDirection == UIDeviceOrientationPortraitUpsideDown;
++    const BOOL down = _lastDirection == UIDeviceOrientationLandscapeRight;
 +    const BOOL sideways = down && bounds.size.width > bounds.size.height && UIInterfaceOrientationIsLandscape(scene);
 +    if (!sideways && bounds.size.width >= bounds.size.height) _manual = NO;
 +    if (!_manual) _inverted = inner && !sideways && UIInterfaceOrientationIsPortrait(scene) &&
@@ -31796,7 +31796,7 @@ index 0000000..3a7a236
 +    CGSize size = bounds.size;
 +    if (sideways) {
 +        size = CGSizeMake(size.height, size.width);
-+        const CGFloat sign = scene == UIInterfaceOrientationLandscapeRight ? 1 : -1;
++        const CGFloat sign = scene == UIInterfaceOrientationLandscapeLeft ? 1 : -1;
 +        rotation = CGAffineTransformConcat(rotation, CGAffineTransformMake(0, sign, -sign, 0, 0, 0));
 +    }
 +    if (!CGAffineTransformEqualToTransform(_game.transform, rotation)) {

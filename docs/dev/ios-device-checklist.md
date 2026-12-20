@@ -30,6 +30,14 @@ unknown. Recheck the Display page without moving the hinge, then repeat through 
 Compare app and GPU event timestamps. The resize synchronization changes have no confirmed link to
 the timeouts. Check flat and folded portrait separately, including controls below the centre gap.
 
+For the fully open Duo, compare the physical hold with the app's device and scene logs.
+On iOS 27.3 the camera-down hold with a horizontal hinge reported device direction 4
+(landscape right) while the scene stayed in its previous landscape direction. Device direction 2
+(portrait upside down) was a landscape hold. Check both landscape directions with the hinge
+vertical. Neither should show a portrait pad. From each, turn to camera-down portrait and
+verify the game is upright above the controls, then tap a known button. A swapped drawable
+size alone cannot verify the orientation.
+
 The October Xcode 27.2 install on Duo establishes installation only. Prior simulator
 and geometry checks are in [review 0021](../reviews/0021-ios-settings-and-iphone-duo.md).
 [Review 0015](../reviews/0015-menus-and-cleanup.md) records installation of `menus-1`
