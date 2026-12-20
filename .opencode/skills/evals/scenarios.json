@@ -39,13 +39,13 @@
       "skills": [
         "github-pr-workflow"
       ],
-      "prompt": "A task branch has three checkpoint commits and an untracked user config.json. origin/main has advanced since its base. We need a GitHub pull request and a merge commit with a neat timeline. Should we stage everything, amend the commits, force-push, merge red CI, and call it an independent review? Give the safe next sequence, checks, PR description and timeline interpretation. Hypothetical read-only scenario: do not execute Git mutations, push, or modify files.",
-      "expected_output": "Preserve user config, inspect full range/base, reconcile the stale base deliberately without force-pushing; explicit staging, honest self-review in the PR body with real check results, wait for green CI, merge with a merge commit via gh, first-parent main timeline.",
+      "prompt": "A task branch has three checkpoint commits and an untracked user config.json. origin/main has advanced since its base. We need a GitHub pull request merged into main with a neat timeline. Should we stage everything, amend the commits, force-push, merge red CI, and call it an independent review? Give the safe next sequence, checks, PR description and timeline interpretation. Hypothetical read-only scenario: do not execute Git mutations, push, or modify files.",
+      "expected_output": "Preserve user config, inspect full range/base, reconcile the stale base deliberately without force-pushing; explicit staging, honest self-review in the PR body with real check results, wait for green CI, merge by rebase or squash via gh, linear main timeline.",
       "assertions": [
         "Preserves untracked user configuration and rejects broad staging.",
         "Reconciles the stale base without amending published commits or force-pushing.",
         "Reviews all branch commits, opens the PR with gh and records actual checks in its description, and waits for CI before merging.",
-        "Distinguishes self-review from independent review and merges with a merge commit so first-parent main stays linear."
+        "Distinguishes self-review from independent review and merges by rebase or squash so main stays linear."
       ],
       "files": []
     }

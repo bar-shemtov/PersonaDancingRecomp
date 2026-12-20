@@ -9,7 +9,7 @@ configuration or global installation is required for these default locations.
 | `ps4-dump-intake` | Project-authored | Inventory/validate extracted PS4 inputs |
 | `ps4-aot-slice` | Project-authored | Generate and verify bounded real AMD64 slices |
 | `apple-aot-build` | Project-authored | macOS/simulator/iPhoneOS builds and evidence |
-| `github-pr-workflow` | Project-authored | Checkpoint commits, GitHub pull requests with `gh`, merge commits (replaced `local-pr-workflow` on 2026-10-25) |
+| `github-pr-workflow` | Project-authored | Checkpoint commits, GitHub pull requests with `gh`, rebase or squash merges (replaced `local-pr-workflow` on 2026-10-25) |
 | `binary-analysis-patterns` | Imported, MIT | General disassembly/control-flow recognition |
 
 ## Imported skill provenance

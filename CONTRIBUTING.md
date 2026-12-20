@@ -36,7 +36,7 @@ python3 tools/build_ps4gpu.py check-patch
 Use short-lived task branches, small commits with `chore:`, `ci:`, `docs:`, `feat:`, `fix:` or
 `test:` prefixes, and a GitHub pull request against `main` whose description records the scope,
 changes, actual check results and review. CI must be green before merging; pull requests are
-merged with a merge commit. The full procedure is [docs/dev/git-workflow.md](docs/dev/git-workflow.md).
+merged by rebase or squash. The full procedure is [docs/dev/git-workflow.md](docs/dev/git-workflow.md).
 State honestly whether a review was a self-review.
 
 ## Rules that matter

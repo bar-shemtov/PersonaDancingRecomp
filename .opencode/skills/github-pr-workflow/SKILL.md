@@ -31,14 +31,14 @@ standing user authorization within a requested task. Local PR records in
    branch. Never merge red CI or merge `main` into the task branch. If the base
    moved, review the intervening changes and reconcile as described in
    `docs/dev/git-workflow.md`. Report any base change and recheck CI.
-7. Merge with a merge commit so first-parent `main` stays the readable timeline:
-   `gh pr merge <n> --merge --delete-branch --subject "merge: <outcome> (#<n>)"`.
-   Then `git switch main && git pull --ff-only` and verify with
-   `git log --first-parent --oneline -5`.
+7. Merge by rebase (keeps the checkpoint commits) or squash (one commit); `main` takes
+   no merge commits: `gh pr merge <n> --rebase --delete-branch`, or
+   `gh pr merge <n> --squash --delete-branch --subject "<type>: <outcome> (#<n>)"`.
+   Then `git switch main && git pull --ff-only` and verify with `git log --oneline -5`.
 
 ## Output and boundaries
 
-Report the branch, checkpoint commits, PR URL, check results, merge commit, and final
+Report the branch, checkpoint commits, PR URL, check results, merged commits, and final
 status. Pushing `main` directly, force-pushing, changing repository settings or
 visibility, deleting other people's branches, and creating releases or tags need
 explicit permission. Never change Git config, bypass hooks, amend published commits,
