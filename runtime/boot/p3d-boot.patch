@@ -30945,10 +30945,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..7794f3a
+index 0000000..7974711
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1327 @@
+@@ -0,0 +1,1336 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31880,6 +31880,15 @@ index 0000000..7794f3a
 +@end
 +
 +@implementation PS4SceneDelegate
++
++// iOS 27 asks the scene. Without this the iPhone default (all but upside down) applied, so the open
++// Duo's camera-down portrait was refused. iPad keeps the landscape-only Info.plist entry.
++- (UIInterfaceOrientationMask)supportedInterfaceOrientationsForWindowScene:(UIWindowScene *)windowScene {
++    const UIInterfaceOrientationMask mask = windowScene.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad
++        ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
++    fprintf(stderr, "[ps4-ios] scene orientations 0x%lx\n", (unsigned long)mask);
++    return mask;
++}
 +
 +- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
 +      options:(UISceneConnectionOptions *)options {
@@ -33360,10 +33369,10 @@ index 0000000..aa89654
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
 new file mode 100644
-index 0000000..4fefb30
+index 0000000..cbbf203
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,412 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the on-screen controls (ps4_ios_touch_pad.h). The pictures of the controls are drawn once per layout;
 +// a press only scales or moves a layer, so nothing is redrawn while playing.
@@ -33401,6 +33410,7 @@ index 0000000..4fefb30
 +    Ps4TouchPad _pad;
 +    Ps4TouchLayout _layout;
 +    BOOL _editingPad;
++    int _posture; // -1 not yet known, 0 closed or single display, 1 the open iPhone Duo's inner display
 +    int _selected;
 +    __weak UITouch *_drag;
 +    NSUInteger _editGeneration;
@@ -33415,11 +33425,20 @@ index 0000000..4fefb30
 +    Ps4TouchPadState _state;
 +}
 +
-+static NSString *const layoutKey = @"PortraitPad.v1";
++// The open Duo keeps its own layout. Until one is saved, it starts from the closed layout.
++static NSString *const layoutKey = @"PortraitPad.v1", *const openLayoutKey = @"PortraitPad.open.v1";
 +static const CGFloat barHeight = 48;
 +
++- (int)currentPosture {
++    UIWindowScene *scene = self.window.windowScene;
++    if (!scene) return _posture;
++    const CGSize screen = scene.screen.bounds.size;
++    return scene.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone && MIN(screen.width, screen.height) >= 600;
++}
++
 +- (void)loadLayout {
-+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:layoutKey];
++    NSDictionary *saved = _posture == 1 ? [NSUserDefaults.standardUserDefaults dictionaryForKey:openLayoutKey] : nil;
++    if (!saved) saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:layoutKey];
 +    _layout = (Ps4TouchLayout){0};
 +    _layout.sticks = [saved[@"sticks"] boolValue];
 +    _layout.triggers = [saved[@"triggers"] boolValue];
@@ -33436,7 +33455,7 @@ index 0000000..4fefb30
 +    NSMutableDictionary *saved = [@{@"sticks": @(_layout.sticks), @"triggers": @(_layout.triggers)} mutableCopy];
 +    for (int e = 0; e < PS4_TP_COUNT; e++)
 +        saved[@(e).stringValue] = @[@(_layout.control[e].x), @(_layout.control[e].y), @(_layout.control[e].size)];
-+    [NSUserDefaults.standardUserDefaults setObject:saved forKey:layoutKey];
++    [NSUserDefaults.standardUserDefaults setObject:saved forKey:_posture == 1 ? openLayoutKey : layoutKey];
 +}
 +
 +- (UIButton *)button:(NSString *)title action:(SEL)action {
@@ -33534,6 +33553,7 @@ index 0000000..4fefb30
 +        self.userInteractionEnabled = YES;
 +        self.multipleTouchEnabled = YES;
 +        self.mosaicColumns = 0;
++        _posture = -1;
 +        [self loadLayout];
 +        _selected = -1;
 +        _edit = [self button:@"Save" action:@selector(toggleEditor:)];
@@ -33565,6 +33585,17 @@ index 0000000..4fefb30
 +
 +- (void)layoutSubviews {
 +    [super layoutSubviews];
++    const int posture = [self currentPosture];
++    if (posture != _posture) {
++        // Opening or closing the Duo while editing ends the edit unsaved, like Cancel.
++        _editingPad = NO;
++        _selected = -1;
++        [self hideEdit];
++        _posture = posture;
++        [self loadLayout];
++        _laidOut = CGSizeZero;
++        fprintf(stderr, "[ps4-ios] portrait pad layout for the %s display\n", posture == 1 ? "open" : "closed");
++    }
 +    const CGSize size = CGSizeMake(self.bounds.size.width, MAX(0, MIN(self.controlsHeight, self.bounds.size.height) - barHeight));
 +    if (CGSizeEqualToSize(_laidOut, size)) return;
 +    _laidOut = size;

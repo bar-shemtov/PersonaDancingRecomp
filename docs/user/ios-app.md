@@ -68,7 +68,8 @@ their touch targets stay separate. **Save** keeps the layout on this device. **C
 saved layout. Editing disables pad input and does not pause the game.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
-iOS does not offer upside-down portrait on iPhone, including the open Duo, so camera-down portrait
-stays in the landscape the window last had. The game always follows the window's real orientation.
+On the open Duo, iOS 27 rotates the game window to camera-down portrait like the Home Screen. The
+game always follows the window's real orientation. The closed Duo and other iPhones offer only
+upright portrait.
 
-The app declares both portrait orientations, but iOS honours only the upright one on iPhone. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).
+The open Duo keeps its own pad layout. Until you save one there, it starts from the closed layout. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).
