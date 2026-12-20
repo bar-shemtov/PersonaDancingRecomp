@@ -68,8 +68,9 @@ their touch targets stay separate. **Save** keeps the layout on this device. **C
 saved layout. Editing disables pad input and does not pause the game.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
-On the inner display the game can turn the picture and pad together if the phone is upside down
-while iOS stays in portrait. For a manual override, use **Edit layout → ••• → Flip 180°**.
+With the Duo open, hold it upright with the camera at the bottom for about half a second.
+The game checks the accelerometer on the inner screen and turns the picture and pad together,
+even when iOS keeps the window in landscape. It keeps the last direction when laid flat. For a manual override, use **Edit layout → ••• → Flip 180°**.
 The override ends when you leave portrait or the phone reports the opposite portrait direction.
 
 The app requests both portrait orientations. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).
