@@ -59,11 +59,17 @@ the default "Automatic" they appear only while no controller is connected ("Touc
 also offers "Always" and "Off"). "Button Icons" set to "DualShock 4" shows PlayStation buttons in the app's
 own prompts whatever controller is connected.
 
-**Customize the controls.** Tap **Edit layout** below the pad between songs. Drag any control to move it,
+**Customize the controls.** Tap **Edit layout** below the pad between songs. The button disappears
+after five seconds or on the first pad touch. To bring it back, return to portrait from landscape
+or open and close game settings. Drag any control to move it,
 or tap one and use **−** and **+** to change its size from 70% to 160%. The d-pad moves as one piece.
 Use **•••** to show both sticks, add L2 and R2, or reset the layout. Leave space between buttons so
 their touch targets stay separate. **Save** keeps the layout on this device. **Cancel** restores the last
 saved layout. Editing disables pad input and does not pause the game.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
+On the inner display the game can turn the picture and pad together if the phone is upside down
+while iOS stays in portrait. For a manual override, use **Edit layout → ••• → Flip 180°**.
+The override ends when you leave portrait or the phone reports the opposite portrait direction.
+
 The app requests both portrait orientations. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).
