@@ -72,7 +72,7 @@ def main() -> int:
         "CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "SettingsPreview", "CFBundleName": "Settings Preview",
         "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.1", "CFBundleVersion": "1",
         "CFBundleInfoDictionaryVersion": "6.0", "MinimumOSVersion": MIN_OS, "LSRequiresIPhoneOS": True,
-        "UIDeviceFamily": [1, 2], "UILaunchScreen": {}, "UIRequiresFullScreen": True,
+        "UIDeviceFamily": [1, 2], "UILaunchScreen": {}, "UIRequiresFullScreen~ipad": True,
         "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
         "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationLandscapeLeft",
