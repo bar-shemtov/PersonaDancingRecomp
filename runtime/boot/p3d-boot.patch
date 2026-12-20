@@ -30945,10 +30945,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..ea079ac
+index 0000000..3a7a236
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1429 @@
+@@ -0,0 +1,1391 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -30973,7 +30973,6 @@ index 0000000..ea079ac
 +#import <AVFoundation/AVFoundation.h>
 +#import <ImageIO/ImageIO.h>
 +#import <Metal/Metal.h>
-+#import <CoreMotion/CoreMotion.h>
 +#import <QuartzCore/CAMetalLayer.h>
 +#include <errno.h>
 +#include <math.h>
@@ -31742,9 +31741,7 @@ index 0000000..ea079ac
 +
 +@implementation PS4ViewController {
 +    BOOL _manual, _inverted;
-+    CMMotionManager *_motion;
-+    BOOL _cameraDown, _candidate;
-+    int _samples;
++    UIDeviceOrientation _lastDirection;
 +}
 +- (void)loadView {
 +    PS4MetalView *view = [[PS4MetalView alloc] initWithFrame:CGRectZero]; // sized by the window
@@ -31764,7 +31761,6 @@ index 0000000..ea079ac
 +    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
 +}
 +- (void)dealloc {
-+    [_motion stopAccelerometerUpdates];
 +    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
 +}
 +- (void)deviceChanged:(NSNotification *)note {
@@ -31775,47 +31771,6 @@ index 0000000..ea079ac
 +    _inverted = !_inverted;
 +    [self.view setNeedsLayout];
 +}
-+// A fully open phone can keep the last landscape scene when held camera-down.
-+// Sample only on the inner display. Require two stable readings and keep the
-+// last orientation while flat so laying the phone down does not flip it.
-+- (void)trackInnerDisplay:(BOOL)inner {
-+    if (!inner) {
-+        [_motion stopAccelerometerUpdates];
-+        _motion = nil;
-+        _samples = 0;
-+        _cameraDown = NO;
-+        return;
-+    }
-+    if (_motion) return;
-+    _motion = [CMMotionManager new];
-+    if (!_motion.accelerometerAvailable) return;
-+    _motion.accelerometerUpdateInterval = 0.2;
-+    __weak PS4ViewController *weak = self;
-+    [_motion startAccelerometerUpdatesToQueue:NSOperationQueue.mainQueue
-+                                  withHandler:^(CMAccelerometerData *data, NSError *error) {
-+        PS4ViewController *owner = weak;
-+        if (!owner || !owner->_motion || !data || error) return;
-+        CMAcceleration a = data.acceleration;
-+        const BOOL vertical = fabs(a.y) > 0.55 && fabs(a.y) > fabs(a.x) + 0.15;
-+        const BOOL horizontal = fabs(a.x) > 0.55 && fabs(a.x) > fabs(a.y) + 0.15;
-+        if (!vertical && !horizontal) {
-+            owner->_samples = 0;
-+            return;
-+        }
-+        const BOOL down = vertical && a.y > 0;
-+        if (owner->_candidate != down) {
-+            owner->_candidate = down;
-+            owner->_samples = 0;
-+        }
-+        if (owner->_samples >= 2 || ++owner->_samples < 2) return;
-+        fprintf(stderr, "[ps4-ios] inner display pose %s\n", down ? "camera down" : horizontal ? "landscape" : "upright");
-+        if (owner->_cameraDown == down) return;
-+        owner->_cameraDown = down;
-+        owner->_manual = NO;
-+        [owner.view setNeedsLayout];
-+    }];
-+}
-+
 +- (void)viewDidLayoutSubviews {
 +    [super viewDidLayoutSubviews];
 +    const CGRect bounds = self.view.bounds;
@@ -31823,9 +31778,16 @@ index 0000000..ea079ac
 +    const UIInterfaceOrientation scene = self.view.window.windowScene.effectiveGeometry.interfaceOrientation;
 +    const BOOL inner = MIN(bounds.size.width, bounds.size.height) >= 600 &&
 +                       self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
-+    [self trackInnerDisplay:inner];
-+    const BOOL down = inner && (_motion.accelerometerActive ? _cameraDown :
-+                                physical == UIDeviceOrientationPortraitUpsideDown);
++    // A camera-down device can retain either landscape scene. Use the
++    // explicit UIKit device direction only for this missing orientation.
++    // A flat or face-down phone has no new direction.
++    if (!inner) _lastDirection = UIDeviceOrientationUnknown;
++    else if (UIDeviceOrientationIsValidInterfaceOrientation(physical) && _lastDirection != physical) {
++        _lastDirection = physical;
++        _manual = NO;
++        fprintf(stderr, "[ps4-ios] inner device %ld scene %ld\n", (long)physical, (long)scene);
++    }
++    const BOOL down = _lastDirection == UIDeviceOrientationPortraitUpsideDown;
 +    const BOOL sideways = down && bounds.size.width > bounds.size.height && UIInterfaceOrientationIsLandscape(scene);
 +    if (!sideways && bounds.size.width >= bounds.size.height) _manual = NO;
 +    if (!_manual) _inverted = inner && !sideways && UIInterfaceOrientationIsPortrait(scene) &&
@@ -31842,8 +31804,8 @@ index 0000000..ea079ac
 +        ps4_game_mouse_leave();
 +        _game.transform = rotation;
 +        [_game setNeedsLayout];
-+        fprintf(stderr, "[ps4-ios] portrait flip %d manual %d device %ld scene %ld\n",
-+                _inverted, _manual, (long)physical, (long)scene);
++        fprintf(stderr, "[ps4-ios] portrait flip %d quarter-turn %d manual %d device %ld scene %ld\n",
++                _inverted, sideways, _manual, (long)physical, (long)scene);
 +    }
 +    if (!CGSizeEqualToSize(_game.bounds.size, size))
 +        _game.bounds = (CGRect){CGPointZero, size};

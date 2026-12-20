@@ -48,7 +48,7 @@ MIN_OS = "26.0"  # Metal 4 (KosmicKrisp) needs iOS 26; see the decision record
 MIN_SDK = "27.1"
 FREETYPE = ("2.14.3", "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz",
             "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f")
-FRAMEWORKS = ("Metal", "UIKit", "Foundation", "CoreGraphics", "ImageIO", "AVFoundation", "CoreMotion", "QuartzCore",
+FRAMEWORKS = ("Metal", "UIKit", "Foundation", "CoreGraphics", "ImageIO", "AVFoundation", "QuartzCore",
               "GameController", "AudioToolbox", "VideoToolbox", "CoreMedia", "CoreVideo")
 GPU_STAGE = ROOT / "build/ps4gpu-ios/stage"  # tools/build_ps4gpu.py build-ios
 DRIVER = "libvulkan_kosmickrisp.dylib"
