@@ -58,8 +58,8 @@ needed within the requested task for: creating branches, committing, pushing tas
 branches, opening pull requests, and merging them once CI is green.
 
 - Keep `main` integrated and use short-lived task branches from `origin/main`.
-  Merge pull requests with a merge commit (`gh pr merge --merge`); inspect `main`
-  using first-parent history.
+  Merge pull requests by rebase or squash (`gh pr merge --rebase` or `--squash`);
+  `main` takes no merge commits.
 - Make small meaningful checkpoint commits; do not save all work for one final
   commit. Use `chore:`, `docs:`, `feat:`, `fix:`, or `test:` prefixes.
 - Before each commit inspect status, diff, staged diff, and recent history. Stage

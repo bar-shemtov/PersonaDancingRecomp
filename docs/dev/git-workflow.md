@@ -7,9 +7,10 @@ history. New reviews live in the pull request.
 
 ## History model
 
-Use short-lived branches and merge pull requests with a merge commit. The full graph
-preserves development commits; `main`'s **first-parent history** is the readable
-timeline of merged pull requests. Branch names use a type prefix, for example
+Use short-lived branches and merge pull requests by **rebase** or **squash** (since
+2026-12-20; the repository does not allow merge commits). `main` stays linear. Rebase
+when the branch's commits are meaningful checkpoints worth keeping; squash when they
+are not. Older history up to pull request 20 has merge commits. Branch names use a type prefix, for example
 `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `chore/<topic>`, `ci/<topic>`.
 
 ## Start a task
@@ -94,9 +95,11 @@ game data, personal paths or secrets in a pull request, commit message or commen
 
 ```sh
 gh pr checks <number> --watch
-gh pr merge <number> --merge --delete-branch --subject "merge: <outcome> (#<number>)"
+gh pr merge <number> --rebase --delete-branch
+# or, as one commit:
+gh pr merge <number> --squash --delete-branch --subject "<type>: <outcome> (#<number>)"
 git switch main && git pull --ff-only
-git log --first-parent --oneline -5
+git log --oneline -5
 ```
 
 Do not merge while CI is red. If `main` advanced, fetch and review the intervening
