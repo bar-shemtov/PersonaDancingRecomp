@@ -30924,7 +30924,7 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..0934792
+index 0000000..80ed73c
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 @@ -0,0 +1,1319 @@
@@ -31723,7 +31723,7 @@ index 0000000..0934792
 +    [super viewDidAppear:animated];
 +    [self.view becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
 +}
-+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
++- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 +- (BOOL)prefersStatusBarHidden { return YES; }
 +- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 +#if PS4_IOS_HAVE_RESERVED_REGIONS
