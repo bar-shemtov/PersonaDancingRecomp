@@ -9765,10 +9765,10 @@ index 0000000..4a3277d
 +#endif // PS4_PROCESS_START_H
 diff --git a/pkg/runtime/core/ps4_view_area.h b/pkg/runtime/core/ps4_view_area.h
 new file mode 100644
-index 0000000..b9b5795
+index 0000000..3016a02
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_view_area.h
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,228 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The part of the game view the game image may use (its "image area"), and the 16:9 image in it.
 +//
@@ -9902,6 +9902,17 @@ index 0000000..b9b5795
 +// The smallest space under the picture that holds on-screen controls, points.
 +#define PS4_VIEW_CONTROLS_MIN_H 260.0f
 +#define PS4_VIEW_CONTROLS_MIN_W 320.0f
++
++// Reserve the centre of a wide portrait phone even when flat or while UIKit is
++// updating its division after rotation. Use the simulator's 40 pt clearance
++// until a real division is available. Never override a reported fold.
++static inline Ps4ViewRect ps4_view_portrait_division(Ps4ViewRect view, const Ps4ViewRegionKind *kinds, int count) {
++    const Ps4ViewRect none = {0};
++    if (view.w < 600.f || view.h <= view.w) return none;
++    for (int i = 0; i < count; ++i)
++        if (kinds[i] == PS4_VIEW_REGION_DIVISION) return none;
++    return (Ps4ViewRect){0.f, (view.h - 40.f) * 0.5f, view.w, 40.f};
++}
 +
 +// On-screen controls under the picture: in the tabletop posture (a horizontal fold) the picture takes the
 +// half above the fold and the controls the half below it; in a view held upright the picture moves to the
@@ -30913,10 +30924,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..d25555f
+index 0000000..0934792
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1305 @@
+@@ -0,0 +1,1319 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31287,6 +31298,16 @@ index 0000000..d25555f
 +static void view_image_area_update_main(void) {
 +    Ps4IosViewArea a = ps4_ios_view_area(g_view);
 +    if (ps4_view_rect_empty(a.view)) return;
++    if (g_view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
++        const Ps4ViewRect gap = ps4_view_portrait_division(a.view, a.kinds, a.count);
++        if (!ps4_view_rect_empty(gap) && a.count < PS4_IOS_VIEW_AREA_MAX_REGIONS) {
++            // Keep the upper screen clear even with a controller or Touch Controls off.
++            a.regions[a.count] = gap;
++            a.kinds[a.count++] = PS4_VIEW_REGION_DIVISION;
++            a.area = ps4_view_area_choose(a.view.w, a.view.h, a.regions, a.kinds, a.count, PS4_VIEW_IMAGE_ASPECT);
++            a.image = ps4_view_fit(a.area, PS4_VIEW_IMAGE_ASPECT);
++        }
++    }
 +#if PS4_GPU_BACKEND_SHADPS4
 +    // Upright or in tabletop posture the picture moves up and the on-screen controls go under it. The
 +    // settings come from the running game only, so that config.toml is never read before the game folder
@@ -31504,6 +31525,10 @@ index 0000000..d25555f
 +                const NSInteger status = update.hinge ? (NSInteger)update.hinge.status : -1;
 +                if (status != last_status) {
 +                    last_status = status;
++                    // Division regions may settle after the last hinge callback.
++                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
++                        [weak setNeedsLayout];
++                    });
 +                    static const char *names[] = {"unknown", "closed", "partially open", "fully open"};
 +                    fprintf(stderr, "[ps4-ios] hinge %s\n",
 +                            status >= 0 && status <= 3 ? names[status] : "not reported (no hinge)");
@@ -31698,7 +31723,7 @@ index 0000000..d25555f
 +    [super viewDidAppear:animated];
 +    [self.view becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
 +}
-+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
++- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
 +- (BOOL)prefersStatusBarHidden { return YES; }
 +- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 +#if PS4_IOS_HAVE_RESERVED_REGIONS

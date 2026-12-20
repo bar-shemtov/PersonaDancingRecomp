@@ -168,6 +168,21 @@ int main(void) {
     Ps4ViewRect controls;
 #define SPLIT(w, h, regions, kinds, count, bottom) \
     ps4_view_controls_split(w, h, regions, kinds, count, bottom, PS4_VIEW_IMAGE_ASPECT, &area, &controls)
+    const Ps4ViewRect inner = {0, 0, 669, 951};
+    const Ps4ViewRect gap = ps4_view_portrait_division(inner, NULL, 0);
+    check("Duo flat portrait: reserve the centre even before a hinge update",
+          rect_is(gap, 0, 455.5f, 669, 40) && SPLIT(669, 951, &gap, div1, 1, 34) &&
+              rect_is(area, 0, 0, 669, 455.5f) && rect_is(controls, 0, 495.5f, 669, 421.5f), area, controls);
+    check("Duo portrait with gamepad: image stays in upper half",
+          rect_is(ps4_view_area_choose(669, 951, &gap, div1, 1, PS4_VIEW_IMAGE_ASPECT), 0, 0, 669, 455.5f),
+          area, controls);
+    const Ps4ViewRect offset = {0, 431, 669, 68};
+    check("Duo partially folded: actual division takes priority",
+          ps4_view_rect_empty(ps4_view_portrait_division(inner, div1, 1)) &&
+              SPLIT(669, 951, &offset, div1, 1, 34) && near(area.h, 431) && near(controls.y, 499), area, controls);
+    check("no artificial division on outer display or in landscape",
+          ps4_view_rect_empty(ps4_view_portrait_division((Ps4ViewRect){0, 0, 466, 678}, NULL, 0)) &&
+              ps4_view_rect_empty(ps4_view_portrait_division((Ps4ViewRect){0, 0, 951, 669}, NULL, 0)), area, controls);
     check("controls: tabletop, picture above the fold, controls below it",
           SPLIT(669, 951, table, div1, 1, 34) && rect_is(area, 0, 0, 669, 455.5f) &&
               rect_is(controls, 0, 495.5f, 669, 421.5f),
