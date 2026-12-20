@@ -30924,10 +30924,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..0934792
+index 0000000..0de66f2
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1319 @@
+@@ -0,0 +1,1326 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31277,8 +31277,8 @@ index 0000000..0934792
 +// View, touches, application delegate
 +// ---------------------------------------------------------------------------------------------
 +
-+// The view and its Metal layer render at the native scale of the window scene's screen (pixels per point), so
-+// the drawable has the panel's pixels. UIKit's default scale is not always the native one (the drawable was
++// Use the window scene's native scale unless the inner display needs a smaller drawable.
++// UIKit's default scale is not always the native one (the drawable was
 +// one pixel per point on an iPhone Air and an iPad Pro), so it is set on every layout. The screen is the
 +// scene's, not UIScreen.mainScreen: on iPhone Duo the scene moves between the outer and the inner display
 +// when the device is opened or closed (the process keeps running; the view is resized and laid out again).
@@ -31286,9 +31286,16 @@ index 0000000..0934792
 +    return g_view.window.windowScene.screen; // the caller has checked that the view is in a window
 +}
 +
-+static CGFloat view_native_scale_main(void) {
++static CGFloat view_surface_scale_main(void) {
 +    UIScreen *screen = view_screen_main();
-+    return screen.nativeScale > 0 ? screen.nativeScale : 1.0;
++    const CGFloat native = screen.nativeScale > 0 ? screen.nativeScale : 1.0;
++    // Reduce presentation work after repeated GPU timeouts on the Duo inner display.
++    // Use the screen's short side so rotation alone never changes the scale.
++    const CGSize points = screen.bounds.size;
++    if (g_view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
++        MIN(points.width, points.height) >= 600.0)
++        return MIN(native, 2.0);
++    return native;
 +}
 +
 +// The image area (core/ps4_view_area.h, ps4_ios_view_area.h): the part of the view the game image is fitted
@@ -31353,7 +31360,7 @@ index 0000000..0934792
 +static void view_surface_update_main(void) {
 +    if (!g_view || !g_view.window) return; // the window's screen gives the scale
 +    view_image_area_update_main();
-+    const CGFloat scale = view_native_scale_main();
++    const CGFloat scale = view_surface_scale_main();
 +    if (g_view.contentScaleFactor != scale) g_view.contentScaleFactor = scale;
 +    if (g_view.layer.contentsScale != scale) g_view.layer.contentsScale = scale;
 +    const CGSize bounds = g_view.bounds.size;
@@ -31723,7 +31730,7 @@ index 0000000..0934792
 +    [super viewDidAppear:animated];
 +    [self.view becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
 +}
-+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
++- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 +- (BOOL)prefersStatusBarHidden { return YES; }
 +- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 +#if PS4_IOS_HAVE_RESERVED_REGIONS

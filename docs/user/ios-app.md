@@ -48,7 +48,7 @@ visible in the Files app under the app's name.
 
 ## iPhone Duo (foldable)
 
-On the inside display, turn the phone upright for a two-screen layout. The game occupies the upper
+On the inside display, rotate to portrait for a two-screen layout. The game occupies the upper
 half and touch controls occupy the lower half. A gap separates the two even when the phone is flat.
 When you partially fold it like a laptop, the app uses the horizontal fold reported by iOS.
 In landscape with a vertical fold, the picture spans both sides and the pause button moves beside the fold.
@@ -60,4 +60,4 @@ also offers "Always" and "Off"). "Button Icons" set to "DualShock 4" shows PlayS
 own prompts whatever controller is connected.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
-The new portrait layout still needs a device test. See [iOS app internals](../dev/ios-app-internals.md).
+The app requests both portrait orientations. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).
