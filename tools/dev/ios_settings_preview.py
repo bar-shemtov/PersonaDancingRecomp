@@ -18,7 +18,9 @@ With -PreviewSetup, -PreviewProblem, -PreviewDialog, -PreviewTextDialog or -Prev
 screen. -PreviewController connects the system's virtual controller (controller prompts and glyphs),
 -PreviewDS4 selects the DualShock 4 button pictures. -PreviewPad shows the on-screen controls (and allows
 portrait on iPad), -PreviewFold adds a made-up horizontal fold at mid-height for the tabletop arrangement and
--PreviewPadPress holds Cross, the d-pad and a stick through the view's touch methods.
+-PreviewPadPress holds Cross, the d-pad and R1 through the view's touch methods.
+With -PreviewPad, use -PreviewPadPortrait to request portrait. On a fresh preview layout, -PreviewPadEdit
+moves Cross to the centre and enlarges it. Add -PreviewPadSave to save and press the moved control.
 """
 import argparse
 from pathlib import Path
@@ -70,9 +72,9 @@ def main() -> int:
         "CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "SettingsPreview", "CFBundleName": "Settings Preview",
         "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.1", "CFBundleVersion": "1",
         "CFBundleInfoDictionaryVersion": "6.0", "MinimumOSVersion": MIN_OS, "LSRequiresIPhoneOS": True,
-        "UIDeviceFamily": [1, 2], "UILaunchScreen": {}, "UIRequiresFullScreen": True,
+        "UIDeviceFamily": [1, 2], "UILaunchScreen": {}, "UIRequiresFullScreen~ipad": True,
         "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
-        "UISupportedInterfaceOrientations": ["UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
+        "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
         "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationLandscapeLeft",
                                                   "UIInterfaceOrientationLandscapeRight",
                                                   "UIInterfaceOrientationPortrait"],  # -PreviewPad

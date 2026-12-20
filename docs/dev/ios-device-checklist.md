@@ -30,6 +30,19 @@ unknown. Recheck the Display page without moving the hinge, then repeat through 
 Compare app and GPU event timestamps. The resize synchronization changes have no confirmed link to
 the timeouts. Check flat and folded portrait separately, including controls below the centre gap.
 
+For the fully open Duo, compare the physical hold with the app's device and scene logs.
+On iOS 27.3 the camera-down hold with a horizontal hinge reported device direction 4
+(landscape right) while the scene stayed in its previous landscape direction. On the inner display
+iOS chooses the interface orientation itself (Apple tech talk 111461, "Prepare your app for iPhone
+Duo"). With `UIRequiresFullScreen` set, the open Duo kept the scene in upright portrait for the
+camera-down hold while Safari and Notes rotated; `requestGeometryUpdate` for portrait upside down
+was declined. Removing the key for iPhone (it stays as `UIRequiresFullScreen~ipad`) let the scene
+rotate to `scene orientation 2` on the device. The scene delegate also returns the supported
+orientations (iOS 27); whether that alone matters on the inner display was not isolated. Verify on the open Duo that camera-down portrait rotates the whole scene (log
+`scene orientation 2`) with the keyboard and game aligned. Check both landscape directions with the
+hinge vertical; neither should show a portrait pad. Save different pad layouts open and closed,
+then fold and unfold to confirm each returns. The app must never rotate the game independently of its window.
+
 The October Xcode 27.2 install on Duo establishes installation only. Prior simulator
 and geometry checks are in [review 0021](../reviews/0021-ios-settings-and-iphone-duo.md).
 [Review 0015](../reviews/0015-menus-and-cleanup.md) records installation of `menus-1`

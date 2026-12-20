@@ -29537,10 +29537,10 @@ index 77d7fa9..ad39f6e 100644
    int32_t ret = scePadInit();
 diff --git a/pkg/runtime/modules/libScePad/ps4_touch_pad.h b/pkg/runtime/modules/libScePad/ps4_touch_pad.h
 new file mode 100644
-index 0000000..753c096
+index 0000000..f80a193
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_touch_pad.h
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,193 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// The on-screen DualShock 4 style controls (iPhone held upright or in tabletop posture): where each control
 +// is in the controls rectangle, and what the fingers on them mean as a PS4 pad state. Pure arithmetic in any
@@ -29577,6 +29577,7 @@ index 0000000..753c096
 +} Ps4TouchPadFinger;
 +
 +typedef struct Ps4TouchPad {
++    uint32_t hidden;
 +    float scale; // points per design unit
 +    Ps4TouchPadItem item[PS4_TP_COUNT];
 +    Ps4TouchPadFinger finger[PS4_TOUCH_PAD_FINGERS];
@@ -29595,14 +29596,23 @@ index 0000000..753c096
 +#define PS4_TOUCH_PAD_DESIGN_H 290.0f
 +#define PS4_TOUCH_PAD_MAX_SCALE 1.35f
 +
++typedef struct Ps4TouchLayout {
++    int sticks, triggers;
++    // Normalized centres survive changes in the available panel size. Zero size uses the stock control.
++    struct { float x, y, size; } control[PS4_TP_COUNT];
++} Ps4TouchLayout;
++
 +// Lays the controls out in a rectangle of w x h. Fingers are lifted (their positions would be wrong).
-+static inline void ps4_touch_pad_layout(Ps4TouchPad *pad, float w, float h) {
++static inline void ps4_touch_pad_layout(Ps4TouchPad *pad, float w, float h, const Ps4TouchLayout *layout) {
 +    memset(pad, 0, sizeof(*pad));
-+    float u = fminf(w / PS4_TOUCH_PAD_DESIGN_W, h / PS4_TOUCH_PAD_DESIGN_H);
++    const float design_h = layout->sticks ? PS4_TOUCH_PAD_DESIGN_H : 196.f;
++    if (!layout->sticks) pad->hidden |= (1u << PS4_TP_LEFT_STICK) | (1u << PS4_TP_RIGHT_STICK);
++    if (!layout->triggers) pad->hidden |= (1u << PS4_TP_L2) | (1u << PS4_TP_R2);
++    float u = fminf(w / PS4_TOUCH_PAD_DESIGN_W, h / design_h);
 +    if (!(u > 0.f)) return;
 +    u = fminf(u, PS4_TOUCH_PAD_MAX_SCALE);
 +    pad->scale = u;
-+    const float top = (h - PS4_TOUCH_PAD_DESIGN_H * u) * 0.5f, mid = w * 0.5f;
++    const float top = (h - design_h * u) * 0.5f, mid = w * 0.5f;
 +#define AT(e, px, py, half_w, half_h, is_round) \
 +    pad->item[e] = (Ps4TouchPadItem){(px), top + (py) * u, (half_w) * u, (half_h) * u, is_round}
 +    AT(PS4_TP_L2, 34 * u, 30, 26, 22, 0);
@@ -29619,6 +29629,17 @@ index 0000000..753c096
 +    AT(PS4_TP_RIGHT_STICK, mid + 62 * u, 236, 46, 46, 1);
 +    AT(PS4_TP_OPTIONS, mid, 86, 22, 22, 1);
 +#undef AT
++    for (int e = 0; e < PS4_TP_COUNT; e++) {
++        Ps4TouchPadItem *i = &pad->item[e];
++        const float size = layout->control[e].size;
++        if (!(size >= 0.7f && size <= 1.6f)) continue;
++        const float x = layout->control[e].x, y = layout->control[e].y;
++        if (!isfinite(x) || !isfinite(y)) continue;
++        i->hw *= size;
++        i->hh *= size;
++        i->x = fminf(w - i->hw, fmaxf(i->hw, x * w));
++        i->y = fminf(h - i->hh, fmaxf(i->hh, y * h));
++    }
 +}
 +
 +static inline int ps4_touch_pad_inside(const Ps4TouchPadItem *i, float x, float y, float slack) {
@@ -29635,7 +29656,7 @@ index 0000000..753c096
 +        ORBIS_PAD_BUTTON_OPTIONS, ORBIS_PAD_BUTTON_TOUCH_PAD};
 +    const float slack = 4.f * pad->scale;
 +    for (int e = 0; e < PS4_TP_DPAD; e++)
-+        if (ps4_touch_pad_inside(&pad->item[e], x, y, slack)) return bits[e];
++        if (!(pad->hidden & (1u << e)) && ps4_touch_pad_inside(&pad->item[e], x, y, slack)) return bits[e];
 +    const Ps4TouchPadItem *d = &pad->item[PS4_TP_DPAD];
 +    if (!ps4_touch_pad_inside(d, x, y, 8.f * pad->scale)) return 0;
 +    const float dx = x - d->x, dy = y - d->y;
@@ -29662,7 +29683,7 @@ index 0000000..753c096
 +        if (!f) return 0;
 +        *f = (Ps4TouchPadFinger){id, -1, x, y};
 +        for (int s = PS4_TP_LEFT_STICK; s <= PS4_TP_RIGHT_STICK; s++)
-+            if (ps4_touch_pad_inside(&pad->item[s], x, y, 8.f * pad->scale)) f->stick = s;
++            if (!(pad->hidden & (1u << s)) && ps4_touch_pad_inside(&pad->item[s], x, y, 8.f * pad->scale)) f->stick = s;
 +        return f->stick >= 0 || ps4_touch_pad_buttons_at(pad, x, y) != 0;
 +    }
 +    if (!f) return 0;
@@ -30924,10 +30945,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..0de66f2
+index 0000000..7974711
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1336 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31860,6 +31881,15 @@ index 0000000..0de66f2
 +
 +@implementation PS4SceneDelegate
 +
++// iOS 27 asks the scene. Without this the iPhone default (all but upside down) applied, so the open
++// Duo's camera-down portrait was refused. iPad keeps the landscape-only Info.plist entry.
++- (UIInterfaceOrientationMask)supportedInterfaceOrientationsForWindowScene:(UIWindowScene *)windowScene {
++    const UIInterfaceOrientationMask mask = windowScene.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad
++        ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
++    fprintf(stderr, "[ps4-ios] scene orientations 0x%lx\n", (unsigned long)mask);
++    return mask;
++}
++
 +- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
 +      options:(UISceneConnectionOptions *)options {
 +    (void)session;
@@ -31919,6 +31949,7 @@ index 0000000..0de66f2
 +            now.coordinateSpace.bounds.size.width, now.coordinateSpace.bounds.size.height,
 +            previous.coordinateSpace.bounds.size.width, previous.coordinateSpace.bounds.size.height,
 +            windowScene.screen.bounds.size.width, windowScene.screen.bounds.size.height);
++    fprintf(stderr, "[ps4-ios] scene orientation %ld\n", (long)now.interfaceOrientation);
 +    display_rate_retarget_main();
 +    [g_view setNeedsLayout];
 +    // Measured in the iPhone Duo simulator: after closing the device the camera's occlusion region was
@@ -33338,10 +33369,10 @@ index 0000000..aa89654
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
 new file mode 100644
-index 0000000..0d462d8
+index 0000000..cbbf203
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,412 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the on-screen controls (ps4_ios_touch_pad.h). The pictures of the controls are drawn once per layout;
 +// a press only scales or moves a layer, so nothing is redrawn while playing.
@@ -33377,6 +33408,16 @@ index 0000000..0d462d8
 +
 +@implementation PS4IosTouchPad {
 +    Ps4TouchPad _pad;
++    Ps4TouchLayout _layout;
++    BOOL _editingPad;
++    int _posture; // -1 not yet known, 0 closed or single display, 1 the open iPhone Duo's inner display
++    int _selected;
++    __weak UITouch *_drag;
++    NSUInteger _editGeneration;
++    BOOL _offerEdit;
++    CGPoint _offset;
++    UIButton *_edit, *_cancel, *_more, *_minus, *_plus;
++    UILabel *_hint;
 +    CGSize _laidOut;
 +    UIImageView *_items[PS4_TP_COUNT];
 +    UIImageView *_knobs[2];
@@ -33384,12 +33425,153 @@ index 0000000..0d462d8
 +    Ps4TouchPadState _state;
 +}
 +
++// The open Duo keeps its own layout. Until one is saved, it starts from the closed layout.
++static NSString *const layoutKey = @"PortraitPad.v1", *const openLayoutKey = @"PortraitPad.open.v1";
++static const CGFloat barHeight = 48;
++
++- (int)currentPosture {
++    UIWindowScene *scene = self.window.windowScene;
++    if (!scene) return _posture;
++    const CGSize screen = scene.screen.bounds.size;
++    return scene.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone && MIN(screen.width, screen.height) >= 600;
++}
++
++- (void)loadLayout {
++    NSDictionary *saved = _posture == 1 ? [NSUserDefaults.standardUserDefaults dictionaryForKey:openLayoutKey] : nil;
++    if (!saved) saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:layoutKey];
++    _layout = (Ps4TouchLayout){0};
++    _layout.sticks = [saved[@"sticks"] boolValue];
++    _layout.triggers = [saved[@"triggers"] boolValue];
++    for (int e = 0; e < PS4_TP_COUNT; e++) {
++        NSArray *v = saved[@(e).stringValue];
++        if (![v isKindOfClass:NSArray.class] || v.count != 3) continue;
++        _layout.control[e].x = [v[0] floatValue];
++        _layout.control[e].y = [v[1] floatValue];
++        _layout.control[e].size = [v[2] floatValue];
++    }
++}
++
++- (void)saveLayout {
++    NSMutableDictionary *saved = [@{@"sticks": @(_layout.sticks), @"triggers": @(_layout.triggers)} mutableCopy];
++    for (int e = 0; e < PS4_TP_COUNT; e++)
++        saved[@(e).stringValue] = @[@(_layout.control[e].x), @(_layout.control[e].y), @(_layout.control[e].size)];
++    [NSUserDefaults.standardUserDefaults setObject:saved forKey:_posture == 1 ? openLayoutKey : layoutKey];
++}
++
++- (UIButton *)button:(NSString *)title action:(SEL)action {
++    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
++    [button setTitle:title forState:UIControlStateNormal];
++    button.titleLabel.font = [UIFont boldSystemFontOfSize:14];
++    button.tintColor = UIColor.whiteColor;
++    if (action) [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
++    [self addSubview:button];
++    return button;
++}
++
++- (void)refreshPad {
++    _laidOut = CGSizeZero;
++    [self setNeedsLayout];
++    [self layoutIfNeeded];
++}
++
++- (void)hideEdit {
++    _offerEdit = NO;
++    _edit.hidden = !_editingPad;
++}
++
++- (void)offerEdit {
++    if (_editingPad) return;
++    _offerEdit = YES;
++    _edit.hidden = NO;
++    const NSUInteger generation = ++_editGeneration;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
++        if (generation == self->_editGeneration) [self hideEdit];
++    });
++}
++
++- (void)toggleEditor:(UIButton *)sender {
++    [self hideEdit];
++    if (_editingPad) {
++        if (sender == _edit) [self saveLayout];
++        else [self loadLayout];
++    }
++    _editingPad = !_editingPad;
++    _selected = -1;
++    [self refreshPad];
++}
++
++- (void)resizeControl:(UIButton *)sender {
++    if (_selected < 0) return;
++    const Ps4TouchPadItem i = _pad.item[_selected];
++    float scale = _layout.control[_selected].size;
++    if (!scale) scale = 1;
++    _layout.control[_selected].size = fminf(1.6f, fmaxf(0.7f, scale + (sender == _plus ? 0.1f : -0.1f)));
++    _layout.control[_selected].x = i.x / _laidOut.width;
++    _layout.control[_selected].y = i.y / _laidOut.height;
++    [self refreshPad];
++}
++
++- (void)updateBar {
++    const CGFloat w = _laidOut.width, y = _laidOut.height;
++    _edit.hidden = !_editingPad && !_offerEdit;
++    _cancel.hidden = _minus.hidden = _plus.hidden = _more.hidden = _hint.hidden = !_editingPad;
++    [_edit setTitle:_editingPad ? @"Save" : @"Edit layout" forState:UIControlStateNormal];
++    if (!_editingPad) {
++        _edit.frame = CGRectMake((w - 124) / 2, y, 124, 44);
++        return;
++    }
++    _edit.frame = CGRectMake(w - 58, y, 54, 44);
++    _cancel.frame = CGRectMake(4, y, 60, 44);
++    _more.frame = CGRectMake(w - 106, y, 48, 44);
++    _minus.frame = CGRectMake(64, y, 44, 44);
++    _plus.frame = CGRectMake(w - 150, y, 44, 44);
++    _hint.frame = CGRectMake(108, y, w - 258, 44);
++    _minus.enabled = _plus.enabled = _selected >= 0;
++    _hint.text = _selected < 0 ? (w >= 420 ? @"Drag a control" : @"Drag") :
++        [NSString stringWithFormat:@"%.0f%%", 100 * (_layout.control[_selected].size ?: 1.f)];
++    __weak PS4IosTouchPad *weak = self;
++    NSMutableArray *actions = [NSMutableArray array];
++    for (NSString *title in @[@"Sticks", @"L2 / R2", @"Reset layout"]) {
++        const BOOL sticks = [title isEqual:@"Sticks"], reset = [title isEqual:@"Reset layout"];
++        UIAction *action = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *unused) {
++            PS4IosTouchPad *pad = weak;
++            if (!pad || !pad->_editingPad) return;
++            if (reset) pad->_layout = (Ps4TouchLayout){0};
++            else if (sticks) pad->_layout.sticks ^= 1;
++            else pad->_layout.triggers ^= 1;
++            pad->_selected = -1;
++            [pad refreshPad];
++        }];
++        if (!reset && (sticks ? _layout.sticks : _layout.triggers)) action.state = UIMenuElementStateOn;
++        [actions addObject:action];
++    }
++    _more.menu = [UIMenu menuWithTitle:@"Layout" children:actions];
++}
++
 +- (instancetype)initWithFrame:(CGRect)frame {
 +    if ((self = [super initWithFrame:frame])) {
 +        self.userInteractionEnabled = YES;
 +        self.multipleTouchEnabled = YES;
 +        self.mosaicColumns = 0;
-+        self.isAccessibilityElement = YES;
++        _posture = -1;
++        [self loadLayout];
++        _selected = -1;
++        _edit = [self button:@"Save" action:@selector(toggleEditor:)];
++        _edit.backgroundColor = ps4_ui_color_alpha(PS4_UI_ORANGE, 0.85);
++        _edit.layer.cornerRadius = 12;
++        _cancel = [self button:@"Cancel" action:@selector(toggleEditor:)];
++        _minus = [self button:@"−" action:@selector(resizeControl:)];
++        _plus = [self button:@"+" action:@selector(resizeControl:)];
++        _minus.accessibilityLabel = @"Shrink control";
++        _plus.accessibilityLabel = @"Enlarge control";
++        _more = [self button:@"•••" action:NULL];
++        _more.accessibilityLabel = @"Layout options";
++        _more.showsMenuAsPrimaryAction = YES;
++        _hint = [UILabel new];
++        _hint.textAlignment = NSTextAlignmentCenter;
++        _hint.textColor = UIColor.whiteColor;
++        _hint.font = [UIFont boldSystemFontOfSize:14];
++        [self addSubview:_hint];
 +        self.accessibilityLabel = @"On-screen controller";
 +        self.accessibilityTraits = UIAccessibilityTraitAllowsDirectInteraction;
 +        _state = (Ps4TouchPadState){0, 128, 128, 128, 128};
@@ -33403,11 +33585,24 @@ index 0000000..0d462d8
 +
 +- (void)layoutSubviews {
 +    [super layoutSubviews];
-+    const CGSize size = CGSizeMake(self.bounds.size.width, MIN(self.controlsHeight, self.bounds.size.height));
++    const int posture = [self currentPosture];
++    if (posture != _posture) {
++        // Opening or closing the Duo while editing ends the edit unsaved, like Cancel.
++        _editingPad = NO;
++        _selected = -1;
++        [self hideEdit];
++        _posture = posture;
++        [self loadLayout];
++        _laidOut = CGSizeZero;
++        fprintf(stderr, "[ps4-ios] portrait pad layout for the %s display\n", posture == 1 ? "open" : "closed");
++    }
++    const CGSize size = CGSizeMake(self.bounds.size.width, MAX(0, MIN(self.controlsHeight, self.bounds.size.height) - barHeight));
 +    if (CGSizeEqualToSize(_laidOut, size)) return;
 +    _laidOut = size;
 +    [self releaseFingers];
-+    ps4_touch_pad_layout(&_pad, (float)_laidOut.width, (float)_laidOut.height);
++    if (size.width <= 0 || size.height <= 0) return;
++    [self updateBar];
++    ps4_touch_pad_layout(&_pad, (float)size.width, (float)size.height, &_layout);
 +    static const PS4UIGlyph glyphs[PS4_TP_COUNT] = {
 +        [PS4_TP_CROSS] = PS4UIGlyphCross,     [PS4_TP_CIRCLE] = PS4UIGlyphCircle,
 +        [PS4_TP_SQUARE] = PS4UIGlyphSquare,   [PS4_TP_TRIANGLE] = PS4UIGlyphTriangle,
@@ -33421,6 +33616,11 @@ index 0000000..0d462d8
 +            _items[e] = [UIImageView new];
 +            [self addSubview:_items[e]];
 +        }
++        _items[e].hidden = (_pad.hidden & (1u << e)) != 0;
++        if (_items[e].hidden) continue;
++        _items[e].layer.borderColor = ps4_ui_color(PS4_UI_ORANGE).CGColor;
++        _items[e].layer.borderWidth = e == _selected ? 3 : 0;
++        _items[e].layer.cornerRadius = _pad.item[e].round ? _pad.item[e].hw : 8;
 +        _items[e].transform = CGAffineTransformIdentity;
 +        _items[e].frame = item_rect(&_pad.item[e]);
 +        _items[e].image = ps4_ui_ds4_glyph(glyphs[e], _items[e].bounds.size);
@@ -33431,6 +33631,8 @@ index 0000000..0d462d8
 +            _knobs[s] = [UIImageView new];
 +            [self addSubview:_knobs[s]];
 +        }
++        _knobs[s].hidden = !_layout.sticks;
++        if (!_layout.sticks) continue;
 +        _knobs[s].bounds = CGRectMake(0, 0, base->hw * 1.2, base->hw * 1.2);
 +        _knobs[s].center = CGPointMake(base->x, base->y);
 +        _knobs[s].image = ps4_ui_ds4_glyph(s ? PS4UIGlyphStickRight : PS4UIGlyphStickLeft, _knobs[s].bounds.size);
@@ -33490,8 +33692,38 @@ index 0000000..0d462d8
 +}
 +
 +- (void)fingers:(NSSet<UITouch *> *)touches phase:(int)phase {
++    if (_editingPad) {
++        for (UITouch *touch in touches) {
++            const CGPoint p = [touch locationInView:self];
++            if (phase == PS4_TOUCH_PAD_DOWN && !_drag) {
++                for (int e = PS4_TP_COUNT - 1; e >= 0; e--) {
++                    Ps4TouchPadItem i = _pad.item[e];
++                    if (_items[e].hidden || !ps4_touch_pad_inside(&i, p.x, p.y, 0)) continue;
++                    _selected = e;
++                    _offset = CGPointMake(i.x - p.x, i.y - p.y);
++                    [self refreshPad];
++                    _drag = touch;
++                    break;
++                }
++            } else if (touch == _drag && phase == PS4_TOUCH_PAD_MOVE) {
++                Ps4TouchPadItem *i = &_pad.item[_selected];
++                i->x = fminf(_laidOut.width - i->hw, fmaxf(i->hw, p.x + _offset.x));
++                i->y = fminf(_laidOut.height - i->hh, fmaxf(i->hh, p.y + _offset.y));
++                _layout.control[_selected].x = i->x / _laidOut.width;
++                _layout.control[_selected].y = i->y / _laidOut.height;
++                if (!_layout.control[_selected].size) _layout.control[_selected].size = 1;
++                _items[_selected].center = CGPointMake(i->x, i->y);
++                if (_selected >= PS4_TP_LEFT_STICK)
++                    _knobs[_selected - PS4_TP_LEFT_STICK].center = _items[_selected].center;
++            } else if (touch == _drag && phase == PS4_TOUCH_PAD_UP) {
++                [self refreshPad];
++            }
++        }
++        return;
++    }
 +    for (UITouch *touch in touches) {
 +        const CGPoint p = [touch locationInView:self];
++        if (phase == PS4_TOUCH_PAD_DOWN && _offerEdit) [self hideEdit];
 +        ps4_touch_pad_event(&_pad, (uintptr_t)(__bridge void *)touch, phase, (float)p.x, (float)p.y);
 +        // Each event on its own, so that a tap inside one event batch is still a press.
 +        [self publish];
@@ -33518,6 +33750,7 @@ index 0000000..0d462d8
 +}
 +
 +- (void)releaseFingers {
++    _drag = nil;
 +    ps4_touch_pad_release(&_pad);
 +    if (_items[0]) [self publish];
 +}
@@ -33536,6 +33769,7 @@ index 0000000..0d462d8
 +        pad.hidden = YES;
 +        return;
 +    }
++    const BOOL appearing = !pad || pad.hidden;
 +    if (!pad) {
 +        pad = [[PS4IosTouchPad alloc] initWithFrame:CGRectZero];
 +        [parent addSubview:pad];
@@ -33544,6 +33778,7 @@ index 0000000..0d462d8
 +    pad.controlsHeight = rect.h;
 +    pad.frame = CGRectMake(rect.x, rect.y, rect.w, MAX(rect.h, parent.bounds.size.height - rect.y));
 +    pad.hidden = NO;
++    if (appearing) [pad offerEdit];
 +    [pad setNeedsLayout];
 +    [pad layoutIfNeeded];
 +}
