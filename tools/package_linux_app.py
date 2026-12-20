@@ -20,7 +20,7 @@ compiler, into build/linux-app/root (a checkout-shaped tree: tools/, runtime/, k
 
 `deps` installs the build image's development packages (DNF_PACKAGES); `check APPIMAGE` unpacks and checks a
 result (no game-like names, glibc <= 2.28, exports, the launcher's screens drawn offscreen). `appimage` runs `kit` and packs build/linux-app/root into
-build/linux-app/PersonaDancingRecomp-<version>[-<label>]-x86_64.AppImage with appimagetool and the type2
+build/linux-app/PersonaDancingRecomp-<version>[-<label>]-linux-x86_64.AppImage with appimagetool and the type2
 runtime (both pinned). The release build runs in the pinned manylinux_2_28 image (glibc 2.28,
 GCC 14) so the result runs on older distributions; elsewhere it works but needs that glibc or newer.
 Downloads are cached in build/linux-app/downloads and checked against the SHA-256 below. Every step's
@@ -460,7 +460,7 @@ def kit(args):
 
 def appimage(args):
     kit(args)
-    name = f"PersonaDancingRecomp-{args.version}{'-' + args.label if args.label else ''}-x86_64.AppImage"
+    name = f"PersonaDancingRecomp-{args.version}{'-' + args.label if args.label else ''}-linux-x86_64.AppImage"
     appdir = OUT / "AppDir"
     shutil.rmtree(appdir, ignore_errors=True)
     share = appdir / "usr/share/persona-dancing-recomp"
