@@ -94,7 +94,7 @@ var (
 )
 
 // IOSFrameworks is ios_build.FRAMEWORKS.
-var IOSFrameworks = []string{"Metal", "UIKit", "Foundation", "CoreGraphics", "ImageIO", "AVFoundation",
+var IOSFrameworks = []string{"Metal", "UIKit", "Foundation", "CoreGraphics", "ImageIO", "AVFoundation", "CoreMotion",
 	"QuartzCore", "GameController", "AudioToolbox", "VideoToolbox", "CoreMedia", "CoreVideo"}
 
 // IOSOptions are ios_ninja's inputs.
