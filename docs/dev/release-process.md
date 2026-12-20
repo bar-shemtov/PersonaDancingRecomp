@@ -12,11 +12,11 @@ Only these files, built on a runner that has no game files at all:
 
 | File | What it is |
 | --- | --- |
-| `PersonaDancingRecomp-<version>[-<label>].zip` | the launcher app from `tools/package_macos_app.py --release`: the translator, `recomp-builder`, the runtime sources, the prebuilt game-independent libraries for macOS and iPhoneOS (so the app can build the user's personal IPA) and the license texts |
-| `PersonaDancingRecomp-<version>[-<label>]-x86_64.AppImage` | the Linux launcher from `tools/package_linux_app.py appimage`: the launcher, the tools, a prebuilt kit (translator, Ninja, Python, `libps4gpu.so`, SDL3, static FFmpeg H.264, OpenSSL `libcrypto` and FreeType, codec sources) and the license texts |
+| `PersonaDancingRecomp-<version>[-<label>]-macos-arm64.zip` | the launcher app from `tools/package_macos_app.py --release`: the translator, `recomp-builder`, the runtime sources, the prebuilt game-independent libraries for macOS and iPhoneOS (so the app can build the user's personal IPA) and the license texts |
+| `PersonaDancingRecomp-<version>[-<label>]-linux-x86_64.AppImage` | the Linux launcher from `tools/package_linux_app.py appimage`: the launcher, the tools, a prebuilt kit (translator, Ninja, Python, `libps4gpu.so`, SDL3, static FFmpeg H.264, OpenSSL `libcrypto` and FreeType, codec sources) and the license texts |
 | `linux-package.json` | the AppImage's record: pinned sources and hashes, build image digest |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md` | the project license (GPL-2.0-only) and the third-party notices |
-| `package.json`, `bundle-scan.json` | packaging record (revisions, pins, hashes, sizes) and the no-game-content scan |
+| `macos-package.json`, `macos-bundle-scan.json` | the app's packaging record (revisions, pins, hashes, sizes) and no-game-content scan (`package.json` and `bundle-scan.json` in `build/macos-app/`) |
 | `SHA256SUMS.txt` | SHA-256 of every file above (`shasum -a 256 -c SHA256SUMS.txt`) |
 
 Never part of a release: an IPA, anything from `generated/` or `local/`, game files. The packager fails
@@ -30,9 +30,9 @@ also rejects game-like or IPA file names in the zip.
 
 | Trigger | Result |
 | --- | --- |
-| push to `main` | rolling prerelease `nightly`, titled `Nightly <date> <short sha>`: the previous nightly release and its tag are deleted and recreated at the pushed commit, so its assets are replaced. Zip: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>.zip` |
+| push to `main` | prerelease `nightly-<yyyymmdd>-<sha>`, titled `Nightly <date> (<sha>)`. The workflow keeps the newest `NIGHTLY_KEEP` nightlies (repository variable, default 10) and deletes older ones with their tags; versioned releases are never removed. A rebuild of the same commit on the same day replaces only its own release. Zip: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>-macos-arm64.zip` |
 | push to `ci/release-*` | dry run for packaging changes, with no publish step. Only the workflow artifact is produced. |
-| push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z.zip`, marked as the latest release (the tag must have this form) |
+| push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z-macos-arm64.zip` and `…-linux-x86_64.AppImage`, marked as the latest release (the tag must have this form) |
 | `workflow_dispatch` | on `main` with `publish` checked: the nightly. On any other ref, or without `publish`: a dry run; the files are only a workflow artifact (`release-files`, kept 14 days) |
 
 The `build` job (macOS runner, `contents: read`) fetches the pinned sources, builds the GPU stacks for
@@ -50,13 +50,22 @@ The [game-free CI checks](testing.md#ci) run on pull requests, pushes to `main` 
 manual dispatch. A push to a `ci/release-*` branch still triggers a separate packaging
 dry run, even before a pull request opens.
 
-### Why the nightly is a prerelease and the README links to the `nightly` tag
+### Release notes
+
+The `publish` job writes the notes: a download table (platform, file, guide), a note that the game
+files are your own, GitHub's generated list of pull requests merged since the previous release of the
+same kind (nightly after nightly, `vX.Y.Z` after `vX.Y.Z`) with its compare link, and a collapsed
+section with checksums, licenses, the toolchains and the workflow run. If the change list cannot be
+generated, the notes fall back to the compare link.
+
+### Why nightlies are prereleases
 
 GitHub's `/releases/latest` never resolves to a prerelease. Marking each nightly as a full, latest release
 would make every push to `main` look like a stable release and would replace a versioned release as
-"latest" until the next tag. So the nightly stays a prerelease and the README and the user guide link to
-`/releases/tag/nightly`, which always exists once `main` has been built, and to `/releases` for versioned
-releases. When the first `vX.Y.Z` release is published, `/releases/latest` points at it.
+"latest" until the next tag. So nightlies stay prereleases, and the README and user guides link to
+`/releases`, which lists the newest first. When the first `vX.Y.Z` release is published,
+`/releases/latest` points at it. The old rolling `nightly` release is treated as a nightly and is
+removed once ten newer ones exist.
 
 ### Runner and toolchain
 
@@ -113,7 +122,7 @@ tens of minutes, a CI run about ten. `NIGHTLY_DISABLED` and fewer pushes to `mai
 2. Build the inputs: `python3 tools/build_ps4gpu.py build` (macOS libraries) and `build-ios` (iPhoneOS
    libraries, so the app can build the user's personal IPA).
 3. `python3 tools/package_macos_app.py --release --version X.Y.Z` writes `build/macos-app/`: the app,
-   `PersonaDancingRecomp-X.Y.Z.zip`, `bundle-scan.json` and `package.json`. It builds the game-independent
+   `PersonaDancingRecomp-X.Y.Z-macos-arm64.zip`, `bundle-scan.json` and `package.json`. It builds the game-independent
    iPhoneOS libatrac9 and FreeType when they are missing; `--release` fails when the iPhoneOS libraries or a
    license text are missing.
 4. Read `bundle-scan.json`: `ok` must be true and `failures` empty. The scan looks for game-derived

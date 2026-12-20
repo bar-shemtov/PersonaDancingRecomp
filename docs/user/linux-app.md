@@ -1,6 +1,6 @@
 # Persona Dancing Recomp for Linux
 
-`PersonaDancingRecomp-<version>-x86_64.AppImage` is a launcher. It contains no code, data, title or
+`PersonaDancingRecomp-<version>-linux-x86_64.AppImage` is a launcher. It contains no code, data, title or
 artwork of any game. On the first start it translates and compiles the game on your PC from your own
 decrypted game files, then runs it. The design is in
 [decision 0012](../decisions/0012-linux-appimage.md). The Linux port is experimental; see
@@ -8,10 +8,9 @@ decrypted game files, then runs it. The design is in
 
 ## Download
 
-The AppImage is published next to the Mac app on the
-[nightly release](https://github.com/bar-shemtov/PersonaDancingRecomp/releases/tag/nightly) as
-`PersonaDancingRecomp-<version>-nightly-<date>-<commit>-x86_64.AppImage`. Versioned releases, once there
-are any, are listed on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases).
+The AppImage is published next to the Mac app on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases). Download
+`PersonaDancingRecomp-<version>-nightly-<date>-<commit>-linux-x86_64.AppImage` from the newest nightly, or
+`PersonaDancingRecomp-<version>-linux-x86_64.AppImage` from a versioned release once there is one.
 To check the download, put `SHA256SUMS.txt` next to it and run
 `sha256sum -c --ignore-missing SHA256SUMS.txt`.
 
