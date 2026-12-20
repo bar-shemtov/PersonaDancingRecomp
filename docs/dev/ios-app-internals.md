@@ -38,8 +38,10 @@ running. Sources: Apple's tech talk "Prepare your app for iPhone Duo"
   Touches on them never reach the game view, so two resting thumbs do not open the settings. Seen only in the
   iPad simulator (upright, and with a made-up fold); presses went through the view's touch methods, not
   real fingers. Latency and multi-finger play are unmeasured.
-- Apple documents that the inner display ignores the app's landscape-only orientation setting, so the game
-  can appear in portrait there, letterboxed. The settings menu is drawn over the game, as on macOS.
+- The game accepts upright portrait on iPhone. iPad keeps its landscape mask. In a portrait phone view
+  at least 600 pt wide, reserve a 40 pt centre band when UIKit reports no division. This uses the
+  simulator fold width so the controls stay below the midpoint when flat. A real division takes priority.
+  The host checks again half a second after hinge status changes. The settings menu covers the whole view.
 - Checked in the iPhone Duo simulator (Xcode 27.1, iOS 27.1) with the settings preview
   (`tools/dev/ios_settings_preview.py`) and the simulator build's setup screen; the game renderer needs Metal 4,
   which the simulator lacks. Seen there: closed in both landscape directions, open flat, and the book posture
