@@ -54,10 +54,16 @@ When you partially fold it like a laptop, the app uses the horizontal fold repor
 In landscape with a vertical fold, the picture spans both sides and the pause button moves beside the fold.
 
 **Holding it upright or in tabletop posture.** The picture moves to the top and PlayStation-style controls
-appear under it: d-pad, the four face buttons, L1, L2, R1, R2, both sticks, Options and the touch pad. With
+appear under it. The default layout includes the d-pad, four face buttons, L1, R1, Options and the touch pad. With
 the default "Automatic" they appear only while no controller is connected ("Touch Controls" in the settings
 also offers "Always" and "Off"). "Button Icons" set to "DualShock 4" shows PlayStation buttons in the app's
 own prompts whatever controller is connected.
+
+**Customize the controls.** Tap **Edit layout** below the pad between songs. Drag any control to move it,
+or tap one and use **−** and **+** to change its size from 70% to 160%. The d-pad moves as one piece.
+Use **•••** to show both sticks, add L2 and R2, or reset the layout. Leave space between buttons so
+their touch targets stay separate. **Save** keeps the layout on this device. **Cancel** restores the last
+saved layout. Editing disables pad input and does not pause the game.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
 The app requests both portrait orientations. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).

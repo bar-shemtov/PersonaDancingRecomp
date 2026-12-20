@@ -19,6 +19,8 @@ screen. -PreviewController connects the system's virtual controller (controller 
 -PreviewDS4 selects the DualShock 4 button pictures. -PreviewPad shows the on-screen controls (and allows
 portrait on iPad), -PreviewFold adds a made-up horizontal fold at mid-height for the tabletop arrangement and
 -PreviewPadPress holds Cross, the d-pad and R1 through the view's touch methods.
+With -PreviewPad, use -PreviewPadPortrait to request portrait. On a fresh preview layout, -PreviewPadEdit
+moves Cross to the centre and enlarges it. Add -PreviewPadSave to save and press the moved control.
 """
 import argparse
 from pathlib import Path
