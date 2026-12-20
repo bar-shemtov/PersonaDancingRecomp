@@ -187,10 +187,10 @@ index 10fb45a..ebe52a6 100644
 -
 diff --git a/pkg/cli/linux_cpu.go b/pkg/cli/linux_cpu.go
 new file mode 100644
-index 0000000..ec5032d
+index 0000000..464e858
 --- /dev/null
 +++ b/pkg/cli/linux_cpu.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,101 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +package cli
 +
@@ -211,6 +211,7 @@ index 0000000..ec5032d
 +	"runtime/core/ps4_address_layout.c",
 +	"runtime/core/ps4_sfo.c",
 +	"runtime/core/ps4_config.c",
++	"runtime/core/ps4_game.c",
 +	"runtime/core/ps4_addcont.c",
 +	"runtime/kernel/aio/ps4_aio.c",
 +	"runtime/kernel/equeue/ps4_equeue.c",
@@ -2834,10 +2835,10 @@ index 9d7028b..555e7ed 100644
  	return writeFileIfChanged(path, []byte(content))
 diff --git a/pkg/emitter/hooks.go b/pkg/emitter/hooks.go
 new file mode 100644
-index 0000000..5220065
+index 0000000..b701068
 --- /dev/null
 +++ b/pkg/emitter/hooks.go
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,150 @@
 +package emitter
 +
 +import (
@@ -2861,7 +2862,8 @@ index 0000000..5220065
 +// A hook of kind "replace" instead replaces a whole translated function (UnleashedRecomp's
 +// PPC_FUNC / __imp__ model): the translated body is emitted as orig_fn_0xADDR, and fn_0xADDR,
 +// which every call and dispatch reaches, calls the host function. The host function may call
-+// orig_fn_0xADDR(ctx) to run the game's code; one that answers by itself returns like the guest's
++// orig_<its name>(ctx) (orig_fn_0xADDR under a name that does not depend on the executable's layout)
++// to run the game's code; one that answers by itself returns like the guest's
 +// ret (ctx->rsp += 8, the caller pushed the return address). Expect pins the first instruction.
 +type InstructionHook struct {
 +	Address  uint64
@@ -2954,8 +2956,10 @@ index 0000000..5220065
 +	}
 +	return fmt.Sprintf("// Function at 0x%x replaced by host %s (hooks profile); the game's code is orig_fn_0x%x\n"+
 +		"void orig_fn_0x%x(GuestContext *__restrict__ ctx);\n"+
-+		"void fn_0x%x(GuestContext *__restrict__ ctx) {\n    extern void %s(GuestContext *ctx);\n    %s(ctx);\n}\n\n",
-+		hook.Address, hook.Function, hook.Address, hook.Address, hook.Address, hook.Function, hook.Function), nil
++		"void fn_0x%x(GuestContext *__restrict__ ctx) {\n    extern void %s(GuestContext *ctx);\n    %s(ctx);\n}\n"+
++		"void orig_%s(GuestContext *ctx) {\n    orig_fn_0x%x(ctx);\n}\n\n",
++		hook.Address, hook.Function, hook.Address, hook.Address, hook.Address, hook.Function, hook.Function,
++		hook.Function, hook.Address), nil
 +}
 +
 +// hookLine returns the C statement for a hook before inst, or an error when the instruction at
@@ -2987,10 +2991,10 @@ index 0000000..5220065
 +}
 diff --git a/pkg/emitter/hooks_test.go b/pkg/emitter/hooks_test.go
 new file mode 100644
-index 0000000..5e9e373
+index 0000000..2fdeb84
 --- /dev/null
 +++ b/pkg/emitter/hooks_test.go
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,110 @@
 +package emitter
 +
 +import (
@@ -3087,7 +3091,8 @@ index 0000000..5e9e373
 +		t.Fatalf("matching entry: %v", err)
 +	}
 +	for _, want := range []string{"void orig_fn_0x2000(GuestContext *__restrict__ ctx);",
-+		"void fn_0x2000(GuestContext *__restrict__ ctx) {", "extern void my_menu(GuestContext *ctx);", "my_menu(ctx);"} {
++		"void fn_0x2000(GuestContext *__restrict__ ctx) {", "extern void my_menu(GuestContext *ctx);", "my_menu(ctx);",
++		"void orig_my_menu(GuestContext *ctx) {\n    orig_fn_0x2000(ctx);"} {
 +		if !strings.Contains(wrapper, want) {
 +			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
 +		}
@@ -6546,10 +6551,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..dce178f
+index 0000000..03f9b37
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1029 @@
+@@ -0,0 +1,1034 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -7421,13 +7426,8 @@ index 0000000..dce178f
 +    return n > 0 && (size_t)n < size ? 0 : -1;
 +}
 +
-+int ps4_config_default_path(char *buf, size_t size, Ps4GetenvFn get) {
-+    const char *explicit_path = get("PS4_CONFIG_PATH");
-+    if (explicit_path && *explicit_path) {
-+        int n = snprintf(buf, size, "%s", explicit_path);
-+        return n > 0 && (size_t)n < size ? 0 : -1;
-+    }
-+    char raw[64] = "", title_id[64] = "";
++void ps4_config_title_id(char *title_id, size_t size, Ps4GetenvFn get) {
++    char raw[64] = "";
 +    Ps4SfoContext sfo = {0};
 +    const char *app_dir = get("PS4_APP_DIR");
 +    int loaded = 0;
@@ -7441,10 +7441,20 @@ index 0000000..dce178f
 +        ps4_sfo_get_string(&sfo, "TITLE_ID", raw, sizeof(raw));
 +        ps4_sfo_free(&sfo);
 +    }
-+    if (!sanitized_title_id(raw, title_id, sizeof(title_id))) {
++    if (!sanitized_title_id(raw, title_id, size)) {
 +        fprintf(stderr, "[config] no usable TITLE_ID in param.sfo; using the 'default' settings folder\n");
-+        snprintf(title_id, sizeof(title_id), "default");
++        snprintf(title_id, size, "default");
 +    }
++}
++
++int ps4_config_default_path(char *buf, size_t size, Ps4GetenvFn get) {
++    const char *explicit_path = get("PS4_CONFIG_PATH");
++    if (explicit_path && *explicit_path) {
++        int n = snprintf(buf, size, "%s", explicit_path);
++        return n > 0 && (size_t)n < size ? 0 : -1;
++    }
++    char title_id[64];
++    ps4_config_title_id(title_id, sizeof(title_id), get);
 +    char root[1024];
 +    if (data_root(get, root, sizeof(root)) != 0) return -1;
 +    int n = snprintf(buf, size, "%s/%s/config.toml", root, title_id);
@@ -7581,10 +7591,10 @@ index 0000000..dce178f
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..3cca05d
+index 0000000..eeb5119
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,209 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -7740,6 +7750,10 @@ index 0000000..3cca05d
 +
 +typedef const char *(*Ps4GetenvFn)(const char *name);
 +
++// The TITLE_ID of the game's param.sfo (PS4_APP_DIR, else found beside the executable); "default" when
++// there is none.
++void ps4_config_title_id(char *title_id, size_t size, Ps4GetenvFn get);
++
 +void ps4_config_defaults(Ps4Settings *s);
 +// Parses config text over *s (keys absent from the text keep their value). 0 on success; on error
 +// returns -1 and writes "line N: reason" to err.
@@ -7790,6 +7804,94 @@ index 0000000..3cca05d
 +#endif
 +
 +#endif // PS4_CONFIG_H
+diff --git a/pkg/runtime/core/ps4_game.c b/pkg/runtime/core/ps4_game.c
+new file mode 100644
+index 0000000..ebfb03f
+--- /dev/null
++++ b/pkg/runtime/core/ps4_game.c
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Per-game addresses (see ps4_game.h).
++#include "ps4_game.h"
++
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++
++static const Ps4Game kP3d = {"CUSA12636", 0x983d50, 0x7eacd8, 0x916ed8};
++static const Ps4Game kP5d = {"CUSA12380", 0x987dd0, 0x7eed58, 0x91af58};
++
++// Return addresses of the menus' calls into the shared list widget: {P5D, P3D}.
++static const struct {
++    uint64_t here, p3d;
++} kP5dCallSites[] = {
++    {0x144dbb, 0x153d69}, {0x144eb5, 0x153e73}, // main menu, system menu
++    {0x1b0fac, 0x1ae4bc},  // song list
++    {0x16b0b7, 0x167df7},  // choice window
++    {0x1ae6b7, 0x1abbc7},  // costume list
++    {0x1399ca, 0x13688a},  // config menu
++    {0x1873ee, 0x18412e},  // custom menu
++    {0x179839, 0x176579},  // tutorial list
++    {0x1227ce, 0x11f68e},  // social character list
++    {0x121772, 0x11e632},  // social event list
++    {0xe18db, 0xde79b},    // collection menu
++    {0xe2e48, 0xdfd08},    // collection character list
++    {0xdfd88, 0xdcc48},    // character viewer menu
++    {0xdfea9, 0xdcd69},    // viewer outfit list
++    {0xe00d2, 0xdcf92},    // viewer voice list
++    {0xe0136, 0xdcff6},    // viewer pose list
++    {0xe2646, 0xdf506},    // score list
++};
++
++const Ps4Game *ps4_game = &kP3d;
++
++void ps4_game_select(const char *title_id) {
++    ps4_game = title_id && !strcmp(title_id, kP5d.title_id) ? &kP5d : &kP3d;
++    if (ps4_game == &kP5d) fprintf(stderr, "[game] %s: P5D addresses\n", ps4_game->title_id);
++}
++
++uint64_t ps4_game_call_site(uint64_t return_address) {
++    if (ps4_game != &kP5d) return return_address;
++    for (size_t i = 0; i < sizeof(kP5dCallSites) / sizeof(kP5dCallSites[0]); i++)
++        if (kP5dCallSites[i].here == return_address) return kP5dCallSites[i].p3d;
++    // A P5D address must not be read as a P3D one.
++    return 0;
++}
+diff --git a/pkg/runtime/core/ps4_game.h b/pkg/runtime/core/ps4_game.h
+new file mode 100644
+index 0000000..b9631ec
+--- /dev/null
++++ b/pkg/runtime/core/ps4_game.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Where the supported games' executables differ for the port's code. P3D (CUSA12636 01.00) and P5D
++// (CUSA12380 01.00) are one code tree, so the hooked functions and their structure offsets are the same;
++// only addresses move (tools/dev/port_hooks.py). Selected once from the title ID before the guest runs;
++// P3D until then, which is what the host fixtures use.
++#ifndef PS4_GAME_H
++#define PS4_GAME_H
++
++#include <stdint.h>
++
++typedef struct Ps4Game {
++    const char *title_id;
++    uint64_t timing_global;  // main loop timing block (ps4_frame_time.c)
++    uint64_t flag_count;     // i32: the game's flag store size (games/p3d/p3d_config_menu.c)
++    uint64_t boot_to_title;  // byte: the boot task goes straight to the title (games/p3d/p3d_intro.c)
++} Ps4Game;
++
++extern const Ps4Game *ps4_game;
++
++// Selects the game of title_id; an unknown or missing title keeps P3D. A hook whose guest state does not
++// match the selected game stops the process, so a wrong selection cannot go unnoticed.
++void ps4_game_select(const char *title_id);
++
++// The P3D address of the call site at return_address in the selected game, so that tables of call sites
++// are written once; return_address itself when the selected game is P3D, and 0 for a P5D call site that
++// is not known (its address must not be taken for a P3D one).
++uint64_t ps4_game_call_site(uint64_t return_address);
++
++#endif
 diff --git a/pkg/runtime/core/ps4_game_mouse.c b/pkg/runtime/core/ps4_game_mouse.c
 new file mode 100644
 index 0000000..21ee8a9
@@ -10296,15 +10398,17 @@ index caf2567..7113832 100644
  
  // AES-NI and PCLMULQDQ helpers
 diff --git a/pkg/runtime/core/recomp_runtime.c b/pkg/runtime/core/recomp_runtime.c
-index e6a2f88..3f5669a 100644
+index e6a2f88..604a955 100644
 --- a/pkg/runtime/core/recomp_runtime.c
 +++ b/pkg/runtime/core/recomp_runtime.c
-@@ -1,8 +1,17 @@
+@@ -1,8 +1,19 @@
  #include "recomp_runtime.h"
  #include "ps4_sysmodule.h"
  #include "ps4_vfs.h"
 +#include "ps4_direct_mem.h"
 +#include "ps4_address_layout.h"
++#include "ps4_config.h"
++#include "ps4_game.h"
  
  #include <signal.h>
 +#if defined(__linux__)
@@ -10317,7 +10421,7 @@ index e6a2f88..3f5669a 100644
  #if defined(__APPLE__)
  #include <execinfo.h>
  #include <libgen.h>
-@@ -15,8 +24,12 @@
+@@ -15,8 +26,12 @@
  recomp_fn_t **g_dispatch_l1[DISPATCH_LEVEL_SIZE] = {0};
  _Thread_local GuestContext *g_current_ctx = NULL;
  pthread_mutex_t g_heap_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -10330,7 +10434,7 @@ index e6a2f88..3f5669a 100644
    if (g_current_ctx) {
      fprintf(stderr,
              "\nFATAL: Signal %d at host address %p (mem_base=%p)\n"
-@@ -152,21 +165,20 @@ void shim_unresolved_stub(GuestContext *ctx) {
+@@ -152,21 +167,20 @@ void shim_unresolved_stub(GuestContext *ctx) {
  
  void recomp_unimplemented_shim(GuestContext *ctx, const char *shim_name) {
    uint64_t caller_rip = 0;
@@ -10358,7 +10462,7 @@ index e6a2f88..3f5669a 100644
  }
  
  void recomp_register_fn(uint64_t guest_addr, recomp_fn_t fn) {
-@@ -245,10 +257,34 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
+@@ -245,10 +259,34 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
      guest_mem_sz = 0x8000000000ULL; // 512 GB virtual address space
    }
  
@@ -10393,7 +10497,7 @@ index e6a2f88..3f5669a 100644
    uint8_t *mem = (uint8_t *)mmap(NULL, guest_mem_sz, PROT_READ | PROT_WRITE,
                                   MAP_ANON | MAP_PRIVATE, -1, 0);
    if (mem == MAP_FAILED) {
-@@ -257,6 +293,7 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
+@@ -257,6 +295,7 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
      return NULL;
    }
  
@@ -10401,7 +10505,16 @@ index e6a2f88..3f5669a 100644
    ctx->mem_base = mem;
    ctx->mem_size = guest_mem_sz;
  
-@@ -416,9 +453,19 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
+@@ -362,6 +401,8 @@ GuestContext *recomp_init_runtime(size_t guest_mem_sz, const uint8_t *elf_image,
+   return ctx;
+ }
+ 
++static const char *host_getenv(const char *name) { return getenv(name); }
++
+ GuestContext *recomp_init_runtime_file(const char *image_filename,
+                                        size_t requested_mem_sz,
+                                        const char *prog_name) {
+@@ -416,9 +457,19 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
      return NULL;
    }
  
@@ -10421,7 +10534,7 @@ index e6a2f88..3f5669a 100644
  
    size_t image_sz = (sz > 0) ? (size_t)sz : 0;
    GuestContext *ctx =
-@@ -434,13 +481,27 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
+@@ -434,13 +485,30 @@ GuestContext *recomp_init_runtime_file(const char *image_filename,
  
    if (sz > 0) {
      size_t nread = fread(ctx->mem_base, 1, sz, fp);
@@ -10443,13 +10556,16 @@ index e6a2f88..3f5669a 100644
 +#endif
    }
    fclose(fp);
++  char title_id[64];
++  ps4_config_title_id(title_id, sizeof(title_id), host_getenv);
++  ps4_game_select(title_id);
 +  // Compact address-space layouts may lower P3D's GPU pool (decision 0008). Fails closed.
 +  if (ps4_p3d_gpu_pool_override(ctx->mem_base, ctx->mem_size) != 0)
 +    exit(2);
    return ctx;
  }
  
-@@ -453,13 +514,14 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -453,13 +521,14 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
    }
    if (!ctx->mem_base || proc_param_addr == 0)
      return;
@@ -10466,7 +10582,7 @@ index e6a2f88..3f5669a 100644
      uint64_t lp_size = *(uint64_t *)(ctx->mem_base + libc_param_addr);
      uint32_t lp_maj = *(uint32_t *)(ctx->mem_base + libc_param_addr + 0x8ULL);
      uint32_t lp_min = *(uint32_t *)(ctx->mem_base + libc_param_addr + 0xcULL);
-@@ -472,7 +534,8 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -472,7 +541,8 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
             (unsigned long long)malloc_replace_addr, (unsigned long long)new_replace_addr);
  
      if (malloc_replace_addr != 0 &&
@@ -10476,7 +10592,7 @@ index e6a2f88..3f5669a 100644
        uint64_t mr_size = *(uint64_t *)(ctx->mem_base + malloc_replace_addr);
        uint64_t init_func =
            *(uint64_t *)(ctx->mem_base + malloc_replace_addr + 0x10ULL);
-@@ -480,17 +543,11 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -480,17 +550,11 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
        printf("[ps4-mem] SceLibcMallocReplace at 0x%llx: size=0x%llx init=0x%llx malloc=0x%llx\n",
               (unsigned long long)malloc_replace_addr, (unsigned long long)mr_size,
               (unsigned long long)init_func, (unsigned long long)malloc_func);
@@ -10496,7 +10612,7 @@ index e6a2f88..3f5669a 100644
      uint64_t malloc_init_addr = recomp_resolve_symbol("libc.prx", "z8GPiQwaAEY");
      if (!malloc_init_addr) {
        malloc_init_addr = recomp_resolve_symbol("libc.prx", "_malloc_init");
-@@ -499,18 +556,26 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -499,18 +563,26 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
        printf("[ps4-recomp] Initializing libc malloc subsystem via _malloc_init at 0x%llx...\n",
               (unsigned long long)malloc_init_addr);
        recomp_call_guest(ctx, malloc_init_addr);
@@ -10534,7 +10650,7 @@ index e6a2f88..3f5669a 100644
      }
    }
  }
-@@ -518,6 +583,20 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
+@@ -518,6 +590,20 @@ void recomp_init_process_param(GuestContext *ctx, uint64_t proc_param_addr) {
  void recomp_setup_entry_args(GuestContext *ctx, int argc, char **argv, uint64_t entry_addr) {
    if (!ctx || !ctx->mem_base) return;
  
@@ -10555,7 +10671,7 @@ index e6a2f88..3f5669a 100644
    uint64_t args_addr = ctx->args_addr;
    if (!args_addr) {
      args_addr = ctx->fs_base + 0x10000ULL;
-@@ -588,20 +667,33 @@ void recomp_free_runtime(GuestContext *ctx) {
+@@ -588,20 +674,33 @@ void recomp_free_runtime(GuestContext *ctx) {
    if (!ctx)
      return;
  
@@ -10589,7 +10705,7 @@ index e6a2f88..3f5669a 100644
    }
    GuestVMExtent *ext = ctx->vm_extents;
    while (ext) {
-@@ -773,6 +865,8 @@ uint64_t recomp_vm_alloc_named_aligned(GuestContext *ctx, size_t size,
+@@ -773,6 +872,8 @@ uint64_t recomp_vm_alloc_named_aligned(GuestContext *ctx, size_t size,
           (unsigned long long)res);
    fflush(stdout);
    pthread_mutex_unlock(&proc->vm_mutex);
@@ -10598,7 +10714,7 @@ index e6a2f88..3f5669a 100644
    return res;
  }
  
-@@ -871,9 +965,56 @@ uint64_t recomp_vm_alloc_fixed(GuestContext *ctx, uint64_t desired_addr,
+@@ -871,9 +972,56 @@ uint64_t recomp_vm_alloc_fixed(GuestContext *ctx, uint64_t desired_addr,
    }
  
    pthread_mutex_unlock(&proc->vm_mutex);
@@ -10655,7 +10771,7 @@ index e6a2f88..3f5669a 100644
  GuestVMExtent *recomp_vm_find(GuestContext *ctx, uint64_t addr) {
    if (!ctx)
      return NULL;
-@@ -898,6 +1039,8 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
+@@ -898,6 +1046,8 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
    uint64_t aligned_addr = addr & ~4095ULL;
    size_t aligned_size = (size + 4095ULL) & ~4095ULL;
  
@@ -10664,7 +10780,7 @@ index e6a2f88..3f5669a 100644
    pthread_mutex_lock(&proc->vm_mutex);
  
    GuestVMExtent *curr = proc->vm_extents;
-@@ -915,7 +1058,12 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
+@@ -915,7 +1065,12 @@ int recomp_vm_free(GuestContext *ctx, uint64_t addr, size_t size) {
  
    // Release host physical pages
    if (proc->mem_base && aligned_addr + aligned_size <= proc->mem_size) {
@@ -10678,7 +10794,7 @@ index e6a2f88..3f5669a 100644
      madvise(proc->mem_base + aligned_addr, aligned_size, MADV_DONTNEED);
  #endif
    }
-@@ -1040,202 +1188,169 @@ void recomp_free_thread_context(GuestContext *ctx) {
+@@ -1040,202 +1195,169 @@ void recomp_free_thread_context(GuestContext *ctx) {
    free(ctx);
  }
  
@@ -11048,10 +11164,10 @@ index c04ba6e..218581b 100644
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
-index 0000000..3ea9527
+index 0000000..505ff9a
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.c
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,344 @@
 +// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
 +// (docs/decisions/0011-game-integration-layer.md).
 +//
@@ -11070,23 +11186,24 @@ index 0000000..3ea9527
 +#include <sys/mman.h>
 +
 +#include "ps4_config.h"
++#include "ps4_game.h"
 +#include "recomp_runtime.h"
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "ps4gpu.h"
 +#include "ps4_settings_menu.h"
 +#endif
 +
-+void orig_fn_0x134870(GuestContext *ctx);
-+void orig_fn_0x1fa1d0(GuestContext *ctx);
-+void orig_fn_0x1fa1f0(GuestContext *ctx);
-+void orig_fn_0x1fa240(GuestContext *ctx);
-+void orig_fn_0xd1970(GuestContext *ctx);
++void orig_p3d_config_menu_create(GuestContext *ctx);
++void orig_p3d_flag_get(GuestContext *ctx);
++void orig_p3d_flag_set(GuestContext *ctx);
++void orig_p3d_flag_clear(GuestContext *ctx);
++void orig_p3d_config_default(GuestContext *ctx);
 +
 +#define MENU_OBJECT_SIZE 0x8a8u   // create 0x134891
 +#define STATE_BASE 0x420u         // widget state: object + 0x420 + id * 36
 +#define STATE_SIZE 36u
 +#define FIRST_PORT_ID 0x21u       // id 0x20's state would overlap the object's field at +0x8a4
-+#define FLAG_COUNT 0x7eacd8ULL    // i32: flag store size (bound checked by set 0x1fa1f0)
++#define FLAG_COUNT (ps4_game->flag_count)    // i32: flag store size (bound checked by set 0x1fa1f0)
 +#define PORT_VAR_BASE 0xff00u     // reserved flag and value ids of the port's rows
 +
 +#define NO_SETTING ((size_t)-1)
@@ -11241,7 +11358,7 @@ index 0000000..3ea9527
 +
 +void p3d_config_menu_create(GuestContext *ctx) {
 +    setup(ctx);
-+    orig_fn_0x134870(ctx);
++    orig_p3d_config_menu_create(ctx);
 +    fprintf(stderr, "[p3d-config] menu 0x%llx with %d port rows\n", (unsigned long long)ctx->rax, PORT_ROWS);
 +}
 +
@@ -11366,7 +11483,7 @@ index 0000000..3ea9527
 +void p3d_flag_get(GuestContext *ctx) {
 +    int i = port_var(ctx, (uint32_t)ctx->rdi);
 +    if (i < 0) {
-+        orig_fn_0x1fa1d0(ctx);
++        orig_p3d_flag_get(ctx);
 +        return;
 +    }
 +    ctx->rax = g_observed[i] = setting_get(i) != 0;
@@ -11381,13 +11498,13 @@ index 0000000..3ea9527
 +    setting_set(i, value);
 +    p3d_guest_return(ctx);
 +}
-+void p3d_flag_set(GuestContext *ctx) { flag_store(ctx, 1, orig_fn_0x1fa1f0); }
-+void p3d_flag_clear(GuestContext *ctx) { flag_store(ctx, 0, orig_fn_0x1fa240); }
++void p3d_flag_set(GuestContext *ctx) { flag_store(ctx, 1, orig_p3d_flag_set); }
++void p3d_flag_clear(GuestContext *ctx) { flag_store(ctx, 0, orig_p3d_flag_clear); }
 +// Defaults (0xd1970: dil = 1 for a value, 0 for a flag; esi = id): the settings' defaults.
 +void p3d_config_default(GuestContext *ctx) {
 +    int i = port_var(ctx, (uint32_t)ctx->rsi);
 +    if (i < 0) {
-+        orig_fn_0xd1970(ctx);
++        orig_p3d_config_default(ctx);
 +        return;
 +    }
 +    Ps4Settings defaults;
@@ -11435,10 +11552,10 @@ index 0000000..ac79840
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_intro.c b/pkg/runtime/games/p3d/p3d_intro.c
 new file mode 100644
-index 0000000..a65642c
+index 0000000..c3a5cf5
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_intro.c
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,101 @@
 +// P3D boot sequence (games/p3d/p3d_intro.h).
 +//
 +// Boot: the boot task (update 0x21d9a0; state at work+0) fades in, then in state 2 either runs the logo
@@ -11461,8 +11578,9 @@ index 0000000..a65642c
 +
 +#include "p3d_main_menu.h"
 +#include "ps4_config.h"
++#include "ps4_game.h"
 +
-+#define P3D_BOOT_TO_TITLE 0x916ed8ULL
++#define P3D_BOOT_TO_TITLE (ps4_game->boot_to_title)
 +
 +static int dev_start_config(void) {
 +    static int value = -1;
@@ -11563,7 +11681,7 @@ index 0000000..0322515
 +int p3d_intro_route_title(void);
 diff --git a/pkg/runtime/games/p3d/p3d_main_menu.c b/pkg/runtime/games/p3d/p3d_main_menu.c
 new file mode 100644
-index 0000000..831d03e
+index 0000000..b699c48
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_main_menu.c
 @@ -0,0 +1,489 @@
@@ -11613,9 +11731,9 @@ index 0000000..831d03e
 +#include "ps4gpu.h"
 +#endif
 +
-+void orig_fn_0x1558d0(GuestContext *ctx);
-+void orig_fn_0x158b70(GuestContext *ctx);
-+void orig_fn_0x1580c0(GuestContext *ctx);
++void orig_p3d_main_menu_help(GuestContext *ctx);
++void orig_p3d_main_menu_letters(GuestContext *ctx);
++void orig_p3d_main_menu_system_list(GuestContext *ctx);
 +
 +#define LIST_ADD_ROW 0x200620ULL  // (list, 0): appends a row
 +#define HELP_HIDE 0x13da60ULL     // help line task state 2
@@ -11879,7 +11997,7 @@ index 0000000..831d03e
 +// the guest stack below the return address.
 +void p3d_main_menu_letters(GuestContext *ctx) {
 +    if ((uint32_t)ctx->rdi != P3D_MAIN_MENU_QUIT) {
-+        orig_fn_0x158b70(ctx);
++        orig_p3d_main_menu_letters(ctx);
 +        return;
 +    }
 +    const uint64_t entry_rsp = ctx->rsp;
@@ -11922,7 +12040,7 @@ index 0000000..831d03e
 +        call_guest2(ctx, HELP_SHOW, 0, 0);
 +        ctx->rsp += 8;
 +    }
-+    orig_fn_0x1558d0(ctx);
++    orig_p3d_main_menu_help(ctx);
 +}
 +
 +// Quit mode of the game's Save/Load choice (main menu object fields, mainMenu_P3.c update 0x153be0).
@@ -12054,7 +12172,7 @@ index 0000000..831d03e
 +        p3d_guest_return(ctx);
 +        return;
 +    }
-+    orig_fn_0x1580c0(ctx);
++    orig_p3d_main_menu_system_list(ctx);
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_main_menu.h b/pkg/runtime/games/p3d/p3d_main_menu.h
 new file mode 100644
@@ -26183,10 +26301,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..afd04e6
+index 0000000..28ec91a
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2180 @@
+@@ -0,0 +1,2242 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -26202,6 +26320,7 @@ index 0000000..afd04e6
 +
 +#include "ps4_game_mouse.h"
 +#include "ps4_frame_time.h"
++#include "ps4_game.h"
 +#include "ps4_config.h"
 +#include "ps4_settings_menu.h"
 +#include "p3d_intro.h"
@@ -27331,6 +27450,41 @@ index 0000000..afd04e6
 +    return 0;
 +}
 +
++// P5D's menus write their entries as slanted words that stay in place when the cursor moves. A row is
++// the line its letters' centres lie on, from the left end of the word to its right end; the pointer is
++// on the nearest row within `half` of that line (measured from window captures).
++typedef struct SlantedRow {
++    float x0, y0, x1, y1;
++} SlantedRow;
++static int slanted_rows_hit(const SlantedRow *rows, int count, float half, float x, float y) {
++    int best = -1;
++    float best_distance = half;
++    for (int i = 0; i < count; i++) {
++        const SlantedRow *r = &rows[i];
++        if (x < r->x0 - 30.f || x > r->x1 + 30.f) continue;
++        const float cy = r->y0 + (r->y1 - r->y0) / (r->x1 - r->x0) * (x - r->x0);
++        const float distance = y > cy ? y - cy : cy - y;
++        if (distance < best_distance) best = i, best_distance = distance;
++    }
++    return best;
++}
++// DANCING!, TUTORIAL, SOCIAL, COLLECTION, CONFIG, SYSTEM.
++static const SlantedRow kP5dMainMenu[] = {
++    {90.f, 225.f, 244.f, 282.f}, {81.f, 274.f, 236.f, 325.f}, {75.f, 319.f, 193.f, 358.f},
++    {71.f, 364.f, 266.f, 415.f}, {68.f, 411.f, 184.f, 434.f}, {62.f, 454.f, 186.f, 486.f},
++};
++// SYSTEM: DLC, CROSS-SAVE (the cursor's red bar reaches further right than the words).
++static const SlantedRow kP5dSystemMenu[] = {{370.f, 256.f, 610.f, 189.f}, {373.f, 315.f, 598.f, 262.f}};
++
++// SYSTEM submenu of P3D's main menu: rows 108 high in the circle on the left.
++static int system_menu_hit(const P3dListState *ls, float x, float y) {
++    if (strcmp(ps4_game->title_id, "CUSA12380") == 0)
++        return slanted_rows_hit(kP5dSystemMenu, ls->count < 2 ? ls->count : 2, 30.f, x, y);
++    if (x < 60.f || x >= 500.f || y < 166.f) return -1;
++    const int row = (int)((y - 166.f) / 108.f);
++    return row < 2 ? row : -1;
++}
++
 +// Main menu (mainmenu/mainMenu_P3.c update 0x153be0, state 8): DANCING!, TUTORIAL, SOCIAL,
 +// COLLECTION, CONFIG, SYSTEM and the port's QUIT (games/p3d/p3d_main_menu.c) in a column; the item under
 +// the cursor is drawn large. Measured from
@@ -27338,6 +27492,8 @@ index 0000000..afd04e6
 +// rows start at y = 10 with a pitch of 46; the selected row is 93 high (the rows below it start 47
 +// lower) and wider.
 +static int main_menu_hit(const P3dListState *ls, float x, float y) {
++    if (strcmp(ps4_game->title_id, "CUSA12380") == 0)
++        return slanted_rows_hit(kP5dMainMenu, ls->count < 6 ? ls->count : 6, 24.f, x, y);
 +    const int cur = p3d_list_cursor(ls);
 +    for (int i = 0; i < ls->count && i < 7; i++) {
 +        const float top = 10.f + 46.f * (float)i + (i > cur ? 47.f : 0.f);
@@ -27396,8 +27552,8 @@ index 0000000..afd04e6
 +#define PREVIEW_SWIPE_B 0, {0, 0, 0, 0}, 0, 0, 1, 1, 1, TOUCH0
 +static ListSite g_list_sites[] = {
 +    {0x153d69, "main menu", 6, 7, 7, main_menu_hit, 0, 0, 0, 0, 0, SITE("main menu"), PLAIN},
-+    // SYSTEM submenu of the main menu (DLC, CROSS-SAVE): rows 108 high in the circle on the left.
-+    {0x153e73, "system menu", 2, 2, 2, NULL, 60.f, 166.f, 440.f, 108.f, 108.f, SITE("system menu"), PLAIN},
++    // SYSTEM submenu of the main menu (DLC, CROSS-SAVE): see system_menu_hit.
++    {0x153e73, "system menu", 2, 2, 2, system_menu_hit, 0, 0, 0, 0, 0, SITE("system menu"), PLAIN},
 +    // Song list (music_select/musicSelectMain.c): 5 rows on the right, 78 apart, cursor row moves and
 +    // the list scrolls at its margins.
 +    {0x1ae4bc, "song list", 1, LS_MAX_COUNT, 5, NULL, 400.f, 113.f, 560.f, 78.f, 78.f, SITE("song list"), PREVIEW_SWIPE_B,
@@ -27478,16 +27634,40 @@ index 0000000..afd04e6
 +
 +static const ListSite *list_site_for(uint64_t caller);
 +
++// Where P5D draws a list P3D has too, at other places (measured from window captures): the sites are
++// moved once, before their first use.
++static const ListButton kP5dSongArrows[] = {
++    {{420.f, 28.f, 130.f, 52.f}, P3D_BTN_LEFT, "difficulty tabs, left"},
++    {{800.f, 18.f, 140.f, 52.f}, P3D_BTN_RIGHT, "difficulty tabs, right"},
++};
++static void p5d_list_layout(ListSite *s) {
++    if (s->caller == 0x1ae4bc) { // song list: 5 rows 84 apart
++        s->x = 360.f, s->y = 84.f, s->w = 560.f, s->pitch = 84.f, s->h = 84.f;
++        s->buttons = kP5dSongArrows;
++    } else if (s->caller == 0x13688a) {
++        // Config menu: value controls further left. The rows are where P3D has them at the top of the
++        // list and 10 units higher once it is scrolled: the hit area takes the middle.
++        s->y = 144.5f;
++        s->value_x0 = 455.f, s->value_x1 = 680.f;
++    }
++}
++
 +// Before 0x2005f3 `mov r14d, eax` in the list container update: rbx = container (list state at
 +// +0x10), eax = the list state update's result, [rbp+8] = the caller's return address.
 +void ps4_hook_p3d_list_update(GuestContext *ctx) {
 +    if (!gm_ok(ctx, ctx->rbp, 16)) return;
-+    const uint64_t caller = gm_rd64(ctx, ctx->rbp + 8);
++    const uint64_t ret = gm_rd64(ctx, ctx->rbp + 8);
++    const uint64_t caller = ps4_game_call_site(ret);
 +    ListSite *s = NULL;
 +    for (size_t i = 0; i < LIST_SITE_COUNT; i++)
 +        if (g_list_sites[i].caller == caller) s = &g_list_sites[i];
-+    list_debug(ctx, caller, s);
++    list_debug(ctx, caller ? caller : ret, s);
 +    if (!s) return; // a list this profile has no layout for
++    static int p5d_placed[LIST_SITE_COUNT];
++    if (strcmp(ps4_game->title_id, "CUSA12380") == 0 && !p5d_placed[s - g_list_sites]) {
++        p5d_placed[s - g_list_sites] = 1;
++        p5d_list_layout(s);
++    }
 +    Ps4GameMouseFrame f;
 +    mouse_poll(&s->site, &f);
 +    menu_seen();
@@ -30834,10 +31014,10 @@ index c3b2677..bb270d7 100644
  }
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
 new file mode 100644
-index 0000000..001a21f
+index 0000000..7d21325
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,81 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (see ps4_frame_time.h).
 +#include "ps4_frame_time.h"
@@ -30848,11 +31028,14 @@ index 0000000..001a21f
 +#include <string.h>
 +#include <time.h>
 +
++#include "ps4_game.h"
++
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "ps4gpu.h"
 +#endif
 +
-+#define P3D_TIMING_GLOBAL 0x983d50ULL // +4 total time (s), +8 dt (s), +0xc frame count, +0x2c fps setting
++// The main loop's timing block: +4 total time (s), +8 dt (s), +0xc frame count, +0x2c fps setting.
++#define TIMING_GLOBAL (ps4_game->timing_global)
 +
 +static int g_trace = -1;
 +static uint64_t g_window_start_ns;
@@ -30870,9 +31053,9 @@ index 0000000..001a21f
 +}
 +
 +void ps4_hook_p3d_frame_dt(GuestContext *ctx) {
-+    if (ctx->r14 != P3D_TIMING_GLOBAL) {
++    if (ctx->r14 != TIMING_GLOBAL) {
 +        fprintf(stderr, "FATAL: [frame-time] unexpected guest state at hook 0x%llx: r14=0x%llx (expected 0x%llx)\n",
-+                (unsigned long long)ctx->rip, (unsigned long long)ctx->r14, (unsigned long long)P3D_TIMING_GLOBAL);
++                (unsigned long long)ctx->rip, (unsigned long long)ctx->r14, (unsigned long long)TIMING_GLOBAL);
 +        abort();
 +    }
 +    if (g_trace < 0) {
@@ -30893,8 +31076,8 @@ index 0000000..001a21f
 +    if (t - g_window_start_ns < 1000000000ULL) return;
 +    uint32_t frame_count;
 +    float total;
-+    memcpy(&total, ctx->mem_base + P3D_TIMING_GLOBAL + 4, 4);
-+    memcpy(&frame_count, ctx->mem_base + P3D_TIMING_GLOBAL + 0xc, 4);
++    memcpy(&total, ctx->mem_base + TIMING_GLOBAL + 4, 4);
++    memcpy(&frame_count, ctx->mem_base + TIMING_GLOBAL + 0xc, 4);
 +    unsigned present_hz = 60;
 +#if PS4_GPU_BACKEND_SHADPS4
 +    present_hz = ps4gpu_present_hz();

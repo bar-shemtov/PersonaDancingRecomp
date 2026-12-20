@@ -2,6 +2,7 @@
 // Synthetic CONFIG frame. Exercise the real callbacks with guest offsets and a recording host.
 #include <assert.h>
 #include "p3d_config_menu.c"
+#include "ps4_game.c"
 
 static Ps4Config config;
 static Ps4GpuMenuSettings host;
@@ -19,13 +20,19 @@ uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int fla
     assert(size == 4096 && prot == (PROT_READ | PROT_WRITE));
     return 0x10000;
 }
-void orig_fn_0x134870(GuestContext *ctx) { forwarded++; }
-void orig_fn_0x1fa1d0(GuestContext *ctx) { forwarded++; }
-void orig_fn_0x1fa1f0(GuestContext *ctx) { forwarded++; }
-void orig_fn_0x1fa240(GuestContext *ctx) { forwarded++; }
-void orig_fn_0xd1970(GuestContext *ctx) { forwarded++; }
+void orig_p3d_config_menu_create(GuestContext *ctx) { forwarded++; }
+void orig_p3d_flag_get(GuestContext *ctx) { forwarded++; }
+void orig_p3d_flag_set(GuestContext *ctx) { forwarded++; }
+void orig_p3d_flag_clear(GuestContext *ctx) { forwarded++; }
+void orig_p3d_config_default(GuestContext *ctx) { forwarded++; }
 
 int main(void) {
+    // Per-game addresses (core/ps4_game.h): P5D call sites map to the P3D ones the tables are written with.
+    ps4_game_select("CUSA12380");
+    assert(ps4_game->flag_count == 0x7eed58 && ps4_game_call_site(0x1399ca) == 0x13688a);
+    assert(ps4_game_call_site(0x13688a) == 0);
+    ps4_game_select(NULL);
+    assert(ps4_game->flag_count == 0x7eacd8 && ps4_game_call_site(0x13688a) == 0x13688a);
     static GuestContext context;
     GuestContext *ctx = &context;
     ctx->mem_size = 0x800000;
