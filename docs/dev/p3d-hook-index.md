@@ -15,7 +15,7 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 | --- | --- |
 | Executable SHA-256 (profile) | `b3946a655dee4f8584c7621e038f667d85545bede4b1a825923ab4e5e4a684b4` |
 | Profile SHA-256 | `2f15920c0549671675b49cdb3565955fdd44627390382af2a02c6a35c1e5fc47` |
-| Overlay patch SHA-256 | `08f3194a02e9304b5104ec438cce25538882e5c41d3f3169c511d3ce902ee884` |
+| Overlay patch SHA-256 | `d19c14512a4c34348b4336da4c1b992a93869211c2465c043d90a4be8a5a78c6` |
 | Hooks | 77 (69 instruction, 8 replace) |
 
 ## Contents
@@ -35,7 +35,7 @@ Render size selection and the main loop's frame time.
 
 | Guest VA | Kind | Host function | Registers | Purpose (profile reason) |
 | --- | --- | --- | --- | --- |
-| `0x1d40fe` | instruction | [`ps4_hook_p3d_render_size`](../../runtime/boot/p3d-boot.patch#L34849)<br>`pkg/runtime/modules/libSceVideoOut/ps4_render_size.c:37` | — | render size: main init (0x1d4050) chose 1920x1080 or 3840x2160 and the 2D layout scale from sceKernelIsNeoMode; [display] renderHeight replaces them (pkg/runtime/modules/libSceVideoOut/ps4_render_size.h) |
+| `0x1d40fe` | instruction | [`ps4_hook_p3d_render_size`](../../runtime/boot/p3d-boot.patch#L34937)<br>`pkg/runtime/modules/libSceVideoOut/ps4_render_size.c:37` | — | render size: main init (0x1d4050) chose 1920x1080 or 3840x2160 and the 2D layout scale from sceKernelIsNeoMode; [display] renderHeight replaces them (pkg/runtime/modules/libSceVideoOut/ps4_render_size.h) |
 | `0x295e92` | instruction | [`ps4_hook_p3d_frame_dt`](../../runtime/boot/p3d-boot.patch#L30872)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:32` | — | frame time: the main loop (0x295a40) stores the frame's dt (sceKernelGetProcessTime delta / 1e6, xmm0) at 0x983d50+8; checks r14 = 0x983d50 (fail closed) and with PS4_FRAME_TIME_TRACE=1 logs frames and dt per second (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h) |
 
 ## Main menu QUIT item

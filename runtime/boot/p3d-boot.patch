@@ -30945,10 +30945,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..0de66f2
+index 0000000..9fa7115
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1382 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31736,20 +31736,76 @@ index 0000000..0de66f2
 +@end
 +
 +@interface PS4ViewController : UIViewController
++@property(nonatomic, readonly) PS4MetalView *game;
 +@end
 +
-+@implementation PS4ViewController
++@implementation PS4ViewController {
++    BOOL _manual, _inverted;
++    UIDeviceOrientation _lastPortrait;
++}
 +- (void)loadView {
 +    PS4MetalView *view = [[PS4MetalView alloc] initWithFrame:CGRectZero]; // sized by the window
 +    view.backgroundColor = UIColor.blackColor;
 +    view.multipleTouchEnabled = YES;
 +    [view addPointerRecognizers];
 +    [view observeLayoutInputs];
-+    self.view = view;
++    // UIKit owns the root view transform. Rotate a child so the Metal layer,
++    // pad and UIKit touch conversion share exactly one coordinate system.
++    self.view = [UIView new];
++    _game = view;
++    [self.view addSubview:view];
++    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(flipGame:)
++                                              name:PS4PortraitFlipNotification object:view];
++    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceChanged:)
++                                              name:UIDeviceOrientationDidChangeNotification object:nil];
++    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
++}
++- (void)dealloc {
++    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
++}
++- (void)deviceChanged:(NSNotification *)note {
++    [self.view setNeedsLayout];
++}
++- (void)flipGame:(NSNotification *)note {
++    _manual = YES;
++    _inverted = !_inverted;
++    [self.view setNeedsLayout];
++}
++- (void)viewDidLayoutSubviews {
++    [super viewDidLayoutSubviews];
++    const CGRect bounds = self.view.bounds;
++    const UIDeviceOrientation physical = UIDevice.currentDevice.orientation;
++    const UIInterfaceOrientation scene = self.view.window.windowScene.effectiveGeometry.interfaceOrientation;
++    if (bounds.size.width >= bounds.size.height) {
++        _manual = _inverted = NO;
++        _lastPortrait = UIDeviceOrientationUnknown;
++    } else {
++        if (UIDeviceOrientationIsPortrait(physical) && physical != _lastPortrait) {
++            _lastPortrait = physical;
++            _manual = NO;
++        }
++        if (!_manual && bounds.size.width >= 600 && self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
++            UIInterfaceOrientationIsPortrait(scene) && UIDeviceOrientationIsPortrait(_lastPortrait))
++            _inverted = (_lastPortrait == UIDeviceOrientationPortraitUpsideDown) !=
++                        (scene == UIInterfaceOrientationPortraitUpsideDown);
++        else if (!_manual) _inverted = NO;
++    }
++    const CGAffineTransform rotation = _inverted ? CGAffineTransformMakeScale(-1, -1) : CGAffineTransformIdentity;
++    if (!CGAffineTransformEqualToTransform(_game.transform, rotation)) {
++        ps4_ios_touch_pad_release(_game);
++        ps4_game_mouse_leave();
++        _game.transform = rotation;
++        [_game setNeedsLayout];
++        fprintf(stderr, "[ps4-ios] portrait flip %d manual %d device %ld scene %ld\n",
++                _inverted, _manual, (long)physical, (long)scene);
++    }
++    if (!CGSizeEqualToSize(_game.bounds.size, bounds.size))
++        _game.bounds = (CGRect){CGPointZero, bounds.size};
++    _game.center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
 +}
 +- (void)viewDidAppear:(BOOL)animated {
 +    [super viewDidAppear:animated];
-+    [self.view becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
++    [_game becomeFirstResponder]; // the hardware keyboard's presses (PS4MetalView pressesBegan)
 +}
 +- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 +- (BOOL)prefersStatusBarHidden { return YES; }
@@ -31891,7 +31947,7 @@ index 0000000..0de66f2
 +    self.window.rootViewController = controller;
 +    [self.window makeKeyAndVisible];
 +    g_window = self.window;
-+    g_view = controller.view;
++    g_view = controller.game;
 +    g_metalLayer = (CAMetalLayer *)g_view.layer;
 +    UIApplication.sharedApplication.idleTimerDisabled = YES; // no auto-lock while the game runs
 +
@@ -33329,10 +33385,10 @@ index 0000000..cd99821
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h
 new file mode 100644
-index 0000000..aa89654
+index 0000000..ebc2ba1
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.h
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,26 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the on-screen DualShock 4 style controls under the picture (iPhone held upright or in tabletop
 +// posture). Geometry and finger rules: modules/libScePad/ps4_touch_pad.h; where the controls go:
@@ -33342,6 +33398,8 @@ index 0000000..aa89654
 +#if TARGET_OS_IPHONE
 +#import <UIKit/UIKit.h>
 +#include "ps4_ios_view_area.h"
++
++#define PS4PortraitFlipNotification @"PS4PortraitFlip"
 +
 +// Whether the setting (0 automatic, 1 always, 2 off) asks for the controls now: automatic means no game
 +// controller is connected.
@@ -33359,10 +33417,10 @@ index 0000000..aa89654
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
 new file mode 100644
-index 0000000..1b985c4
+index 0000000..7b1c893
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_touch_pad.m
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,395 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS: the on-screen controls (ps4_ios_touch_pad.h). The pictures of the controls are drawn once per layout;
 +// a press only scales or moves a layer, so nothing is redrawn while playing.
@@ -33402,6 +33460,8 @@ index 0000000..1b985c4
 +    BOOL _editingPad;
 +    int _selected;
 +    __weak UITouch *_drag;
++    NSUInteger _editGeneration;
++    BOOL _offerEdit;
 +    CGPoint _offset;
 +    UIButton *_edit, *_cancel, *_more, *_minus, *_plus;
 +    UILabel *_hint;
@@ -33452,7 +33512,23 @@ index 0000000..1b985c4
 +    [self layoutIfNeeded];
 +}
 +
++- (void)hideEdit {
++    _offerEdit = NO;
++    _edit.hidden = !_editingPad;
++}
++
++- (void)offerEdit {
++    if (_editingPad) return;
++    _offerEdit = YES;
++    _edit.hidden = NO;
++    const NSUInteger generation = ++_editGeneration;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
++        if (generation == self->_editGeneration) [self hideEdit];
++    });
++}
++
 +- (void)toggleEditor:(UIButton *)sender {
++    [self hideEdit];
 +    if (_editingPad) {
 +        if (sender == _edit) [self saveLayout];
 +        else [self loadLayout];
@@ -33475,10 +33551,14 @@ index 0000000..1b985c4
 +
 +- (void)updateBar {
 +    const CGFloat w = _laidOut.width, y = _laidOut.height;
++    _edit.hidden = !_editingPad && !_offerEdit;
 +    _cancel.hidden = _minus.hidden = _plus.hidden = _more.hidden = _hint.hidden = !_editingPad;
 +    [_edit setTitle:_editingPad ? @"Save" : @"Edit layout" forState:UIControlStateNormal];
-+    _edit.frame = _editingPad ? CGRectMake(w - 58, y, 54, 44) : CGRectMake((w - 124) / 2, y, 124, 44);
-+    if (!_editingPad) return;
++    if (!_editingPad) {
++        _edit.frame = CGRectMake((w - 124) / 2, y, 124, 44);
++        return;
++    }
++    _edit.frame = CGRectMake(w - 58, y, 54, 44);
 +    _cancel.frame = CGRectMake(4, y, 60, 44);
 +    _more.frame = CGRectMake(w - 106, y, 48, 44);
 +    _minus.frame = CGRectMake(64, y, 44, 44);
@@ -33503,6 +33583,11 @@ index 0000000..1b985c4
 +        if (!reset && (sticks ? _layout.sticks : _layout.triggers)) action.state = UIMenuElementStateOn;
 +        [actions addObject:action];
 +    }
++    if (self.superview.bounds.size.height > self.superview.bounds.size.width) {
++        [actions addObject:[UIAction actionWithTitle:@"Flip 180°" image:nil identifier:nil handler:^(UIAction *unused) {
++            [NSNotificationCenter.defaultCenter postNotificationName:PS4PortraitFlipNotification object:weak.superview];
++        }]];
++    }
 +    _more.menu = [UIMenu menuWithTitle:@"Layout" children:actions];
 +}
 +
@@ -33513,7 +33598,7 @@ index 0000000..1b985c4
 +        self.mosaicColumns = 0;
 +        [self loadLayout];
 +        _selected = -1;
-+        _edit = [self button:@"Edit layout" action:@selector(toggleEditor:)];
++        _edit = [self button:@"Save" action:@selector(toggleEditor:)];
 +        _edit.backgroundColor = ps4_ui_color_alpha(PS4_UI_ORANGE, 0.85);
 +        _edit.layer.cornerRadius = 12;
 +        _cancel = [self button:@"Cancel" action:@selector(toggleEditor:)];
@@ -33669,6 +33754,7 @@ index 0000000..1b985c4
 +    }
 +    for (UITouch *touch in touches) {
 +        const CGPoint p = [touch locationInView:self];
++        if (phase == PS4_TOUCH_PAD_DOWN && _offerEdit) [self hideEdit];
 +        ps4_touch_pad_event(&_pad, (uintptr_t)(__bridge void *)touch, phase, (float)p.x, (float)p.y);
 +        // Each event on its own, so that a tap inside one event batch is still a press.
 +        [self publish];
@@ -33714,6 +33800,7 @@ index 0000000..1b985c4
 +        pad.hidden = YES;
 +        return;
 +    }
++    const BOOL appearing = !pad || pad.hidden;
 +    if (!pad) {
 +        pad = [[PS4IosTouchPad alloc] initWithFrame:CGRectZero];
 +        [parent addSubview:pad];
@@ -33722,6 +33809,7 @@ index 0000000..1b985c4
 +    pad.controlsHeight = rect.h;
 +    pad.frame = CGRectMake(rect.x, rect.y, rect.w, MAX(rect.h, parent.bounds.size.height - rect.y));
 +    pad.hidden = NO;
++    if (appearing) [pad offerEdit];
 +    [pad setNeedsLayout];
 +    [pad layoutIfNeeded];
 +}
