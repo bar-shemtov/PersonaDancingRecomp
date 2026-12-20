@@ -30948,7 +30948,7 @@ new file mode 100644
 index 0000000..7794f3a
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1359 @@
+@@ -0,0 +1,1327 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31881,34 +31881,6 @@ index 0000000..7794f3a
 +
 +@implementation PS4SceneDelegate
 +
-+// On the open Duo the camera-down hold reported LandscapeRight in device
-+// coordinates, while the scene retained its previous landscape orientation.
-+// Ask UIKit to rotate the whole scene. Never transform just the game view.
-+- (void)requestPortraitIfNeeded {
-+    UIWindowScene *scene = self.window.windowScene;
-+    const CGSize size = scene.effectiveGeometry.coordinateSpace.bounds.size;
-+    if (scene.activationState != UISceneActivationStateForegroundActive ||
-+        self.window.traitCollection.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
-+        MIN(size.width, size.height) < 600 || scene.effectiveGeometry.interfaceOrientationLocked ||
-+        UIDevice.currentDevice.orientation != UIDeviceOrientationLandscapeRight ||
-+        scene.effectiveGeometry.interfaceOrientation == UIInterfaceOrientationPortraitUpsideDown) return;
-+    fprintf(stderr, "[ps4-ios] requesting upside-down portrait from scene %ld\n",
-+            (long)scene.effectiveGeometry.interfaceOrientation);
-+    UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc]
-+        initWithInterfaceOrientations:UIInterfaceOrientationMaskPortraitUpsideDown];
-+    [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
-+        fprintf(stderr, "[ps4-ios] scene rotation declined: %s\n", error.localizedDescription.UTF8String);
-+    }];
-+}
-+
-+- (void)deviceDirectionChanged:(NSNotification *)notification {
-+    [self requestPortraitIfNeeded];
-+}
-+
-+- (void)dealloc {
-+    [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
-+}
-+
 +- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
 +      options:(UISceneConnectionOptions *)options {
 +    (void)session;
@@ -31923,9 +31895,6 @@ index 0000000..7794f3a
 +    g_metalLayer = (CAMetalLayer *)g_view.layer;
 +    UIApplication.sharedApplication.idleTimerDisabled = YES; // no auto-lock while the game runs
 +
-+    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
-+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(deviceDirectionChanged:)
-+                                              name:UIDeviceOrientationDidChangeNotification object:nil];
 +    start_or_explain(controller);
 +}
 +
@@ -31934,7 +31903,6 @@ index 0000000..7794f3a
 +    fprintf(stderr, "[ps4-ios] scene active\n");
 +    g_scene_active = YES;
 +    lifecycle_try_resume();
-+    [self requestPortraitIfNeeded];
 +}
 +
 +- (void)sceneWillResignActive:(UIScene *)scene {

@@ -68,7 +68,7 @@ their touch targets stay separate. **Save** keeps the layout on this device. **C
 saved layout. Editing disables pad input and does not pause the game.
 
 The app must be built with Xcode 27.1 or newer (the iPhone/iPad build checks this).
-On the open Duo, the app asks iOS to rotate the whole window for camera-down portrait.
-If iOS keeps the window in landscape, gameplay stays in landscape too.
+iOS does not offer upside-down portrait on iPhone, including the open Duo, so camera-down portrait
+stays in the landscape the window last had. The game always follows the window's real orientation.
 
-The app requests both portrait orientations. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).
+The app declares both portrait orientations, but iOS honours only the upright one on iPhone. The inner display now uses a lower output resolution to reduce GPU load. Text may look softer. See [iOS app internals](../dev/ios-app-internals.md).

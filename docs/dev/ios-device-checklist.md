@@ -32,12 +32,13 @@ the timeouts. Check flat and folded portrait separately, including controls belo
 
 For the fully open Duo, compare the physical hold with the app's device and scene logs.
 On iOS 27.3 the camera-down hold with a horizontal hinge reported device direction 4
-(landscape right) while the scene stayed in its previous landscape direction. Device direction 2
-(portrait upside down) was a landscape hold. Check both landscape directions with the hinge
-vertical. Neither should show a portrait pad. From each, turn to camera-down portrait and
-verify the game is upright above the controls, then tap a known button. Check the scene orientation and system keyboard as well as the drawable.
-Record a declined UIKit request or a retained landscape scene separately. The app must never
-rotate the game independently of its window.
+(landscape right) while the scene stayed in its previous landscape direction. A
+`requestGeometryUpdate` for portrait upside down was declined on the device with
+"Supported: portrait, landscapeLeft, landscapeRight", although the manifest and root controller
+allowed all four. A minimal probe app got the same refusal in the iPhone Duo and iPhone 18 Pro
+simulators (iOS 27.2 SDK), so iPhone excludes upside-down portrait at system level. Check both
+landscape directions with the hinge vertical; neither should show a portrait pad. The app must
+never rotate the game independently of its window.
 
 The October Xcode 27.2 install on Duo establishes installation only. Prior simulator
 and geometry checks are in [review 0021](../reviews/0021-ios-settings-and-iphone-duo.md).
