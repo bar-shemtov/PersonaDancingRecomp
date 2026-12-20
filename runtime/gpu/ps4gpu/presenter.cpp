@@ -563,13 +563,21 @@ void Presenter::Present(Frame* frame, DumpFn dump, void* dump_user) {
         ReleaseFrame(frame);
         return;
     }
-    if (window->GetWidth() != static_cast<s32>(swapchain->GetWidth()) ||
-        window->GetHeight() != static_cast<s32>(swapchain->GetHeight())) {
-        swapchain->Recreate(window->GetWidth(), window->GetHeight());
+    // Recreate destroys the old swapchain and calls device.waitIdle(). Exclude
+    // concurrent queue submissions, including on the resize and acquire paths.
+    const auto size = window->GetSize();
+    if (size.width != static_cast<s32>(swapchain->GetWidth()) ||
+        size.height != static_cast<s32>(swapchain->GetHeight())) {
+        std::scoped_lock submit_lock{Scheduler::submit_mutex};
+        swapchain->Recreate(size.width, size.height);
     }
     const auto acquire_start = std::chrono::steady_clock::now();
     if (!swapchain->AcquireNextImage()) {
-        swapchain->Recreate(window->GetWidth(), window->GetHeight());
+        {
+            std::scoped_lock submit_lock{Scheduler::submit_mutex};
+            const auto latest = window->GetSize();
+            swapchain->Recreate(latest.width, latest.height);
+        }
         if (!swapchain->AcquireNextImage()) {
             LOG_WARNING(Render_Vulkan, "ps4gpu: swapchain image not acquired; frame skipped");
             ReleaseFrame(frame);
@@ -717,7 +725,8 @@ void Presenter::Present(Frame* frame, DumpFn dump, void* dump_user) {
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
         if (!swapchain->Present()) {
-            swapchain->Recreate(window->GetWidth(), window->GetHeight());
+            const auto latest = window->GetSize();
+            swapchain->Recreate(latest.width, latest.height);
         }
     }
     if (present_dump) {

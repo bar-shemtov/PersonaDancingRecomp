@@ -26,21 +26,22 @@ struct WindowSystemInfo {
 
 class WindowSDL {
 public:
-    WindowSDL(s32 width_, s32 height_, WindowSystemInfo info) : width{width_}, height{height_}, window_info{info} {}
-    s32 GetWidth() const { return width.load(std::memory_order_relaxed); }
-    s32 GetHeight() const { return height.load(std::memory_order_relaxed); }
+    struct Size { s32 width, height; };
+    WindowSDL(s32 width_, s32 height_, WindowSystemInfo info) : size{Size{width_, height_}}, window_info{info} {}
+    Size GetSize() const { return size.load(std::memory_order_relaxed); }
+    s32 GetWidth() const { return GetSize().width; }
+    s32 GetHeight() const { return GetSize().height; }
     // The drawable size in pixels, changed by the host when the game view is resized. The presenter
     // compares it with the swapchain at each present and recreates the swapchain when they differ.
     void SetSize(s32 width_, s32 height_) {
-        width.store(width_, std::memory_order_relaxed);
-        height.store(height_, std::memory_order_relaxed);
+        size.store({width_, height_}, std::memory_order_relaxed);
     }
     bool IsOpen() const { return true; }
     WindowSystemInfo GetWindowInfo() const { return window_info; }
 
 private:
-    std::atomic<s32> width;
-    std::atomic<s32> height;
+    // A rotation must publish both dimensions together.
+    std::atomic<Size> size;
     WindowSystemInfo window_info;
 };
 
