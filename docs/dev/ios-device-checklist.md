@@ -1,6 +1,6 @@
 # iOS device checklist (P3D)
 
-Updated 2026-12-18. Record the revision, SDK, OS, device model, memory mode,
+Updated 2026-12-20. Record the revision, SDK, OS, device model, memory mode,
 frame cap and resolution for each new run. Keep identifying details private.
 Older build labels below identify historical observations. Scripted results
 use `PS4_MOUSE_SCRIPT` or `PS4_PAD_SCRIPT`. Record real touch separately.
@@ -20,6 +20,15 @@ use `PS4_MOUSE_SCRIPT` or `PS4_PAD_SCRIPT`. Record real touch separately.
    during a song. Rest a palm on the screen edge while holding notes: they stay held.
 3. Leave mid-song, return and verify pause, audio sync and input. Include one
    sustained session with the Metal HUD off and note any freeze or thermal slowdown.
+
+On 2026-12-20 the physical Duo running iOS 27.3 recorded five presentation thread aborts in
+`SubmitExecution`. Each coincided with a GPU firmware event reporting `DSF Pause Timeout` (704).
+The available game log reached the main menu fully open in landscape (951×669 pt at 3×) and ended
+on the Display page with device loss. It used the 16G layout, 60 fps cap, 1080p game image, linear
+scaling, no AA and no HUD. No report identified a guilty command buffer. The installed revision is
+unknown. Recheck the Display page without moving the hinge, then repeat through rotations and folds.
+Compare app and GPU event timestamps. The resize synchronization changes have no confirmed link to
+the timeouts. Check flat and folded portrait separately, including controls below the centre gap.
 
 The October Xcode 27.2 install on Duo establishes installation only. Prior simulator
 and geometry checks are in [review 0021](../reviews/0021-ios-settings-and-iphone-duo.md).
