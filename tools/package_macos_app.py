@@ -7,7 +7,7 @@ Builds into build/macos-app/:
                                runtime/boot/p3d-boot.patch overlay), the runtime sources, prebuilt
                                game-independent static libraries for macOS 26.0 (and iPhoneOS 26.0
                                when staged), the profile and the license texts
-  PersonaDancingRecomp-<version>.zip   the app for sharing (ditto, keeps the ad-hoc signatures)
+  PersonaDancingRecomp-<version>-macos-arm64.zip   the app for sharing (ditto, keeps the ad-hoc signatures)
   bundle-scan.json             the no-game-content check (tools/recomp_builder/cmd/bundle-scan)
   package.json                 provenance: revisions, pins, hashes, sizes
 
@@ -258,7 +258,7 @@ def main() -> int:
     parser.add_argument("--release", action="store_true",
                         help="release build (CI): fail instead of warning when the iPhoneOS libraries or a license "
                              "text are missing")
-    parser.add_argument("--label", help="suffix for the zip name, PersonaDancingRecomp-<version>-<label>.zip "
+    parser.add_argument("--label", help="label in the zip name, PersonaDancingRecomp-<version>-<label>-macos-arm64.zip "
                                         "(for example nightly-20261024-abc1234)")
     parser.add_argument("--allow-overlay-drift", action="store_true",
                         help="DEVELOPMENT ONLY: package even when local/ps4recomp-full differs from the tracked overlay")
@@ -389,7 +389,7 @@ def main() -> int:
         print(result.stdout[-4000:], result.stderr, file=sys.stderr)
         raise SystemExit(f"bundle-scan found game-derived content; see {OUT / 'bundle-scan.json'}")
 
-    archive = OUT / f"{EXECUTABLE}-{args.version}{'-' + args.label if args.label else ''}.zip"
+    archive = OUT / f"{EXECUTABLE}-{args.version}{'-' + args.label if args.label else ''}-macos-arm64.zip"
     archive.unlink(missing_ok=True)
     run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive])
     size = sum(path.stat().st_size for path in app.rglob("*") if path.is_file())

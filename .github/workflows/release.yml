@@ -1,7 +1,7 @@
 # Builds the game-free macOS launcher app (decision 0010) and the game-free Linux AppImage (decision 0012) and
 # publishes them (docs/dev/release-process.md).
 #
-#   push to main         rolling prerelease "nightly" (tag moved to the pushed commit, assets replaced)
+#   push to main         prerelease nightly-<yyyymmdd>-<sha>; the newest NIGHTLY_KEEP (default 10) are kept
 #   push of a tag v*     versioned release vX.Y.Z, marked as the latest release
 #   workflow_dispatch    on main with publish=true: the nightly; on any other ref, or without publish:
 #                        a dry run whose files are only a workflow artifact
@@ -90,13 +90,13 @@ jobs:
             fi
             label=""; tag=$GITHUB_REF_NAME; title="Persona Dancing Recomp $version"
           elif [ "$GITHUB_REF" = refs/heads/main ]; then
-            version=$base; label="nightly-${date//-/}-$short"; tag=nightly; title="Nightly $date $short"
+            version=$base; label="nightly-${date//-/}-$short"; tag=$label; title="Nightly $date ($short)"
           else
             version=$base; label="dev-${date//-/}-$short"; tag=""; title="Dry run $date $short"
           fi
           {
             echo "version=$version"; echo "label=$label"; echo "tag=$tag"; echo "title=$title"
-            echo "zip=PersonaDancingRecomp-$version${label:+-$label}.zip"
+            echo "zip=PersonaDancingRecomp-$version${label:+-$label}-macos-arm64.zip"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Cache keys (sources, Homebrew downloads)
@@ -212,29 +212,14 @@ jobs:
       - name: Assemble the release files
         env:
           ZIP: ${{ steps.names.outputs.zip }}
-          TITLE: ${{ steps.names.outputs.title }}
         run: |
           mkdir -p build/release/files
           cd build/release
-          cp "../macos-app/$ZIP" ../macos-app/package.json ../macos-app/bundle-scan.json files/
+          cp "../macos-app/$ZIP" files/
+          cp ../macos-app/package.json files/macos-package.json
+          cp ../macos-app/bundle-scan.json files/macos-bundle-scan.json
           cp ../../LICENSE ../../THIRD_PARTY_NOTICES.md files/
-          (cd files && shasum -a 256 -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
-          {
-            echo "$TITLE, built from $GITHUB_SHA by run $GITHUB_RUN_NUMBER."
-            echo
-            echo "Download \`$ZIP\`, unzip it and open \`Persona Dancing Recomp.app\` (right-click, Open: the app is"
-            echo "ad-hoc signed, not notarized). The app contains no game code, data, title or artwork: it builds the game"
-            echo "on your Mac from your own decrypted game files and can build your personal iPhone/iPad app."
-            echo "Guide: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/user/macos-app.md"
-            echo
-            echo "Check the download: \`shasum -a 256 -c --ignore-missing SHA256SUMS.txt\` (in the folder with the downloaded files)."
-            echo "Licenses: \`LICENSE\` (GPL-2.0-only) and \`THIRD_PARTY_NOTICES.md\`; corresponding source: this repository at"
-            echo "the commit above with the third-party sources pinned there. \`package.json\` records the revisions and"
-            echo "hashes, \`bundle-scan.json\` the no-game-content scan (run without game files)."
-            echo
-            echo "Built with $(xcodebuild -version | tr '\n' ' ')on ${ImageOS:-a self-hosted runner} ${ImageVersion:-}."
-          } > notes.md
-          cat notes.md
+          echo "macOS: $(xcodebuild -version | tr '\n' ' ')on ${ImageOS:-a self-hosted runner} ${ImageVersion:-}" > build.txt
 
       - name: Upload the release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -288,7 +273,7 @@ jobs:
           fi
           {
             echo "version=$version"; echo "label=$label"
-            echo "appimage=PersonaDancingRecomp-$version${label:+-$label}-x86_64.AppImage"
+            echo "appimage=PersonaDancingRecomp-$version${label:+-$label}-linux-x86_64.AppImage"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Cache downloads and pinned sources
@@ -334,15 +319,7 @@ jobs:
           mkdir -p build/release-linux/files
           cp "build/linux-app/$APPIMAGE" build/release-linux/files/
           cp build/linux-app/package.json build/release-linux/files/linux-package.json
-          {
-            echo
-            echo "Linux (x86-64): download \`$APPIMAGE\`, make it executable (\`chmod +x\`) and run it. It needs a C compiler"
-            echo "(\`gcc\`; for example \`sudo apt install build-essential\`, \`sudo dnf install gcc\` or \`sudo pacman -S base-devel\`) and"
-            echo "a Vulkan driver. Like the Mac app it contains no game code, data, title or artwork and builds the game from"
-            echo "your own decrypted game files. Guide: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/user/linux-app.md"
-            echo "\`linux-package.json\` records the pinned sources and hashes; the AppImage was built in"
-            echo "\`manylinux_2_28\` (glibc 2.28)."
-          } > build/release-linux/notes.md
+          echo "Linux: manylinux_2_28 (glibc 2.28), GCC $(gcc -dumpversion)" > build/release-linux/build.txt
 
       - name: Upload the Linux release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -379,8 +356,62 @@ jobs:
         run: |
           set -euo pipefail
           cp release-linux/files/* release/files/
-          cat release-linux/notes.md >> release/notes.md
           (cd release/files && rm -f SHA256SUMS.txt && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # The changelog starts at the previous release of the same kind: nightly after nightly, vX.Y.Z after vX.Y.Z.
+          if [[ "$TAG" == nightly-* ]]; then
+            filter='.isPrerelease and (.tagName | startswith("nightly"))'
+          else
+            filter='(.isPrerelease | not) and (.tagName | startswith("v"))'
+          fi
+          previous=$(gh release list --limit 200 --json tagName,isPrerelease \
+            --jq "[.[] | select($filter) | select(.tagName != \"$TAG\")][0].tagName // \"\"")
+          echo "previous release: ${previous:-none}"
+          # GitHub's generated list of merged pull requests; a plain compare link if that call fails.
+          if ! changes=$(gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+              ${previous:+-f previous_tag_name="$previous"} --jq .body); then
+            echo "::warning::could not generate the change list"
+            changes=${previous:+"**Full Changelog**: https://github.com/$GH_REPO/compare/$previous...$TAG"}
+          fi
+          zip=$(cd release/files && ls -- *-macos-arm64.zip)
+          appimage=$(cd release/files && ls -- *-linux-x86_64.AppImage)
+          download="https://github.com/$GH_REPO/releases/download/$TAG"
+          docs="https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/user"
+          {
+            echo "Built from [\`${GITHUB_SHA::7}\`](https://github.com/$GH_REPO/commit/$GITHUB_SHA) on $(date -u +%Y-%m-%d)."
+            echo
+            echo "## Downloads"
+            echo
+            echo "| Platform | File | Guide |"
+            echo "| --- | --- | --- |"
+            echo "| macOS, Apple silicon | [\`$zip\`]($download/$zip) | [macOS]($docs/macos-app.md) |"
+            echo "| Linux, x86-64 | [\`$appimage\`]($download/$appimage) | [Linux]($docs/linux-app.md) |"
+            echo "| iPhone and iPad | built by the macOS app | [iOS]($docs/ios-app.md) |"
+            echo
+            echo "You need your own decrypted copy of the game; the downloads contain no game files."
+            echo "The macOS app is not notarized: the first time, right-click it and choose **Open**."
+            echo
+            echo "$changes"
+            echo
+            echo "<details><summary>Checksums, licenses and build details</summary>"
+            echo
+            echo "- Check downloads with \`sha256sum -c --ignore-missing SHA256SUMS.txt\`."
+            echo "- License: GPL-2.0-only (\`LICENSE\`); third-party licenses in \`THIRD_PARTY_NOTICES.md\`. Source: this repository at the commit above."
+            echo "- \`macos-package.json\` and \`linux-package.json\` record pinned sources and hashes; \`macos-bundle-scan.json\` is the no-game-content scan."
+            echo "- $(cat release/build.txt)"
+            echo "- $(cat release-linux/build.txt)"
+            echo "- Workflow run: https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "</details>"
+          } > release/notes.md
+          cat release/notes.md
 
       - name: Publish
         env:
@@ -388,19 +419,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
           TITLE: ${{ needs.build.outputs.title }}
+          KEEP: ${{ vars.NIGHTLY_KEEP || '10' }}
         run: |
           set -euo pipefail
           ls -l release/files
-          if [ "$TAG" = nightly ]; then
-            # A rolling prerelease: replace the previous one and move its tag to this commit.
-            if gh release view nightly > /dev/null 2>&1; then
-              gh release delete nightly --cleanup-tag --yes
+          if [[ "$TAG" == nightly-* ]]; then
+            # A rebuild of the same commit on the same day replaces its own release only.
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              gh release delete "$TAG" --cleanup-tag --yes
             fi
-            if gh api "repos/$GH_REPO/git/refs/tags/nightly" > /dev/null 2>&1; then
-              gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
+            if gh api "repos/$GH_REPO/git/refs/tags/$TAG" > /dev/null 2>&1; then
+              gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$TAG"
             fi
-            gh release create nightly release/files/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            gh release create "$TAG" release/files/* --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "$TITLE" --notes-file release/notes.md
+            # Keep the newest $KEEP nightlies (by creation date); versioned releases are never removed.
+            gh release list --limit 200 --json tagName,isPrerelease \
+              --jq '.[] | select(.isPrerelease and (.tagName | startswith("nightly"))) | .tagName' |
+              tail -n "+$((KEEP + 1))" | while read -r old; do
+                echo "removing old nightly $old"
+                gh release delete "$old" --cleanup-tag --yes
+              done
           elif [[ "$TAG" == v* ]]; then
             gh release create "$TAG" release/files/* --verify-tag --latest --title "$TITLE" --notes-file release/notes.md
           else

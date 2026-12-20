@@ -6,11 +6,11 @@ runs it. The design is in [decision 0010](../decisions/0010-distribution-without
 
 ## Download
 
-The app is published on the project's GitHub Releases page. The [nightly release](https://github.com/bar-shemtov/PersonaDancingRecomp/releases/tag/nightly)
-is rebuilt from every change to the project: download its `PersonaDancingRecomp-<version>-nightly-<date>-<commit>.zip`
-asset. Versioned releases, once there are any, are listed on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases) with
-`PersonaDancingRecomp-<version>.zip`. To check the download, put `SHA256SUMS.txt` next to it and run
-`shasum -a 256 -c SHA256SUMS.txt` (lines for files you did not download report missing).
+The app is published on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases). Every change to the project gets a nightly
+prerelease (the newest ten are kept); download `PersonaDancingRecomp-<version>-nightly-<date>-<commit>-macos-arm64.zip`
+from the newest one. Versioned releases, once there are any, have `PersonaDancingRecomp-<version>-macos-arm64.zip`.
+To check the download, put `SHA256SUMS.txt` next to it and run
+`shasum -a 256 -c --ignore-missing SHA256SUMS.txt`.
 
 If no release is listed yet, the app can be built from source
 ([packaging the app](../dev/building.md#package-the-macos-app)).

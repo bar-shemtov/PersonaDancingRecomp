@@ -151,7 +151,7 @@ result only runs on that system's glibc or newer.
 docker run --rm -v "$PWD:$PWD" -w "$PWD" <IMAGE from the tool> bash -c \
   'P=/opt/python/cp312-cp312/bin/python3; $P tools/package_linux_app.py deps &&
    $P tools/package_linux_app.py appimage --version 0.0.0 --label dev'
-python3 tools/package_linux_app.py check build/linux-app/PersonaDancingRecomp-0.0.0-dev-x86_64.AppImage
+python3 tools/package_linux_app.py check build/linux-app/PersonaDancingRecomp-0.0.0-dev-linux-x86_64.AppImage
 ```
 
 The AppImage holds a checkout-shaped tree with `tools/`, `runtime/` and `kit/`. When
