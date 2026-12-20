@@ -374,20 +374,49 @@ static void later(double seconds, dispatch_block_t block) {
 }
 @end
 
-// -PreviewPadPress: Cross, the d-pad's left and the right stick pushed down, held through the controls
+// -PreviewPadPress: Cross, the d-pad's left and R1, held through the controls
 // view's own touch methods (the simulator takes no scripted touches).
+static BOOL tap_pad_button(UIView *pad, NSString *title) {
+    for (UIView *child in pad.subviews) {
+        if (![child isKindOfClass:UIButton.class] || child.hidden) continue;
+        UIButton *button = (UIButton *)child;
+        if (![button.currentTitle isEqual:title] || !button.enabled) continue;
+        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+        return YES;
+    }
+    return NO;
+}
+
 static void press_pad(UIView *game) {
     for (UIView *view in game.subviews) {
         if (![NSStringFromClass(view.class) isEqualToString:@"PS4IosTouchPad"] || view.hidden) continue;
         Ps4TouchPad layout;
         // The controls end above the home indicator; the view's backdrop goes on below them.
         ps4_touch_pad_layout(&layout, (float)view.bounds.size.width,
-                             (float)(view.bounds.size.height - game.safeAreaInsets.bottom));
+                             (float)(view.bounds.size.height - game.safeAreaInsets.bottom - 48), &(Ps4TouchLayout){0});
         const Ps4TouchPadItem *i = layout.item;
         const CGPoint points[] = {
             CGPointMake(i[PS4_TP_CROSS].x, i[PS4_TP_CROSS].y),
             CGPointMake(i[PS4_TP_DPAD].x - i[PS4_TP_DPAD].hw * 0.7, i[PS4_TP_DPAD].y),
-            CGPointMake(i[PS4_TP_RIGHT_STICK].x, i[PS4_TP_RIGHT_STICK].y)};
+            CGPointMake(i[PS4_TP_R1].x, i[PS4_TP_R1].y)};
+        if (argument(@"-PreviewPadEdit")) {
+            PreviewFinger *finger = [PreviewFinger new];
+            NSSet *touches = [NSSet setWithObject:finger];
+            BOOL ok = tap_pad_button(view, @"Edit layout");
+            finger.at = points[0];
+            [view touchesBegan:touches withEvent:nil];
+            finger.at = CGPointMake(view.bounds.size.width / 2, points[0].y);
+            [view touchesMoved:touches withEvent:nil];
+            [view touchesEnded:touches withEvent:nil];
+            ok = ok && tap_pad_button(view, @"+");
+            fprintf(stderr, "[preview] %s drag and resize Cross\n", ok ? "PASS" : "FAIL");
+            if (ok && argument(@"-PreviewPadSave")) {
+                tap_pad_button(view, @"Save");
+                [view touchesBegan:touches withEvent:nil];
+                [view touchesEnded:touches withEvent:nil];
+            }
+            return;
+        }
         static NSMutableSet *fingers;
         fingers = [NSMutableSet set];
         for (int f = 0; f < 3; f++) {
@@ -396,9 +425,6 @@ static void press_pad(UIView *game) {
             [fingers addObject:finger];
         }
         [view touchesBegan:fingers withEvent:nil];
-        for (PreviewFinger *finger in fingers)
-            if (CGPointEqualToPoint(finger.at, points[2])) finger.at = CGPointMake(points[2].x, points[2].y + 200);
-        [view touchesMoved:fingers withEvent:nil];
         return;
     }
     fprintf(stderr, "[preview] FAIL no on-screen controls to press\n");
@@ -447,7 +473,7 @@ static void check_covered_dialog(UIViewController *parent) {
         g_settings.touch_controls = argument(@"-PreviewPad") ? 1 : 2;
         ps4_ui_set_button_icons(g_settings.button_icons);
         [self.view setNeedsLayout];
-        if (argument(@"-PreviewPadPress"))
+        if (argument(@"-PreviewPadPress") || argument(@"-PreviewPadEdit"))
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 press_pad(self.view);
             });
@@ -471,6 +497,7 @@ static void check_covered_dialog(UIViewController *parent) {
     }
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    if (argument(@"-PreviewPadPortrait")) return UIInterfaceOrientationMaskPortrait;
     return argument(@"-PreviewPad") ? UIInterfaceOrientationMaskAll : UIInterfaceOrientationMaskLandscape;
 }
 - (BOOL)prefersStatusBarHidden { return YES; }

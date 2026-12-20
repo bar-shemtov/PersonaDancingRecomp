@@ -49,20 +49,47 @@ static uint32_t press(Ps4TouchPad *p, int element, float dx, float dy) {
 
 int main(void) {
     Ps4TouchPad pad;
+    const Ps4TouchLayout full = {.sticks = 1, .triggers = 1};
+    Ps4TouchLayout custom = {0};
+    ps4_touch_pad_layout(&pad, 669, 373, &custom);
+    check("gameplay hides both sticks and triggers", pad.hidden ==
+          ((1u << PS4_TP_LEFT_STICK) | (1u << PS4_TP_RIGHT_STICK) | (1u << PS4_TP_L2) | (1u << PS4_TP_R2)));
+    check("hidden triggers are inert", !press(&pad, PS4_TP_L2, 0, 0) && !press(&pad, PS4_TP_R2, 0, 0));
+    check("hidden sticks cannot capture a finger",
+          !ps4_touch_pad_event(&pad, 1, PS4_TOUCH_PAD_DOWN, pad.item[PS4_TP_LEFT_STICK].x,
+                               pad.item[PS4_TP_LEFT_STICK].y));
+    custom.control[PS4_TP_CROSS].x = 0.5f;
+    custom.control[PS4_TP_CROSS].y = 0.8f;
+    custom.control[PS4_TP_CROSS].size = 1.5f;
+    const Ps4TouchPadItem old = pad.item[PS4_TP_CROSS];
+    ps4_touch_pad_layout(&pad, 669, 373, &custom);
+    check("resized hit target follows the button", press(&pad, PS4_TP_CROSS, 0.9f, 0) == ORBIS_PAD_BUTTON_CROSS &&
+          pad.item[PS4_TP_CROSS].hw == old.hw * 1.5f && !ps4_touch_pad_buttons_at(&pad, old.x, old.y));
+    custom.triggers = 1;
+    ps4_touch_pad_layout(&pad, 320, 212, &custom);
+    check("position scales with panel and triggers restore independently",
+          pad.item[PS4_TP_CROSS].x == 160 && press(&pad, PS4_TP_R2, 0, 0) == ORBIS_PAD_BUTTON_R2 &&
+          (pad.hidden & (1u << PS4_TP_LEFT_STICK)));
+    custom.control[PS4_TP_CROSS].x = 1;
+    custom.control[PS4_TP_CROSS].y = 0;
+    ps4_touch_pad_layout(&pad, 320, 212, &custom);
+    check("keep edited controls off the toolbar and inside edges",
+          pad.item[PS4_TP_CROSS].x + pad.item[PS4_TP_CROSS].hw <= 320 &&
+          pad.item[PS4_TP_CROSS].y == pad.item[PS4_TP_CROSS].hh);
     // Rectangles: the smallest allowed, iPhone Duo tabletop and upright (from the view-area rule), very wide.
     const float sizes[][2] = {{320, 260}, {360, 290}, {669, 421.5f}, {669, 540.7f}, {1000, 260}};
     int fits = 1, separate = 1;
     for (int i = 0; i < 5; i++) {
-        ps4_touch_pad_layout(&pad, sizes[i][0], sizes[i][1]);
+        ps4_touch_pad_layout(&pad, sizes[i][0], sizes[i][1], &full);
         fits &= inside_rect(&pad, sizes[i][0], sizes[i][1]);
         separate &= apart(&pad);
     }
     check("every control lies inside the rectangle", fits);
     check("no two controls overlap", separate);
-    ps4_touch_pad_layout(&pad, 320, 260);
+    ps4_touch_pad_layout(&pad, 320, 260, &full);
     check("smallest rectangle: face buttons at least 44 pt across", 2 * pad.item[PS4_TP_CROSS].hw >= 44.f);
 
-    ps4_touch_pad_layout(&pad, 669, 421.5f);
+    ps4_touch_pad_layout(&pad, 669, 421.5f, &full);
     static const struct { int element; uint32_t bit; } buttons[] = {
         {PS4_TP_CROSS, ORBIS_PAD_BUTTON_CROSS},     {PS4_TP_CIRCLE, ORBIS_PAD_BUTTON_CIRCLE},
         {PS4_TP_SQUARE, ORBIS_PAD_BUTTON_SQUARE},   {PS4_TP_TRIANGLE, ORBIS_PAD_BUTTON_TRIANGLE},
@@ -113,7 +140,7 @@ int main(void) {
     for (uintptr_t id = 1; id <= PS4_TOUCH_PAD_FINGERS + 1; id++)
         held += ps4_touch_pad_event(&pad, id, PS4_TOUCH_PAD_DOWN, cross.x, cross.y);
     check("more fingers than slots: the extra one is ignored", held == PS4_TOUCH_PAD_FINGERS);
-    ps4_touch_pad_layout(&pad, 0, 0);
+    ps4_touch_pad_layout(&pad, 0, 0, &full);
     check("empty rectangle: no controls respond",
           !ps4_touch_pad_event(&pad, 1, PS4_TOUCH_PAD_DOWN, 0, 0) && ps4_touch_pad_state(&pad).buttons == 0);
 
