@@ -33,10 +33,25 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | `[system]` | `isPS4Pro` (Neo mode), `skipIntro` (both next launch) |
 | `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
+| `[otherGame]` | `folder`: your game folder of Persona 5: Dancing in Starlight; [its songs are added to P3D](#songs-of-persona-5-dancing-in-starlight-in-p3d) (next launch) |
 | `[input]` | `controller` (auto, keyboard, device), `controllerName`, `mouse`; `[input.keyboard]` and `[input.pad]` bindings by action |
 
 A malformed file is reported and ignored (and never overwritten). Per-run overrides include
-`PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR` and `PS4_SAVEDATA_DIR`.
+`PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR`, `PS4_SAVEDATA_DIR` and `PS4_OTHER_GAME_DIR`.
+
+## Songs of Persona 5: Dancing in Starlight in P3D
+
+With your own decrypted copies of both games, P3D can play the 25 songs from P5D's disc with their
+dancers, stages, partners and movies. Close the game and put P5D's folder (the one with `eboot.bin`,
+title id CUSA12380) in P3D's `config.toml`:
+
+```toml
+[otherGame]
+folder = "/path/to/CUSA12380"
+```
+
+The songs follow P3D's own in the song list, all unlocked. P5D's folder is only read. Remove the
+line to hide the songs again.
 
 ## Shortcuts
 

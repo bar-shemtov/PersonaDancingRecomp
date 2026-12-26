@@ -112,6 +112,27 @@ game's own "Back" (pause menu label 7 of the table at `5c9250`, 38 labels per la
 8). The pause menu (`167bd0`) and the notify windows (`160ce0`, `161c20`) are not usable
 there: the pause menu does not draw on the main menu, and the notify windows only offer OK.
 
+## Songs of the other game
+
+Implementation: `games/p3d/p3d_other_game.c`, fixture `tests/runtime/p3d_other_game_test.py`.
+P3D (CUSA12636) and P5D (CUSA12380) are one engine. Their song tables, menus and shared
+assets are the same; files that exist on one disc only are named by song or character id
+(1xx = P3, 2xx = P5). Mounting P5D's archives behind P3D's is therefore enough for the data.
+The hooks deal with what the code assumes about the other title's songs.
+
+| Guest window | Role | What the hook does |
+| --- | --- | --- |
+| `20b830` | Binds `ps4.cpk`, `data.cpk` through `20b930(path)` | Binds P5D's two with priority −1 (`3ab020`), so P3D's file wins where both have one |
+| `646f80` | Song groups: 5 languages × 4 × {table, count}; entries of `38` bytes, flags at `+8` (`40` P3, `80` P5, `2` add-on of the other title) | Sets flag 2 on songs 201–225, which lists them after P3D's own |
+| `1a9700` | Song available | Yes for 201–225 |
+| `1a04d0` | Song → add-on number; traps on flag-2 songs that are not add-ons, and runs when a song starts | 0 (none) for 201–225 |
+| `c4d90`, `458f0`, `45bd0` | Title picture of a song: part number, part record, draw | P5D's title sheet (`init_P5.bin`, requested at `140b28`) for 201–225, through a marked part number |
+| `1893b3`, `1893eb` | Requests for the dancer and artist captions, `[r13+218]` = song | Path in `telop/P5` instead of `telop/P3` |
+
+`cc3a0` answers "which game" (0 in P3D, 1 in P5D) at 969 call sites. It is left alone: it
+also selects menus and saves. `P3D_DEV_SONGS=201,219` lists only the named songs, which keeps
+probes of one song independent of list order.
+
 ## Changing a hook safely
 
 - Inspect the caller, return path and live registers in the local disassembly and
