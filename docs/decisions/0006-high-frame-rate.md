@@ -15,8 +15,9 @@ wall time; the menus, the HUD tweens and the judgement pop-ups step once per fra
 - 120 and 240 apply **only while a song is played**: the present clock runs at the cap while the game's
   note-input branch ran in the last 250 ms, else at 60 Hz. Menus, movies, pause menu, replays and the
   result screen stay at 60 and keep their speed.
-- The guest-visible vblank stays 60 Hz. No guest code is patched; the only new hook observes dt and fails
-  closed on unexpected guest state.
+- The guest-visible vblank stays 60 Hz.
+- Above 60 Hz the song's times are made continuous (2026-12-26, see "Smooth motion"). The first version left
+  them as the game makes them, in whole 1/60 s steps, and so showed most 3D pictures twice.
 
 Ranked options from the task:
 
@@ -82,6 +83,38 @@ logos and movies (they step once per frame); a song keeps its music timing at 30
 - Settings menu (`runtime/gpu/ps4gpu/menu.cpp`): 30 / 60 / 120 / 240 radios with the "songs only" note.
 - iOS: `platform/apple/ios/Info.plist` sets `CADisableMinimumFrameDurationOnPhone` (iPhone needs it for
   more than 60 Hz; iPad ignores it).
+
+## Smooth motion (2026-12-26)
+
+Players found 120 less smooth than 60. The game rounds the song time to 1/60 s in three places, and the audio
+position it starts from is itself uneven from frame to frame. Of 399 pairs of consecutive frames of song 101
+at cap 120, 80 had the same picture. Now 0 have. The hooks are in `ps4_frame_time.c` and act only while the present
+clock is above 60 Hz; at 60 and 30 the game's own values are used.
+
+| P3D | P5D | What it does |
+| --- | --- | --- |
+| `0x66280` | `0x693c0` | Time of the dancers, camera and stage: advances by whole display ticks and follows the audio slowly (3 % of the distance per frame; a jump of 0.1 s or a pause is taken over at once). |
+| `0x189b1f` | `0x18caef` | The notes' time, the same. |
+| `0x63edf`, `0x63f0e` | `0x6701f`, `0x6704e` | The scene update rounds the time a second time; keeps it continuous. |
+| 12 sites from `0x224b18` to `0x226c52` | `0x227608` to `0x229742` | Animation keys: no blend between two keys one 1/60 s step apart. |
+
+The last row is for camera cuts. The camera's track has keys 1/60 s apart only at its cuts (100 of 2,270 intervals in song
+101); the dances have a key every 1/30 s or less often. The game's whole steps never fall between the two keys
+of a cut, a continuous time does, and then one frame shows the camera halfway between two shots.
+
+Checked on the Mac at 540p, with every frame saved:
+
+| Song | Camera cuts | Frames halfway in a cut | Song time |
+| --- | --- | --- | --- |
+| 101 (P3D) | 6 | 0 (nearly every cut without the last row) | even in every frame |
+| 205 (P5D's song in P3D) | 8 | 0 | even in every frame |
+| 118 (full cast) | not counted | not counted | even in every frame, within 8 ms of the audio |
+
+`tests/runtime/frame_time_test.py` checks the clock and the key rule. The notes' time stays within a few
+milliseconds of the audio; judgement with real hits at 60 and 120 has still not been compared.
+
+A song that cannot hold the cap (heavy songs on phones) still shows some frames longer than others. Its motion is
+right for the time each frame is shown, but a steady 60 can look calmer.
 
 ## Displays and budget
 
