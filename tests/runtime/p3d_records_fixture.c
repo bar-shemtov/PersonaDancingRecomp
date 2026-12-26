@@ -13,6 +13,8 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address);
 #define TASK 0x30000ull
 
 static int ready, clicks, own, title_now, rules_now, second_seen;
+static uint32_t listed[16], known; // COLLECTION: the characters added, the only one known so far
+static int asked;
 static void (*in_result)(GuestContext *ctx);
 
 int p3d_other_game_ready(void) { return ready; }
@@ -34,6 +36,11 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
     if (address == game()->task_data) ctx->rax = TASK;
     else if (address == game()->item_model) ctx->rax = ctx->rdi >> 4;
     else if (address == game()->item_color) ctx->rax = ctx->rdi & 15;
+    else if (address == game()->collection_add) {
+        assert(ctx->rdi == TASK && !ctx->rdx);
+        listed[asked++] = (uint32_t)ctx->rsi;
+        ctx->rax = ctx->rsi == known && ctx->rcx;
+    } else if (address == game()->list_count) ctx->rax = 8 + (uint64_t)asked;
     else assert(0);
 }
 
@@ -118,6 +125,17 @@ static void check_game(const char *title, int number) {
     ready = 0, ctx->rcx = first, ctx->rdx = 2;
     p3d_hook_new_events(ctx);
     assert(ctx->rcx == first && ctx->rdx == 2);
+
+    // COLLECTION: the other title's eight after its own; the first known one is selected when none is yet.
+    ctx->rsp = 0x8000, ctx->r14 = TASK + 0x100, MEM_U64(TASK + 0x100) = TASK;
+    ctx->r15 = UINT32_MAX, asked = 0, known = other_group + 3;
+    p3d_hook_collection_characters(ctx);
+    assert(!asked); // needs the other game's files
+    ready = 1, p3d_hook_collection_characters(ctx);
+    assert(asked == 8 && listed[0] == other_group + 1 && listed[7] == other_group + 8);
+    assert(ctx->r15 == 10 && ctx->rsp == 0x8000);
+    ctx->r15 = 4, asked = 0, p3d_hook_collection_characters(ctx);
+    assert(asked == 8 && ctx->r15 == 4);
     free(ctx->mem_base);
 }
 

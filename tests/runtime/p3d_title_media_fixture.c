@@ -12,7 +12,7 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address);
 #define NAMES 0x10000ull
 static int look, files, japanese, playing, loaded = 1, created, destroyed, requested;
 
-int p3d_title_look(void) { return look; }
+int p3d_title_menu_look(void) { return look; }
 int p3d_other_game_ready(void) { return files; }
 uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) { return NAMES; }
 

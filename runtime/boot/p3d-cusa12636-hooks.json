@@ -745,6 +745,13 @@
       "reason": "menu look: private data of a help window (pkg/runtime/games/p3d/p3d_title.c)"
     },
     {
+      "kind": "replace",
+      "address": "0x116190",
+      "function": "p3d_social_task",
+      "expect": "push rbp",
+      "reason": "SOCIAL: every frame; Square on the list changes to the other title's characters (pkg/runtime/games/p3d/p3d_social.c)"
+    },
+    {
       "address": "0x20f2f2",
       "function": "p3d_hook_menu_background",
       "expect": "call 0x13ebb0",
@@ -899,6 +906,12 @@
       "function": "p3d_hook_protagonist_light",
       "expect": "call 0x45e20",
       "reason": "SOCIAL: its light, esi = part (drawn) (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0xda77a",
+      "function": "p3d_hook_collection_characters",
+      "expect": "call 0xcc3a0",
+      "reason": "both titles' progress: COLLECTION has listed the own dancers (r14 -> list, r15d = the entry to select); the other title's follow (pkg/runtime/games/p3d/p3d_records.c)"
     }
   ]
 }
