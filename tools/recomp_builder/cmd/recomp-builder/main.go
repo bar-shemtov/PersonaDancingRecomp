@@ -31,7 +31,7 @@ import (
 )
 
 // Version identifies this builder; it is part of the rebuild key.
-const Version = "1"
+const Version = "2"
 
 // emit writes one JSON event line on stdout.
 func emit(event string, fields map[string]any) {

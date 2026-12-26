@@ -58,3 +58,17 @@ func TestCheckDLC(t *testing.T) {
 		t.Errorf("extracted add-ons: %v", err)
 	}
 }
+
+func TestGetTOMLString(t *testing.T) {
+	for _, value := range []string{"/games/P5D", `/a "b"\c`, ""} {
+		text := setTOMLString("[display]\nfolder = \"/no\"\n", "otherGame", "folder", value)
+		if got := getTOMLString(text, "otherGame", "folder"); got != value {
+			t.Errorf("read back %q as %q from %q", value, got, text)
+		}
+	}
+	for _, text := range []string{"", "[otherGame]\ndlcFolder = \"/x\"\n", "[otherGame]\nfolder = 3\n", "folder = \"/x\"\n"} {
+		if got := getTOMLString(text, "otherGame", "folder"); got != "" {
+			t.Errorf("%q gives %q", text, got)
+		}
+	}
+}

@@ -211,7 +211,8 @@ func buildMacOS(ctx context.Context, gameDir, resources, support, appVersion str
 	if err != nil {
 		return failWith(err, "check", "")
 	}
-	key, err := rebuildKey(game, tc, appVersion)
+	other := otherGame(game, resources, support)
+	key, err := rebuildKey(game, other, tc, appVersion)
 	if err != nil {
 		return failWith(err, "check", "")
 	}
@@ -259,11 +260,22 @@ func buildMacOS(ctx context.Context, gameDir, resources, support, appVersion str
 	if opt == "" {
 		opt = "2"
 	}
-	if err := runLogged(ctx, tc.dir, env, log, filepath.Join(tc.dir, "bin/ps4-recomp"), "-elf", elf, "-out", src,
-		"-app-dir", game.Dir, "-compile=false", "-opt", opt, "-hooks", filepath.Join(game.Profile.dir, game.Profile.Hooks)); err != nil {
+	arguments := []string{"-elf", elf, "-out", src, "-app-dir", game.Dir, "-compile=false", "-opt", opt,
+		"-hooks", filepath.Join(game.Profile.dir, game.Profile.Hooks)}
+	if other != nil {
+		otherELF := filepath.Join(staging, "other.elf")
+		if err := os.WriteFile(otherELF, other.Image.ELF, 0o644); err != nil {
+			return failed(err)
+		}
+		arguments = append(arguments, "-graft", filepath.Join(game.Profile.dir, game.Profile.Grafts[other.TitleID]),
+			"-graft-elf", otherELF, "-graft-hooks", filepath.Join(other.Profile.dir, other.Profile.Hooks))
+	}
+	if err := runLogged(ctx, tc.dir, env, log, filepath.Join(tc.dir, "bin/ps4-recomp"), arguments...); err != nil {
 		return failed(err)
 	}
-	_ = os.Remove(elf)
+	for _, name := range []string{"eboot.elf", "other.elf"} {
+		_ = os.Remove(filepath.Join(staging, name))
+	}
 
 	clock.enter("configure", "Configuring the build", nil)
 	ninjaPath := filepath.Join(src, "build.ninja")

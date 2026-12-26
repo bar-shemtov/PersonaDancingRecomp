@@ -356,7 +356,12 @@ def main() -> int:
         hooks = json.loads(game_profile.hooks.read_text())
         profile_dir = resources / "profiles" / game_profile.key  # no title id in file names
         copy(game_profile.hooks, profile_dir / "hooks.json")
-        profile = dict(PROFILES[game_profile.key], title_id=game_profile.title_id, hooks="hooks.json", optimization="2",
+        grafts = {}
+        for other in game_profiles.PROFILES:
+            if other is not game_profile:
+                grafts[other.title_id] = f"graft-{other.key}.json"
+                copy(game_profiles.graft(other, game_profile), profile_dir / grafts[other.title_id])
+        profile = dict(PROFILES[game_profile.key], grafts=grafts, title_id=game_profile.title_id, hooks="hooks.json", optimization="2",
                        prepared_elf_sha256=hooks["executable_sha256"],
                        supported_note=f"This app supports {game_profile.title_id} version 01.00 (prepared executable "
                                       f"SHA-256 {hooks['executable_sha256'][:16]}...).")

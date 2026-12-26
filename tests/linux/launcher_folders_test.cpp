@@ -50,5 +50,6 @@ int main() {
     check(SaveFolders(file, id, {"", "", other.string(), dlc.string()}).empty(), "other game and its DLC");
     check(read().find("[otherGame]") != std::string::npos && read().find("dlcFolder = \"" + dlc.string()) != std::string::npos,
           "other game's keys");
+    check(SavedOtherGame(file) == other.string() && SavedOtherGame(file / "missing").empty(), "saved other game");
     std::filesystem::remove_all(dir);
 }

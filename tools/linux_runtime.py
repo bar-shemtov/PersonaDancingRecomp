@@ -21,7 +21,7 @@ modules/libSceVideodec/ps4_videodec modules/libSceVideodec/ps4_videodec_h264
 modules/libSceVideoOut/ps4_videoout modules/libSceGnmDriver/ps4_gnmdriver
 modules/libSceGnmDriver/ps4_gpu_shadps4 linux/linux_host linux/pad linux/dialogs linux/audio linux/settings_menu modules/libSceVideoOut/ps4_render_size
 core/ps4_host_pause core/ps4_input_map core/ps4_game_mouse core/ps4_game
-modules/libScePad/ps4_p3d_menu_mouse modules/libSceVideoOut/ps4_frame_time games/p3d/p3d_config_menu games/p3d/p3d_intro games/p3d/p3d_main_menu
+modules/libScePad/ps4_p3d_menu_mouse modules/libSceVideoOut/ps4_frame_time
 kernel/syscalls/ps4_syscalls
 modules/libkernel/ps4_kernel_sys modules/libkernel/ps4_ulobjmgr
 modules/libScePosix/ps4_posix
@@ -36,6 +36,12 @@ modules/libSceScreenShot/ps4_screenshot modules/libSceSharePlay/ps4_shareplay
 modules/libSceSsl/ps4_ssl modules/libSceSystemService/ps4_system_service
 modules/libSceUserService/ps4_user_service modules/libSceVideoRecording/ps4_video_recording
 """.split()
+
+
+def service_sources(out):
+    """The services above and every source of runtime/games: the hook profiles call into all of them."""
+    games = sorted(str(p.relative_to(out)) for p in (out / "runtime/games").rglob("*.c"))
+    return ["runtime/" + source + ".c" for source in SERVICES] + games
 
 
 def configure_kit(out, graph, sources):
@@ -68,13 +74,13 @@ def configure_kit(out, graph, sources):
 
 def configure(out, graph):
     if (ROOT / "kit/kit.json").is_file():
-        return configure_kit(out, graph, ["runtime/" + source + ".c" for source in SERVICES])
+        return configure_kit(out, graph, service_sources(out))
     gpu = ROOT / "build/linux/gpu/cmake"
     if not (gpu / "link.rsp").is_file():
         raise ValueError(f"Configure the Linux GPU library first (missing {gpu / 'link.rsp'})")
     # Keep the GPU library current with runtime/gpu before linking against it.
     subprocess.run(["ninja", "-C", gpu, "ps4gpu"], check=True)
-    sources = ["runtime/" + source + ".c" for source in SERVICES]
+    sources = service_sources(out)
     for name, _, pin in bootstrap.PS4RECOMP_3RDPARTY[:2]:
         repo = ROOT / "build/linux/codecs" / name
         if bootstrap.git_head(repo) != pin:

@@ -48,6 +48,14 @@ inline std::string CheckDlc(const std::filesystem::path& folder) {
                     : std::string();
 }
 
+// The other game's folder that the game's settings name, or "".
+inline std::string SavedOtherGame(const std::filesystem::path& file) {
+    Ps4Config cfg;
+    if (file.native().size() >= sizeof(cfg.path) ||
+        ps4_config_load(&cfg, file.c_str(), [](const char*) -> const char* { return nullptr; }) != 0) return {};
+    return cfg.file.other_game_folder;
+}
+
 // A blank choice leaves the in-game setting alone. Never copy a process
 // override into the file, and let the runtime reject malformed settings.
 inline std::string SaveFolders(const std::filesystem::path& file, const std::string& title_id, const ExtraFolders& chosen) {

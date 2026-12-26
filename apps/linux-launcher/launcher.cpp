@@ -388,6 +388,9 @@ public:
         if (stamp["game_folder"] != settings.gameFolder) {
             // The executable is the same pinned version, but the build read this folder's modules.
             rebuildReason = "The game folder changed since the last build. Rebuild to use the new folder.";
+        } else if (stamp["other_game"] != SavedOtherGame(ConfigPath())) {
+            // Its songs and events bring their own display, which is code of its executable.
+            rebuildReason = "The other game was added or changed. Rebuild to give its songs and events their own display.";
         } else if (const std::string source = SourceRevision(); !source.empty() && stamp["source"] != source) {
             rebuildReason = "The project source changed since the last build (" + stamp["source"] + " → " + source +
                             "). Rebuild to use it.";
@@ -572,6 +575,7 @@ private:
     fs::path gameLog_;
     bool cancelled_ = false, stopRequested_ = false;
     double cancelSent_ = 0.0, buildStarted_ = 0.0;
+    std::string builtOtherGame_; // the other game of the build that runs
     std::string Settings::*pendingTarget_ = nullptr;
     std::mutex chosenMutex_;
     std::optional<std::string> chosen_;
@@ -756,8 +760,8 @@ private:
         // Swap the new build in; a failed or cancelled build leaves the previous one in place.
         const double seconds = Now() - buildStarted_;
         std::string stamp = "{\n  \"game_folder\" : " + JsonQuote(settings.gameFolder) + ",\n  \"source\" : " +
-                            JsonQuote(SourceRevision()) + ",\n  \"seconds\" : " + std::to_string(static_cast<long>(seconds)) +
-                            ",\n  \"title_id\" : " + JsonQuote(g_title_id) + "\n}\n";
+                            JsonQuote(SourceRevision()) + ",\n  \"other_game\" : " + JsonQuote(builtOtherGame_) + ",\n  \"seconds\" : " +
+                            std::to_string(static_cast<long>(seconds)) + ",\n  \"title_id\" : " + JsonQuote(g_title_id) + "\n}\n";
         WriteFileAtomic(staging / "stamp.json", stamp);
         fs::copy_file(base / "build.log", staging / "build.log", fs::copy_options::overwrite_existing, error);
         const fs::path current = base / "current", previous = base / "previous";
@@ -786,8 +790,11 @@ private:
         std::string failure;
         child_ = std::make_unique<Child>();
         pendingLine_.clear();
-        if (!child_->Start({Python(), "-u", "tools/linux_build.py", "--game", settings.gameFolder, "--output", staging.string(),
-                            "--jobs", std::to_string(jobs)},
+        std::vector<std::string> command = {Python(), "-u", "tools/linux_build.py", "--game", settings.gameFolder,
+                                            "--output", staging.string(), "--jobs", std::to_string(jobs)};
+        builtOtherGame_ = SavedOtherGame(ConfigPath());
+        if (!builtOtherGame_.empty()) command.insert(command.end(), {"--other-game", builtOtherGame_});
+        if (!child_->Start(command,
                            repo.string(), ToolEnv(), "", &failure)) {
             child_.reset();
             BuildEnded(true, "tools/linux_build.py could not be started: " + failure);
