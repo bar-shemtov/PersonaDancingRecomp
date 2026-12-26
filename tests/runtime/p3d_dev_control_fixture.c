@@ -7,18 +7,27 @@
 #include <string.h>
 
 #include "p3d_dev_control.h"
+#include "p3d_progress.h"
 
 static uint64_t g_clock = 1000000;
 uint64_t ps4_game_mouse_now_us(void) { return g_clock; }
 
-enum { TITLE, MENU, LIST, DRESS, SETTINGS, MODES, START, LOADING, SONG, CONFIG };
+enum { TITLE, MENU, LIST, DRESS, SETTINGS, MODES, START, LOADING, SONG, CONFIG,
+       LINES, SKIP, ASK, HELP }; // the start of a new save: message, choice, "Begin the tutorial?", help
 static const char *const kNames[] = {"title screen", "main menu", "song list", "costume and partner menu",
-                                     "game settings menu", "game mode menu", "start / return", "dance scene", "note input", "config menu"};
+                                     "game settings menu", "game mode menu", "start / return", "dance scene", "note input", "config menu",
+                                     "message window", "choice window", "yes/no choice", ""};
 static int g_at = TITLE, g_cursor, g_presses, g_load, g_starts;
 static P3dDevStart g_started;
 static uint32_t g_before;
+static int g_new_save, g_save, g_action = -1;
 
-static int items(void) { return g_at == MENU ? 7 : g_at == LIST ? 1 : g_at == SETTINGS || g_at == MODES ? 4 : -1; }
+int p3d_progress_request(int action) {
+    if (g_save) g_action = action;
+    return g_save;
+}
+
+static int items(void) { return g_at == MENU ? 7 : g_at == LIST ? 1 : g_at == SKIP ? 5 : g_at == ASK ? 2 : g_at == SETTINGS || g_at == MODES ? 4 : -1; }
 
 static void go(int at) { g_at = at, g_cursor = at == MENU ? 2 : 0; }
 
@@ -41,7 +50,18 @@ static void frame(void) {
     if (pressed & 0x80) switch (g_at) {
         case TITLE:
             if (p3d_dev_skip_menu()) music_select();
-            else go(MENU);
+            else go(g_new_save ? LINES : MENU);
+            break;
+        case SKIP:
+            assert(g_cursor == 3); // End event
+            go(ASK);
+            break;
+        case ASK:
+            assert(g_cursor == 1); // No
+            go(HELP);
+            break;
+        case HELP:
+            go(MENU);
             break;
         case MENU:
             assert(g_cursor == 0 || g_cursor == 4);
@@ -49,12 +69,16 @@ static void frame(void) {
             else music_select();
             break;
         }
+    else if (pressed & 0x4000 && g_at == LINES) go(SKIP);
+    else if (pressed & 0x04 && g_at == SKIP) g_cursor = (g_cursor + 4) % 5;
+    else if (pressed & 0x08 && g_at == ASK) g_cursor ^= 1;
     else if (pressed & 0x10 && g_at == CONFIG) go(MENU);
     else if (pressed & 0x10 && g_at > MENU && g_at < LOADING) go(g_at - 1);
     if (g_at == LOADING && --g_load == 0) g_at = SONG;
     if (g_at == SONG) p3d_dev_screen("dance scene", -1, -1);
-    p3d_dev_screen(kNames[g_at], g_cursor, items());
-    if (items() > 0) {
+    if (g_at == HELP) return; // this window is not reported
+    p3d_dev_screen(kNames[g_at], g_at == SKIP ? -1 : g_cursor, items());
+    if (items() > 0 && g_at < LINES) {
         const int item = p3d_dev_select(g_cursor, items());
         if (item >= 0) g_cursor = item;
     }
@@ -133,6 +157,22 @@ int main(int argc, char **argv) {
     command(path, "select 99");
     run(300);
     assert(g_cursor == 5);
-    puts("dev control: play, perfect play, modifiers, open, wait, select, press and failures passed");
+    // A new save: the event is ended, the tutorial declined and the help closed.
+    g_at = TITLE, g_new_save = 1;
+    run(30);
+    command(path, "open main menu");
+    run(500);
+    assert(g_at == MENU);
+    // The progress tools wait for a save.
+    command(path, "progress outfits");
+    run(20);
+    assert(g_action == -1);
+    g_save = 1;
+    run(5);
+    assert(g_action == P3D_PROGRESS_OUTFITS);
+    command(path, "progress nonsense");
+    run(20);
+    assert(g_action == P3D_PROGRESS_OUTFITS);
+    puts("dev control: play, perfect play, modifiers, open, wait, select, press, new save, progress and failures passed");
     return 0;
 }

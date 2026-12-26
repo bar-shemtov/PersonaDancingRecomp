@@ -231,6 +231,7 @@ typedef struct Ps4GpuMenuSettings {
 enum {
     PS4GPU_MENU_PAGE_DISPLAY,
     PS4GPU_MENU_PAGE_SYSTEM,
+    PS4GPU_MENU_PAGE_PROGRESS,
     PS4GPU_MENU_PAGE_CONTROLS,
     PS4GPU_MENU_PAGE_DLC,
     PS4GPU_MENU_PAGE_COUNT
@@ -334,6 +335,21 @@ typedef struct Ps4GpuMenuActions {
     char status[256];        /* result of the last action, shown on the help line ("" = none) */
     int status_error;
 } Ps4GpuMenuActions;
+
+/* Progress page: what the running game can unlock in its loaded save. The game fills the view (present thread,
+ * every frame while the page is shown) and does the work on its own thread after run(item). */
+#define PS4GPU_MENU_MAX_PROGRESS 8
+typedef struct Ps4GpuProgressView {
+    int ready; /* 0: no save is loaded yet */
+    int count;
+    struct {
+        const char *section, *label, *note; /* static strings; items of one section follow each other */
+        char value[32];  /* e.g. "12 / 64" */
+        int on;          /* a switch: 0 or 1; -1: an action, which asks for a second press */
+    } items[PS4GPU_MENU_MAX_PROGRESS];
+} Ps4GpuProgressView;
+/* Game, any thread, once a save is loaded; before it the page says there is none. */
+void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView *view), void (*run)(int item));
 
 typedef struct Ps4GpuMenuHost {
     Ps4GpuMenuSettings settings; /* values in effect now */

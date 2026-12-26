@@ -300,7 +300,27 @@ An item is `category << 12 | index`. The table `599c00` (P5D `59dc00`) has {addr
 | `10` | Add-on number with flag 4 |
 
 The two games name different packs for the same wig and lens items: P3D 66 and 68, P5D 67 and 69 for both casts. An item that is
-not an add-on is owned when flag `300 + index` is set in the save (`cf380`).
+not an add-on is owned when [its flag](#progress) is set in the save (`cf380`).
+
+## Progress
+
+The save keeps progress as bits: flag `id` is bit `id & 1f` of word `id >> 5`. The address of the words is at `7eacd0` (P5D `7eed50`),
+the number of flags 8 bytes later. `games/p3d/p3d_progress.c` uses all of this.
+
+| Flags | Meaning |
+| --- | --- |
+| `100 + n`, `200 + n` | Song `1xx`, `2xx` played (`1a9cc0` sets, `1a9e80` asks) |
+| `300 + number` | Item owned. The number runs over all categories; they start at `0` (costumes), `1ea`, `f00`, `fe7` and `10ed` (`c6ef0`) |
+| `1658 + 8n + k`, `17b8 + 8n + k` | Partner `k` of song `1xx`, `2xx` (`19ff50` asks, `1a0280` sets) |
+| `160f` | The All Night difficulty is open, for all songs |
+| `1bf0` | The port's "Open all songs". The games' code has no constant from `1a00` to `1bff` |
+
+- **Songs** have no flag. `1a9700` (P5D `1ac1f0`) asks for the records of up to four earlier songs. Table `64fb00` (P5D `653b10`):
+  87 × `20` bytes of {song, flags (1 none, 2 always open, 8 add-on), ..., songs before it at `10`}.
+- **SOCIAL events** are in one table per title, `20` bytes each, 8 for each character: P3 `63aea0`, P5 `63bfa0` in P3D;
+  `63eeb0` and `63ffb0` in P5D. `0` is the flag "unlocked", `4` the flag "new"; an event is seen when it is unlocked and not
+  new (`129ff0`). Three flags after the last event's belong to the character. `128790` tests the conditions.
+- **Modifiers** of CUSTOMIZE are unlocked by SOCIAL events that have been seen (`177d60`).
 
 ## Screens and buttons
 

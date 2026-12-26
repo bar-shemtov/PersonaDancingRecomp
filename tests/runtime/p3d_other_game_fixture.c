@@ -17,6 +17,8 @@ int ps4_vfs_mount(const char *guest, const char *host) { return -1; }
 bool ps4_sfo_load_file(Ps4SfoContext *ctx, const char *path) { return false; }
 bool ps4_sfo_get_string(const Ps4SfoContext *ctx, const char *key, char *out, size_t size) { return false; }
 void ps4_sfo_free(Ps4SfoContext *ctx) {}
+static uint32_t opened;
+int p3d_progress_song_open(GuestContext *ctx, uint32_t song) { return song == opened; }
 int p3d_dev_song_hidden(uint32_t song) { (void)song; return 0; }
 uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) { return 0x10000; }
 void orig_p3d_mount_base_archives(GuestContext *ctx) { forwarded++; }
@@ -93,6 +95,10 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     assert(call(ctx, p3d_song_addon, first + 25, 0) == 0 && forwarded == 4);
     assert(call(ctx, p3d_song_available, first + 26, 0) == 77 && call(ctx, p3d_song_addon, first + 0, 0) == 77);
     assert(call(ctx, p3d_song_addon, 300 - first + 1, 0) == 77 && forwarded == 7);
+
+    opened = 300 - first + 1; // the progress tools' switch for the game's own songs
+    assert(call(ctx, p3d_song_available, opened, 0) == 1 && forwarded == 7);
+    opened = 0;
 
     MEM_U32(g_other->language) = 3;
     ctx->rbx = 0x5000, ctx->rsp = 0x20000;

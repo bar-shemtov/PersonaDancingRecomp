@@ -47,6 +47,7 @@ void ps4_frame_rate_song_frame(void) {
 
 // Normal title input, without the development shortcut to CONFIG.
 int p3d_intro_route_title(void) { return 0; }
+int p3d_progress_request(int action) { (void)action; return 0; }
 
 /* --- the settings menu and the pause button's drawing (libSceVideoOut/ps4_settings_menu.m), recorded --- */
 static int g_menu_opens;
@@ -700,13 +701,13 @@ static void option_list_checks(void) {
     snprintf(why, sizeof(why), "rax=0x%llx", (unsigned long long)g_ctx.rax);
     check("config OK focused: the pointer on the rows answers the Down test", g_ctx.rax == 0x701, why);
 
-    // The game's optional rows can change the absolute indices of the four trailing pages.
+    // The game's optional rows can change the absolute indices of the five trailing pages.
     for (int count = 36; count <= 38; count++) {
         list_setup(CONFIG_CALLER, 9, count, 4);
         wr32(TOP, count - 9);
         advance_ms(400);
         frame(0, 0, &moved);
-        for (int row = 4; row < 9; ++row) {
+        for (int row = 3; row < 9; ++row) {
             const float x = row == 5 ? 300.f : 700.f;
             at(x, cfg_y(row), 0);
             frame(0, 0, &moved);
@@ -714,7 +715,7 @@ static void option_list_checks(void) {
             at(x, cfg_y(row), 0);
             frame(0, 0, &moved);
             p1 = frame(0, 0, &moved);
-            check("config: only the four action rows confirm across the row", p1 == (row < 5 ? 1u : 0x80u),
+            check("config: only the five action rows confirm across the row", p1 == (row < 4 ? 1u : 0x80u),
                   "incorrect action boundary");
         }
     }

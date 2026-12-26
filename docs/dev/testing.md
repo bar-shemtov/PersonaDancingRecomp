@@ -115,6 +115,8 @@ so they need no timing, and a failure drops the commands after it.
 | `wait <screen> [ms]`, `gone <screen> [ms]` | Until the screen is there or gone |
 | `select <n>`, `press <button> [updates]` | Moves a menu's cursor; one press |
 | `mash on`, `mash off` | Presses the note buttons during songs |
+| `progress songs \| allnight \| partners \| outfits \| social \| seen \| reset` | The actions of [the Progress page](../user/settings-and-controls.md#unlocking-songs-outfits-and-social); needs the main menu first |
+| `settings display \| system \| progress \| controls \| dlc \| close` | Opens a page of the settings menu |
 | `sleep <ms>`, `state` | Waits; logs the screens shown and their cursors |
 
 - Songs are 101 and up (P3D) and 201 and up (P5D); [all IDs, modifiers and screen names](game-ids.md). The difficulty is `easy`, `normal` (default), `hard` or
@@ -144,7 +146,7 @@ python3 tools/dev/drive_game.py --build generated/p3d/my-build --game /path/to/C
   ("uneven 0" is right) and how far it is from the audio.
 - It ends with 1 when a command failed or had no answer, or when the game stopped by itself. Look at the pictures as well:
   a song that starts can still be drawn wrongly.
-- Game saves: a copy of the test saves or of yours, as with every probe. For P5D use a save past the prologue (`--saves`, a copy).
+- Game saves: a copy of the test saves or of yours, as with every probe. An empty `--saves` folder works too: `open main menu` ends the prologue and declines the tutorial (about 18 s).
   A save that has not seen the add-ons yet announces each one first, which takes a while; `--dlc` with
   an empty folder avoids that.
 
