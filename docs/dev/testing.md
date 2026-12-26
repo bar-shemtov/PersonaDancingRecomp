@@ -117,6 +117,7 @@ so they need no timing, and a failure drops the commands after it.
 | `mash on`, `mash off` | Presses the note buttons during songs |
 | `progress songs \| allnight \| partners \| outfits \| social \| seen \| reset` | The actions of [the Progress page](../user/settings-and-controls.md#unlocking-songs-outfits-and-social); needs the main menu first |
 | `settings display \| system \| progress \| controls \| dlc \| close` | Opens a page of the settings menu |
+| `tap <button> <ms>` | Presses it three times a second for that long, to read through a conversation |
 | `sleep <ms>`, `state` | Waits; logs the screens shown and their cursors |
 
 - Songs are 101 and up (P3D) and 201 and up (P5D); [all IDs, modifiers and screen names](game-ids.md). The difficulty is `easy`, `normal` (default), `hard` or

@@ -63,6 +63,12 @@ functions differ.
   tables (P3D `63aea0` and `63bfa0`) and both reward tables. The events' save flags are 0x1c00 to 0x1cb7 for
   Persona 3 and 0x1cc0 to 0x1d77 for Persona 5, so they never meet. `commuRewardTable.c` and the conditions in
   `128790` get the title of the character asked about, whoever asks. The Progress page counts both titles' events.
+- Square on SOCIAL's list of characters changes to the other title's board (`p3d_social.c`). Each board has places,
+  portraits and pictures for its own eight characters only, so the screen closes as with Circle, the button legend,
+  the help line and the wipe are exchanged behind the closed wipe, and the screen starts again with the other look.
+  `p3d_title_look` answers the other title until SOCIAL is left, `p3d_title_menu_look` stays the menus' own.
+- COLLECTION lists its own cast from the running game. The other eight dancers are added after it
+  (`p3d_hook_collection_characters`, `da77a`). A dancer is known, and not `???`, once one of their songs was cleared.
 - The 3D stage behind the main menu is only on its own disc, so the other look needs the other game's folder.
   Without it `p3d_title_look` answers with the running game.
 - The next dancer of the main menu comes from `140d50` (P5D `144010`), a list of each dancer's friends. With the
@@ -116,7 +122,7 @@ events' conditions and rewards. Most of the records belong to a song, dancer or 
 3. Get the P5D addresses with `tools/dev/port_hooks.py` and read them in the P5D listing: matching
    instructions are a proposal, not proof. The menus of the two games differ, so test both.
 4. Refresh the patch and index ([overlay workflow](translator-overlay.md)) and run the fixtures
-   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
+   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_social_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
 5. Look at it in both games with [`drive_game.py`](testing.md#controlling-the-game):
 
    ```sh
@@ -140,6 +146,10 @@ Progress of each title (2026-12-27, P3D as base, blank save): the song list star
 title. Song 208 cleared through its result screen opened new events for Persona 5's characters; its combos, perfects,
 rank and outfit went to the second set and Persona 3's stayed 0. After a restart SOCIAL showed them and the next save
 kept them. P5D as base starts with the same songs; no song was played through there.
+
+SOCIAL's boards (2026-12-27): changed back and forth and left from the other one, in both games with both menu
+styles. In P3D an event of Persona 5's was started from there, came back to that board and saved. COLLECTION listed both
+casts in both games, once `progress outfits` had revealed them.
 
 The picture beside SOCIAL's choices was seen in both directions, and the other title's menu music file was
 loaded; its sound was not compared. The combined add-ons have a fixture, but no recorded check in the game.

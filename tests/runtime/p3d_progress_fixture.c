@@ -96,11 +96,14 @@ static void check_game(const char *title, uint32_t group) {
     const uint8_t titles[] = {(uint8_t)group, (uint8_t)(3 - group), 3, 3, 3};
     const uint32_t kinds[] = {0, 0, 0x20, 1, 4};
     for (int i = 0; i < 5; i++) MEM_U8(ITEMS + 0x3c * i) = titles[i], MEM_U32(ITEMS + 0x3c * i + 8) = kinds[i];
+    MEM_U64(at->save) = 0x100, MEM_U32(0x120) = 0; // COLLECTION's characters
     act(ctx, P3D_PROGRESS_OUTFITS);
+    assert(MEM_U32(0x120) == (group == 1 ? 0x4ffu : 0x6ff0000u));
     assert(set_flags(ctx) == 6 && flag(ctx, 0x300 + 0xf00) && flag(ctx, 0x300 + 0xf02));
     assert(g_progress.outfits.have == 2 && g_progress.outfits.all == 2);
     other_ready = 1;
     act(ctx, P3D_PROGRESS_OUTFITS);
+    assert(MEM_U32(0x120) == 0x6ff04ffu);
     assert(set_flags(ctx) == 7 && flag(ctx, 0x300 + 0xf01) && g_progress.outfits.all == 3);
     other_ready = 0;
 

@@ -90,7 +90,17 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     ctx->rsi = 210, assert(ask(ctx, 0x1a0220 + later) == 1);
     added = number == 5 ? 104 : 204;
     ctx->rbx = added, assert(ask(ctx, songs) != own_answer);
+    assert(ask(ctx, 0xf5865 + social) != own_answer); // COLLECTION: its results count for its own dancer
     ctx->rbx = 0, assert(ask(ctx, songs) == own_answer);
+    // SOCIAL's other board: every screen follows it, but the main menu stays.
+    own = calls = 0, p3d_title_set_look(number);
+    assert(p3d_title_look() == number && p3d_title_menu_look() == 8 - number && ask(ctx, menus) == own_answer);
+    p3d_help_window_create(ctx);
+    assert(own == 1 && !calls);
+    p3d_title_main_menu_return(ctx);
+    assert(own == 1 && calls == 1 && called[0] == game()->menu_return);
+    p3d_title_set_look(0), own = 4, calls = 0, ctx->rsp = 0x8008;
+    assert(p3d_title_look() == 8 - number);
     // Everything about one title, and only its rules.
     assert(!p3d_title_as(8 - number));
     assert(ask(ctx, rules) != own_answer && ask(ctx, 0x1234) != own_answer);

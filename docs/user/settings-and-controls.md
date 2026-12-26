@@ -26,8 +26,8 @@ or Persona 5's. It applies when the game restarts. The main menu, song list, out
 SOCIAL, pause menu and results follow it, and so do the menus' music and clicks. The title screen, message windows and the display during songs stay those
 of the game you started. The QUIT row of the main menu is only in P3D with Persona 3's menus.
 
-SOCIAL brings that game's characters, conversations and rewards. Your save keeps the progress of the two SOCIALs
-apart, so you can switch back and forth.
+SOCIAL opens with that game's characters. Press **Square** on the list of characters to change to the other game's,
+which look as they do there. Your save keeps the progress of the two SOCIALs apart. COLLECTION lists the dancers of both games.
 
 The other game's menus need the [other game's folder](#songs-of-the-other-game); without it you see this game's.
 With the folder set, dancers of both games take turns in the main menu.
@@ -42,7 +42,7 @@ you care about its progress.
 | Open all songs | A switch. Your records stay as they are, and turning it off locks the songs again |
 | ALL NIGHT difficulty | A switch for the fourth difficulty of every song. The game also opens it once you have played the last song |
 | Unlock all partners | Cannot be undone in this save |
-| Unlock all outfits | Costumes, hair and accessories, of both games with the other game's folder. Cannot be undone in this save |
+| Unlock all outfits | Costumes, hair and accessories, of both games with the other game's folder. COLLECTION also shows every dancer. Cannot be undone in this save |
 | Unlock all events | Every SOCIAL event, marked as new |
 | Mark all events as seen | Finishes SOCIAL without its rewards. The CUSTOMIZE modifiers it gives are unlocked |
 | Start SOCIAL over | Locks every event. The game unlocks those you have earned again |

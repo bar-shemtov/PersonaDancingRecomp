@@ -148,6 +148,10 @@ int main(int argc, char **argv) {
     command(path, "press down 6");
     run(40);
     assert(g_presses == before + 1);
+    before = g_presses;
+    command(path, "tap down 700");
+    run(60);
+    assert(g_presses > before + 1 && g_presses < before + 5);
     // A failure drops what follows.
     command(path, "wait song list 200");
     command(path, "press cross");

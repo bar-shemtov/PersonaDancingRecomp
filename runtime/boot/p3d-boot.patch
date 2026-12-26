@@ -11673,10 +11673,10 @@ index 0000000..c3443b9
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..8668c73
+index 0000000..bce98d5
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,383 @@
 +// Development control of P3D and P5D (games/p3d/p3d_dev_control.h). Off without its variables.
 +#include "p3d_dev_control.h"
 +#include "p3d_progress.h"
@@ -11694,6 +11694,7 @@ index 0000000..8668c73
 +#define SHOWN_US 200000ull   // a screen counts as shown for this long after its last frame
 +#define STEADY_UPDATES 12    // and as steady after this many pad updates
 +#define PRESS_GAP 4          // updates between two presses
++#define TAP_UPDATES 20       // from one press of `tap` to the next
 +#define QUEUE_MAX 64
 +#define LINE_MAX_BYTES 256
 +#define SCREENS_MAX 48
@@ -11952,6 +11953,16 @@ index 0000000..8668c73
 +    } else if (!strcmp(text, "mash")) {
 +        g_mash = !strcmp(argument, "on");
 +        finish(g_mash || !strcmp(argument, "off") ? NULL : "on or off?");
++    } else if (!strcmp(text, "tap")) { // again and again, to read through a conversation
++        const unsigned long long limit = screen_argument(argument, 1000);
++        if (ms > limit) {
++            finish(NULL);
++            return;
++        }
++        for (size_t i = 0; i < sizeof kButtons / sizeof kButtons[0]; i++)
++            if (!strcmp(argument, kButtons[i].name) && g_run.gap++ % TAP_UPDATES == 0)
++                press(kButtons[i].bits, 3), g_run.pressed = 1;
++        if (!g_run.pressed) finish("unknown button");
 +    } else if (!strcmp(text, "press")) {
 +        if (g_run.pressed) {
 +            if (++g_run.gap >= PRESS_GAP) finish(NULL);
@@ -12098,10 +12109,10 @@ index 0000000..883d6e9
 +int p3d_dev_song_hidden(uint32_t song);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
 new file mode 100644
-index 0000000..5bf255a
+index 0000000..4d4e8b4
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_start.c
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,178 @@
 +// Direct start of a song for the development control (p3d_dev_control.h, `play`).
 +//
 +// The music select task starts a song like this: it fills a parameter block, creates the dance
@@ -12119,6 +12130,7 @@ index 0000000..5bf255a
 +#include "p3d_dev_control.h"
 +#include "p3d_config_menu.h"
 +#include "p3d_progress.h"
++#include "p3d_social.h"
 +#include "p3d_title.h"
 +#include "ps4_game.h"
 +#include "recomp_runtime.h"
@@ -12218,6 +12230,7 @@ index 0000000..5bf255a
 +
 +// Replaces 0x140bd0 (creates the main menu when the game comes back to it).
 +void p3d_main_menu_create(GuestContext *ctx) {
++    if (p3d_social_closing(ctx)) return;
 +    p3d_progress_save_ready();
 +    if (!p3d_dev_skip_menu()) {
 +        p3d_title_main_menu_return(ctx);
@@ -13450,10 +13463,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_progress.c b/pkg/runtime/games/p3d/p3d_progress.c
 new file mode 100644
-index 0000000..2c17106
+index 0000000..53b3147
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_progress.c
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,304 @@
 +// Progress tools (p3d_progress.h).
 +//
 +// The game keeps its progress in one store of flags (bit `id & 31` of word `id >> 5`), which is part of the
@@ -13501,11 +13514,12 @@ index 0000000..2c17106
 +    uint64_t items;          // [6 categories] of {u64 table, u32 count, u32}
 +    uint64_t events;         // P3's 17 characters, then P5's 13
 +    uint32_t first_event, event_count; // its own title's
++    uint64_t save;           // -> the part of the save with COLLECTION's known characters
 +} Addresses;
 +
 +static const Addresses kGames[] = {
-+    {"CUSA12636", 1, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 0, 17 * EVENTS},
-+    {"CUSA12380", 2, 0x653b10, 0x64af90, 0x59dc00, 0x63eeb0, 17 * EVENTS, 13 * EVENTS},
++    {"CUSA12636", 1, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 0, 17 * EVENTS, 0x630090},
++    {"CUSA12380", 2, 0x653b10, 0x64af90, 0x59dc00, 0x63eeb0, 17 * EVENTS, 13 * EVENTS, 0x6340a0},
 +};
 +// First number of each item category over all categories (0xc6ef0 adds the sizes at P3D 0x426a80), and the end.
 +static const uint32_t kItemStart[] = {0, 0, 0x1ea, 0xf00, 0xfe7, 0x10ed, 0x1241};
@@ -13597,6 +13611,9 @@ index 0000000..2c17106
 +            c.all++;
 +        }
 +    }
++    // COLLECTION shows them only for characters it knows: a bit each, 101 to 116 and then 201 to 216.
++    const uint64_t save = MEM_U64(at->save);
++    if (set && save) MEM_U32(save + 0x20) |= (titles & 1 ? 0x4ffu : 0) | (titles & 2 ? 0x6ff0000u : 0);
 +    return c;
 +}
 +
@@ -13792,10 +13809,10 @@ index 0000000..a609049
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_records.c b/pkg/runtime/games/p3d/p3d_records.c
 new file mode 100644
-index 0000000..8e30e60
+index 0000000..dda8954
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_records.c
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,232 @@
 +// Progress as if each title were played on its own (games/p3d/p3d_records.h).
 +//
 +// The rules of both titles are in both executables: which songs open which (P3D 0x64fb00), the partners, what
@@ -13834,12 +13851,13 @@ index 0000000..8e30e60
 +    uint64_t counters;       // u64 store, u32 count
 +    uint64_t task_data;      // () -> the running task's data
 +    uint64_t item_model, item_color; // (item) -> its two numbers
++    uint64_t collection_add, list_count; // (list, character, only when known, may be selected) -> al; (list) -> eax
 +    uint64_t characters[2];  // SOCIAL characters of Persona 3 and Persona 5, each list ends with 0
 +} Game;
 +
 +static const Game kGames[] = {
-+    {"CUSA12636", 3, 0x7eace0, 0x1f2b20, 0xc6460, 0xc6490, {0x44da30, 0x44da60}},
-+    {"CUSA12380", 5, 0x7eed60, 0x1f5610, 0xc95a0, 0xc95d0, {0x451df0, 0x451e20}},
++    {"CUSA12636", 3, 0x7eace0, 0x1f2b20, 0xc6460, 0xc6490, 0xdaa70, 0x200780, {0x44da30, 0x44da60}},
++    {"CUSA12380", 5, 0x7eed60, 0x1f5610, 0xc95a0, 0xc95d0, 0xddbb0, 0x203270, {0x451df0, 0x451e20}},
 +};
 +
 +#define RESULT_SONG 0x190u // in the results screen's data
@@ -13851,6 +13869,7 @@ index 0000000..8e30e60
 +#define FLAG_FIRST 0x163eu      // modifiers used, long combo, ...
 +#define FLAG_LAST 0x164au
 +#define OUTFITS 50u
++#define DANCERS 8u // of each title, without Elizabeth and the twins
 +
 +// The second set: the counters 0x160 to 0x17e. The game has 0x180 of them and uses those to 0x158.
 +#define COUNTERS 0x180u
@@ -14007,12 +14026,31 @@ index 0000000..8e30e60
 +    ctx->rcx = other;
 +    ctx->rdx = (uint32_t)ctx->rdx - length;
 +}
++
++// COLLECTION lists the title's own eight dancers and then guests. r14 = {list, ...}, r15d = the entry to select, the
++// first known one, or -1.
++void p3d_hook_collection_characters(GuestContext *ctx) {
++    if (!p3d_other_game_ready()) return;
++    const Game *g = game();
++    const uint64_t rsp = ctx->rsp, list = MEM_U64(ctx->r14);
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    for (uint32_t n = 1; n <= DANCERS; n++) {
++        ctx->rdi = list, ctx->rsi = (g->title == 3 ? 200 : 100) + n, ctx->rdx = 0;
++        ctx->rcx = (uint32_t)ctx->r15 == UINT32_MAX;
++        recomp_call_guest(ctx, g->collection_add);
++        if (!(ctx->rax & 0xff)) continue;
++        ctx->rdi = list;
++        recomp_call_guest(ctx, g->list_count);
++        ctx->r15 = (uint32_t)ctx->rax - 1;
++    }
++    ctx->rsp = rsp;
++}
 diff --git a/pkg/runtime/games/p3d/p3d_records.h b/pkg/runtime/games/p3d/p3d_records.h
 new file mode 100644
-index 0000000..270c836
+index 0000000..8040904
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_records.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,26 @@
 +// Each title's own records for its SOCIAL, and its own unlocks (p3d_records.c).
 +#ifndef P3D_RECORDS_H
 +#define P3D_RECORDS_H
@@ -14031,17 +14069,247 @@ index 0000000..270c836
 +// Before 0x1c3ed7 (rcx = a title's SOCIAL characters, rdx = which): the check for new events after a song.
 +void p3d_hook_new_events(GuestContext *ctx);
 +
++// Before 0xda77a: the other title's dancers in COLLECTION, after the own ones.
++void p3d_hook_collection_characters(GuestContext *ctx);
++
 +// For the replaced flag functions (p3d_config_menu.c): sets (set = 1) or reads a flag that is kept for each
 +// title while the second set is in use; its value, or -1 for the game's own flag.
 +int p3d_records_flag(GuestContext *ctx, uint32_t flag, int set);
 +
 +#endif
+diff --git a/pkg/runtime/games/p3d/p3d_social.c b/pkg/runtime/games/p3d/p3d_social.c
+new file mode 100644
+index 0000000..0e5c5f4
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_social.c
+@@ -0,0 +1,201 @@
++// SOCIAL with the characters of both titles (games/p3d/p3d_social.h).
++//
++// Both executables have two SOCIAL screens (mainmenu/commu/commuMain.c), one for each title: its board, the
++// portraits and places of its own eight characters, and the pictures for them. The menu style chooses the one
++// that opens. Square on the list of
++// characters changes to the other title's: the screen closes as it does for the main
++// menu, the pieces that belong to a style (the button legend, the help line, the wipe) are exchanged while the
++// wipe covers everything, and the screen starts again as the other title's. Leaving SOCIAL from there
++// exchanges them back before the main menu opens. An event started from a board comes back to that board.
++#include "p3d_social.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_config_menu.h"
++#include "p3d_other_game.h"
++#include "p3d_title.h"
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++
++void orig_p3d_social_task(GuestContext *ctx);
++
++typedef struct {
++    const char *title_id;
++    uint64_t task_data;       // (task) -> its data
++    uint64_t task_find;       // (name, 0) -> task or 0
++    uint64_t pads, pads_off;  // -> {list of pads, u32 flags}; () -> al: no input now
++    uint64_t pad_first, pad_next, pad_data; // (list) -> pad, (pad) -> pad or 0, (pad) -> its data
++    uint64_t main_menu;       // (item): creates it, see p3d_main_menu_create
++    uint64_t legend_add, legend_remove; // (0, button, text); -> eax: 1 when it was not there yet
++    // The button legend and the help line: name of the task, () creates it, () -> al: loaded.
++    struct { uint64_t name, create, ready; } pieces[2];
++    // The wipe of Persona 3's and Persona 5's menus: () -> its task or 0, (frames) closes it -> al: closed.
++    struct { uint64_t find, close; } wipes[2];
++} Game;
++
++static const Game kGames[] = {
++    {"CUSA12636", 0x1f2b20, 0x1f2ba0, 0x7e96a0, 0x255f0, 0x20b90, 0x20f60, 0x20f80, 0x140bd0, 0x13ef90, 0x13f1a0,
++     {{0x43d7d0, 0x13ebb0, 0x13eee0}, {0x43d3da, 0x13d6a0, 0x13d9c0}},
++     {{0x14f0a0, 0x14fca0}, {0x151b00, 0x151b60}}},
++    {"CUSA12380", 0x1f5610, 0x1f5690, 0x7ed720, 0x255f0, 0x20b90, 0x20f60, 0x20f80, 0x143e90, 0x1420d0, 0x1422e0,
++     {{0x440810, 0x141cf0, 0x142020}, {0x44041a, 0x1407e0, 0x140b00}},
++     {{0x152360, 0x152f60}, {0x154dc0, 0x154e20}}},
++};
++
++// The screen's data.
++#define DATA_SIZE 0xcd8u
++#define DATA_STATE 0x4u
++#define STATE_SHOWN 2u
++#define DATA_BOARD 0x8u
++#define BOARD_CHARACTERS 0x1au // choosing a character
++#define DATA_REWARD 0xc10u     // u8: news about a finished event to show first
++#define DATA_NOTICE 0xc18u     // u8: a notice to show first
++// The pad's data: which pad and which of its players, then the buttons pressed now.
++#define PAD_PRESSED 0x20u
++#define PRESSED_SWITCH 0x20u // Square; the games use it once a character is open
++#define PRESSED_CANCEL 0x10u
++#define PIECE_CLOSING 4u // the state in which both pieces end themselves
++#define WIPE_FRAMES 15u
++#define WIPE_IDLE_P3 2u // loaded, draws nothing
++#define WIPE_END_P5 6u  // ends itself; the next user creates it again
++#define LEGEND_SWITCH 0x22u
++#define LEGEND_SQUARE 0x8u
++#define LEGEND_BACK 0x3u
++#define LEGEND_CIRCLE 0x7u
++
++typedef enum { STEP_NONE, STEP_CLOSING, STEP_REMOVE, STEP_REMOVED, STEP_LOADING } Step;
++static struct {
++    Step step;
++    int title;      // the board to open next, or 0 for the main menu
++    uint64_t item;  // of the main menu
++    int in_task;
++} g_switch;
++
++static const Game *game(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [social] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++static uint64_t call(GuestContext *ctx, uint64_t function, uint64_t a, uint64_t b, uint64_t c) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    ctx->rdi = a, ctx->rsi = b, ctx->rdx = c;
++    recomp_call_guest(ctx, function);
++    ctx->rsp = rsp;
++    return ctx->rax;
++}
++
++// The data of the first pad, or 0 while the game takes no input.
++static uint64_t pad(GuestContext *ctx, const Game *g) {
++    const uint64_t pads = MEM_U64(g->pads);
++    if (!pads || (call(ctx, g->pads_off, 0, 0, 0) & 0xff) || (MEM_U8(pads + 8) & 1)) return 0;
++    for (uint64_t at = call(ctx, g->pad_first, MEM_U64(pads), 0, 0); at; at = call(ctx, g->pad_next, at, 0, 0)) {
++        const uint64_t data = call(ctx, g->pad_data, at, 0, 0);
++        if (!MEM_U64(data)) return data;
++    }
++    return 0;
++}
++
++static uint64_t piece(GuestContext *ctx, const Game *g, int i) { return call(ctx, g->task_find, g->pieces[i].name, 0, 0); }
++
++static void hide_wipe(GuestContext *ctx, const Game *g, int title) {
++    const uint64_t task = call(ctx, g->wipes[title == 5].find, 0, 0, 0);
++    if (!task) return;
++    const uint64_t state = call(ctx, g->task_data, task, 0, 0);
++    if (title == 5) MEM_U32(state) = WIPE_END_P5;
++    else if (MEM_U32(state) > WIPE_IDLE_P3) MEM_U32(state) = WIPE_IDLE_P3;
++}
++
++int p3d_social_closing(GuestContext *ctx) {
++    if (!g_switch.in_task) return 0;
++    if (g_switch.step != STEP_CLOSING) { // Circle on the board
++        if (p3d_title_look() == p3d_title_menu_look()) return 0;
++        g_switch.title = 0;
++    }
++    g_switch.item = ctx->rdi;
++    g_switch.step = STEP_REMOVE;
++    p3d_guest_return(ctx);
++    return 1;
++}
++
++// Exchanges what belongs to a style. 1 when the next screen can start.
++static int exchange(GuestContext *ctx, const Game *g) {
++    const int next = g_switch.title ? g_switch.title : p3d_title_menu_look();
++    switch (g_switch.step) {
++    case STEP_REMOVE:
++        for (int i = 0; i < 2; i++) {
++            const uint64_t task = piece(ctx, g, i);
++            if (task) MEM_U32(call(ctx, g->task_data, task, 0, 0)) = PIECE_CLOSING;
++        }
++        g_switch.step = STEP_REMOVED;
++        return 0;
++    case STEP_REMOVED:
++        if (piece(ctx, g, 0) || piece(ctx, g, 1)) return 0;
++        p3d_title_set_look(next);
++        for (int i = 0; i < 2; i++) call(ctx, g->pieces[i].create, 0, 0, 0);
++        g_switch.step = STEP_LOADING;
++        return 0;
++    case STEP_LOADING: {
++        const int closed = call(ctx, g->wipes[next == 5].close, WIPE_FRAMES, 0, 0) & 0xff;
++        for (int i = 0; i < 2; i++)
++            if (!(call(ctx, g->pieces[i].ready, 0, 0, 0) & 0xff)) return 0;
++        if (!closed) return 0;
++        hide_wipe(ctx, g, next == 5 ? 3 : 5);
++        g_switch.step = STEP_NONE;
++        return 1;
++    }
++    default: return 0;
++    }
++}
++
++void p3d_social_task(GuestContext *ctx) {
++    if (!p3d_other_game_ready()) {
++        orig_p3d_social_task(ctx);
++        return;
++    }
++    const Game *g = game();
++    const uint64_t rsp = ctx->rsp, task = ctx->rdi;
++    if (g_switch.step > STEP_CLOSING) {
++        const uint64_t data = call(ctx, g->task_data, task, 0, 0);
++        if (!exchange(ctx, g)) {
++            ctx->rsp = rsp, ctx->rax = 0;
++            p3d_guest_return(ctx);
++            return;
++        }
++        if (g_switch.title) { // as when the screen is created
++            memset(ctx->mem_base + data, 0, DATA_SIZE);
++            fprintf(stderr, "[social] Persona %d\n", g_switch.title);
++        } else {
++            p3d_title_set_look(0);
++            ctx->rsp = rsp - 8;
++            ctx->rdi = g_switch.item;
++            recomp_call_guest(ctx, g->main_menu);
++        }
++    }
++    uint64_t pressed = 0, before = 0;
++    const uint64_t data = call(ctx, g->task_data, task, 0, 0);
++    if (g_switch.step == STEP_NONE && MEM_U32(data + DATA_STATE) == STATE_SHOWN &&
++        MEM_U32(data + DATA_BOARD) == BOARD_CHARACTERS && !MEM_U8(data + DATA_REWARD) && !MEM_U8(data + DATA_NOTICE)) {
++        if ((uint32_t)call(ctx, g->legend_add, 0, LEGEND_SQUARE, LEGEND_SWITCH) == 1) { // Back comes last
++            call(ctx, g->legend_remove, 0, LEGEND_CIRCLE, LEGEND_BACK);
++            call(ctx, g->legend_add, 0, LEGEND_CIRCLE, LEGEND_BACK);
++        }
++        const uint64_t at = pad(ctx, g);
++        if (at && MEM_U32(at + PAD_PRESSED) & PRESSED_SWITCH) { // leave as with Circle
++            pressed = at + PAD_PRESSED;
++            before = MEM_U32(pressed);
++            MEM_U32(pressed) = PRESSED_CANCEL;
++            g_switch.step = STEP_CLOSING;
++            g_switch.title = p3d_title_look() == 5 ? 3 : 5;
++        }
++    }
++    g_switch.in_task = 1;
++    ctx->rsp = rsp, ctx->rdi = task;
++    orig_p3d_social_task(ctx);
++    g_switch.in_task = 0;
++    if (pressed) MEM_U32(pressed) = (uint32_t)before;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_social.h b/pkg/runtime/games/p3d/p3d_social.h
+new file mode 100644
+index 0000000..04a4c79
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_social.h
+@@ -0,0 +1,14 @@
++// SOCIAL with the characters of both titles (games/p3d/p3d_social.c).
++#ifndef P3D_SOCIAL_H
++#define P3D_SOCIAL_H
++
++#include "recomp_context.h"
++
++// SOCIAL is closing and returns to the main menu's item (edi): 1 when it was taken for a change of boards, and
++// the call has returned. Called at the start of the replacement of 0x140bd0.
++int p3d_social_closing(GuestContext *ctx);
++
++// Hook. The address is P3D's; P5D has the same function elsewhere.
++void p3d_social_task(GuestContext *ctx); // 0x116190, every frame -> -1 when SOCIAL is done
++
++#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..2d726b0
+index 0000000..00ec4f0
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,273 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -14110,11 +14378,12 @@ index 0000000..2d726b0
 +// Calls about one character or song, whose number tells the title: from, to and the register it is in.
 +enum { REGISTER_RAX, REGISTER_RBX, REGISTER_RSI, REGISTER_R15 };
 +typedef struct { Range at; int in; } Subject;
-+#define SUBJECTS 4
++#define SUBJECTS 5
 +#define SUBJECT_CALLS(a, c) { \
 +    {RANGE(a, 0x127d00, 0x127fc0), REGISTER_RAX}, /* what a SOCIAL event gives (100 * title) */ \
 +    {RANGE(c, 0x1a0080, 0x1a00c0), REGISTER_R15}, /* may 111, 210 and 211 be a partner */ \
 +    {RANGE(c, 0x1a0210, 0x1a0260), REGISTER_RSI}, /* the same, another question */ \
++    {RANGE(a, 0xf5862, 0xf5868), REGISTER_RBX},   /* COLLECTION: do a song's results make its dancer known */ \
 +    {RANGE(c, 0x1c3455, 0x1c3478), REGISTER_RBX}, /* song list: a song that is no add-on */ \
 +}
 +
@@ -14157,7 +14426,10 @@ index 0000000..2d726b0
 +}
 +
 +// The stage behind the other title's main menu is on its own disc only.
-+int p3d_title_look(void) { return p3d_other_game_ready() ? chosen_look() : game()->title; }
++int p3d_title_menu_look(void) { return p3d_other_game_ready() ? chosen_look() : game()->title; }
++static int g_look; // 0: the menus' own
++void p3d_title_set_look(int title) { g_look = title; }
++int p3d_title_look(void) { return g_look ? g_look : p3d_title_menu_look(); }
 +
 +// Set for a while: the title everything is about, and the one whose rules apply. 0: not set.
 +static _Thread_local int t_title, t_rules;
@@ -14179,7 +14451,7 @@ index 0000000..2d726b0
 +    return 0;
 +}
 +
-+static int other_look(void) { return p3d_title_look() != game()->title; }
++static int other_look(void) { return p3d_title_menu_look() != game()->title; }
 +
 +// The title of the song or character a call is about, or 0.
 +static int subject(const GuestContext *ctx, const TitleGame *g, uint64_t from) {
@@ -14188,7 +14460,7 @@ index 0000000..2d726b0
 +        if (from < s->at.from || from >= s->at.to) continue;
 +        const uint64_t in[] = {ctx->rax, ctx->rbx, ctx->rsi, ctx->r15};
 +        const uint32_t number = (uint32_t)in[s->in];
-+        // The list adds the other title's add-on songs itself.
++        // The games count the other title's add-on songs themselves.
 +        if (s->in == REGISTER_RBX && !p3d_other_game_song(number)) return 0;
 +        return number >= 200 ? 5 : 3;
 +    }
@@ -14299,7 +14571,7 @@ index 0000000..2d726b0
 +    p3d_title_as(before);
 +}
 +void p3d_help_window_create(GuestContext *ctx) {
-+    if (other_look()) instead(ctx, game()->help_create);
++    if (p3d_title_look() != game()->title) instead(ctx, game()->help_create);
 +    else orig_p3d_help_window_create(ctx);
 +}
 +
@@ -14313,10 +14585,10 @@ index 0000000..2d726b0
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_title.h b/pkg/runtime/games/p3d/p3d_title.h
 new file mode 100644
-index 0000000..0a457e2
+index 0000000..b147984
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,31 @@
 +// One program for both games: whose menus and rules are used where (games/p3d/p3d_title.c).
 +#ifndef P3D_TITLE_H
 +#define P3D_TITLE_H
@@ -14326,6 +14598,10 @@ index 0000000..0a457e2
 +// Whose menus this run shows: 3 or 5 ([display] menuLook; the running game's own without it
 +// or without the other game's files).
 +int p3d_title_look(void);
++// SOCIAL shows the other title's board (games/p3d/p3d_social.c): p3d_title_look answers this title until it is
++// set back to 0. p3d_title_menu_look is the menus' own throughout.
++void p3d_title_set_look(int title);
++int p3d_title_menu_look(void);
 +// Answer every question with this title (3 or 5), or only those about rules (songs, unlocks), until it is
 +// called again with what it returned. For the calling thread; 0 for the usual answers.
 +int p3d_title_as(int title);
@@ -14346,7 +14622,7 @@ index 0000000..0a457e2
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title_media.c b/pkg/runtime/games/p3d/p3d_title_media.c
 new file mode 100644
-index 0000000..eb03cab
+index 0000000..6935c90
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title_media.c
 @@ -0,0 +1,182 @@
@@ -14438,7 +14714,7 @@ index 0000000..eb03cab
 +    return ctx->rax;
 +}
 +
-+static int other_look(void) { return p3d_title_look() != game()->title; }
++static int other_look(void) { return p3d_title_menu_look() != game()->title; }
 +
 +void p3d_hook_menu_music(GuestContext *ctx) {
 +    if (!other_look()) return;
@@ -14454,7 +14730,7 @@ index 0000000..eb03cab
 +    char path[2][0x40];
 +    for (int i = 0; i < 2; i++) {
 +        snprintf(path[i], sizeof path[i], "%s", (const char *)(ctx->mem_base + paths[i]));
-+        strstr(path[i], "/bgm/p")[6] = (char)('0' + p3d_title_look());
++        strstr(path[i], "/bgm/p")[6] = (char)('0' + p3d_title_menu_look());
 +    }
 +    ctx->rdi = name(ctx, NAME_MUSIC, path[0]);
 +    ctx->rsi = name(ctx, NAME_MUSIC_STREAM, path[1]);
@@ -14471,7 +14747,7 @@ index 0000000..eb03cab
 +    if (!other_look()) return;
 +    ctx->rdi = FLAG_JAPANESE;
 +    char path[0x40];
-+    snprintf(path, sizeof path, "sound%s/comse/p%dd_comse.acb", call(ctx, g->flag) & 0xff ? "_JP" : "", p3d_title_look());
++    snprintf(path, sizeof path, "sound%s/comse/p%dd_comse.acb", call(ctx, g->flag) & 0xff ? "_JP" : "", p3d_title_menu_look());
 +    ctx->rdi = name(ctx, NAME_SOUNDS, path), ctx->rsi = 0;
 +    const uint64_t sheet = call(ctx, g->sheet_load);
 +    // As the game does for its own, under another name.
