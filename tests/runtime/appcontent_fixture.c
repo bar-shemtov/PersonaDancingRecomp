@@ -268,6 +268,23 @@ int main(int argc, char **argv) {
     rc = call(shim_sceAppContentAddcontMount, 0, LABEL, 0, 0, 0);
     CHECK(rc == (int32_t)ORBIS_APP_CONTENT_ERROR_PARAMETER, "%s null mount point rc=0x%x", mode, (unsigned)rc);
 
+    // Games mount and unmount add-ons all session long, each at its own prefix: slots must be reused.
+    char prefix[64], host[1024];
+    int failed = 0;
+    for (int i = 0; i < 1000; i++) {
+        snprintf(prefix, sizeof(prefix), "/cycle%d", i);
+        failed += ps4_vfs_mount(prefix, "/host") != 0;
+        failed += ps4_vfs_resolve(prefix, host, sizeof(host)) != 0 || strcmp(host, "/host") != 0;
+        failed += ps4_vfs_unmount(prefix) != 0;
+    }
+    CHECK(failed == 0, "%s: %d of 1000 mount cycles failed", mode, failed);
+    // Both games' add-ons (69) mounted at once.
+    for (int i = 0; i < 69; i++) {
+        snprintf(prefix, sizeof(prefix), "/all%d", i);
+        failed += ps4_vfs_mount(prefix, "/host") != 0;
+    }
+    CHECK(failed == 0, "%s: %d of 69 mounts failed", mode, failed);
+
     ps4_vfs_destroy();
     free(ctx.mem_base);
     if (g_fail) {

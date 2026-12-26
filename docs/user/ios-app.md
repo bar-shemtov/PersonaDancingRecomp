@@ -29,12 +29,14 @@ the port itself: [decision 0005](../decisions/0005-ios-port.md) and [decision 00
 
 1. Copy the decrypted game folder (the one with `eboot.bin` and `sce_sys`) to the device, for example
    with Finder (device > Files), AirDrop to Files, or a USB drive. Optional: your DLC folder and your save
-   folder from the Mac (`~/Library/Application Support/PS4Recomp/saves`).
+   folder from the Mac (`~/Library/Application Support/PS4Recomp/saves`), and the other game's folder.
 2. Open the app and follow the four steps if it asks for a game folder.
    - **Game** checks the folder and title. For an external folder, choose **Use in Place** to
      keep it where it is or **Copy into the App** to make a second copy. Allow room for both.
    - **Extras** accepts optional DLC and save folders. Back up saves first. Matching saves
      will be replaced. Choose **Import** or **Continue Without Extras**.
+     With the folder of the other Persona Dancing game (and optionally its DLC), this game can also
+     play that game's songs and wear its costumes.
    - **Import** shows progress. Cancelling removes an unfinished game copy. Files already
      imported into existing DLC and save folders can remain.
    - Choose **Play** once the folders are ready.

@@ -39,6 +39,9 @@ GROUPS = (
     ("Display and frame timing",
      "Render size selection and the main loop's frame time.",
      lambda f, r: f in ("ps4_hook_p3d_render_size", "ps4_hook_p3d_frame_dt")),
+    ("Development control",
+     "Starts a song directly for tests (pkg/runtime/games/p3d/p3d_dev_start.c, docs/dev/testing.md).",
+     lambda f, r: r.startswith("dev control:")),
     ("Songs of the other game",
      "Mounts the other game's archives and adds its songs, title pictures and captions "
      "(pkg/runtime/games/p3d/p3d_other_game.c).",

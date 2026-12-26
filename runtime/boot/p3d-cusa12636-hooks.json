@@ -592,6 +592,26 @@
       "function": "p3d_hook_outfits_ebx",
       "expect": "cmp ebx, 0x8",
       "reason": "other game: hair list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x140bd0",
+      "function": "p3d_main_menu_create",
+      "expect": "jmp 0x155800",
+      "reason": "dev control: main menu create; `play` and `open song list` get the music select (0x1aa370) in its place (pkg/runtime/games/p3d/p3d_dev_start.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1aabb0",
+      "function": "p3d_music_select_update",
+      "expect": "push rbp",
+      "reason": "dev control: music select update; for `play`, state 0 starts the song itself and waits for it in state 0x2b as after its own start (0x1aec15) (pkg/runtime/games/p3d/p3d_dev_start.c)"
+    },
+    {
+      "address": "0x5be90",
+      "function": "p3d_hook_dance_create",
+      "expect": "push rbp",
+      "reason": "dev control: dance task create (rsi = parameter block 0x1e8); logs what is started (pkg/runtime/games/p3d/p3d_dev_start.c)"
     }
   ]
 }
