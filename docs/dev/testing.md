@@ -128,9 +128,27 @@ so they need no timing, and a failure drops the commands after it.
   `combofail`, `maxgauge`, `speedchange`. Pairs the menu excludes are not checked.
 - Songs started this way have the default costumes and no partners.
 
+`tools/dev/drive_game.py` runs a build with such commands. It writes the settings, uses `boot_probe.py`, takes
+pictures and prints the answers and the frame rate:
+
 ```sh
-printf 'play 218 hard perfect\n' > local/control
-PS4_DEV_CONTROL=$PWD/local/control python3 tools/boot_probe.py ...
+python3 tools/dev/drive_game.py --build generated/p3d/my-build --game /path/to/CUSA12636 \
+  --other-game /path/to/CUSA12380 --output local/probes/finale --shots 4 "play 218 hard perfect"
+```
+
+- Every argument after the options is one command, for example `"open song list" "select 3" "press cross"`.
+- The game is closed after `--seconds` (45). `--height 1440` measures at that resolution, and `--shots 4`
+  saves a picture of the window every 4 seconds (macOS; needs the Screen Recording permission).
+- It ends with 1 when a command failed or had no answer, or when the game stopped by itself. Look at the pictures as well:
+  a song that starts can still be drawn wrongly.
+- Game saves: a copy of the test saves or of yours, as with every probe. For P5D use a save past the prologue (`--saves`, a copy).
+  A save that has not seen the add-ons yet announces each one first, which takes a while; `--dlc` with
+  an empty folder avoids that.
+
+By hand, the commands can be added while the game runs. Set `PS4_DEV_CONTROL` when you start it, then:
+
+```sh
+echo "play 118 nofail autoscratch" >> local/control
 ```
 
 `P3D_DEV_SONGS=118,218` shortens the song list to those songs for tests that go through the menus.

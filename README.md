@@ -19,6 +19,7 @@ You need your own copy of the game. This repository contains no game code or ass
 | iPhone Duo | Playable open and closed, with a two-screen portrait layout and an editable pad |
 | Linux x86-64 | New and experimental: reaches the story with scripted input; songs untested |
 | Persona 5: Dancing in Starlight | Plays on macOS and Linux; several songs completed by hand |
+| Both games together | Each game can play the other's 25 songs with its dancers, outfits and DLC, if you have both; [how to add it](docs/user/settings-and-controls.md#songs-of-the-other-game) |
 
 Only the US releases, version 01.00, are supported: P3D (CUSA12636) and P5D (CUSA12380). Code the port does
 not handle stops the game with an error instead of being skipped. Correctness is checked
@@ -72,14 +73,15 @@ python3 tools/run_p3d.py
 ```
 
 Contributors should read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[development starting point](docs/dev/agent-handoff.md).
+[development starting point](docs/dev/agent-handoff.md). See also [testing](docs/dev/testing.md#controlling-the-game)
+and [combining the two games](docs/dev/combined-games.md).
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
 | `tools/` | Intake, build, packaging and run tools |
-| `runtime/` | Host runtime, the translator patch and P3D profile, the GPU library |
+| `runtime/` | Host runtime, the translator patch and game profiles, the GPU library |
 | `apps/` | The Mac and Linux launchers and iOS app files |
 | `tests/` | Game-free fixtures and tool tests |
 | `docs/` | [User guides](docs/user/), [developer docs](docs/dev/), [decisions](docs/decisions/), [past reviews](docs/reviews/README.md) |
