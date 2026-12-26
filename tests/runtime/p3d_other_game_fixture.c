@@ -23,12 +23,17 @@ void orig_p3d_song_available(GuestContext *ctx) { forwarded++; }
 void orig_p3d_song_addon(GuestContext *ctx) { forwarded++; }
 void orig_p3d_song_title_part(GuestContext *ctx) { ctx->rax = 77, forwarded++; }
 void orig_p3d_sprite_record(GuestContext *ctx) { forwarded++; }
+void orig_p3d_item_owned(GuestContext *ctx) { ctx->rax = 0, forwarded++; }
+void orig_p3d_saved_costume(GuestContext *ctx) { ctx->rax = 0x1234, forwarded++; }
+void orig_p3d_saved_hair(GuestContext *ctx) { ctx->rax = 0x3234, forwarded++; }
 static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
     assert(!(ctx->rsp & 15));
     const char *memory = (const char *)ctx->mem_base;
     if (address == g_other->resource_find) {
         assert(!strcmp(memory + ctx->rdi, "MUSIC_TITLE_OTHER"));
         ctx->rax = found ? 0x30000 : 0;
+    } else if (address == g_other->default_costume) {
+        ctx->rax = 0x1100 + ctx->rdi % 100;
     } else if (address == g_other->resource_file) {
         assert(!strcmp(memory + ctx->rcx, init_path) && ctx->rdi == 0x5000);
         requests++;
@@ -45,7 +50,7 @@ static uint64_t call(GuestContext *ctx, void (*fn)(GuestContext *), uint32_t rdi
     return ctx->rax;
 }
 
-static void check_game(const char *title, uint32_t first, uint32_t flag, const char *init, char own, char other) {
+static void check_game(const char *title, uint32_t first, uint32_t flag, const char *init, char own_digit, char other) {
     static GuestContext context;
     GuestContext *ctx = &context;
     memset(ctx, 0, sizeof *ctx);
@@ -62,6 +67,15 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     assert(forwarded == 1 && !requests && !g_songs_enabled);
     assert(call(ctx, p3d_song_available, first + 1, 0) == 77 && call(ctx, p3d_song_addon, first + 1, 0) == 77);
     assert(call(ctx, p3d_song_title_part, first + 1, 0) == 77 && forwarded == 4);
+
+    // Outfits without the other game's files: its main dancers get the default, the save is not asked.
+    forwarded = 0;
+    ctx->rax = 5, ctx->rcx = 6, ctx->rbx = 7;
+    p3d_hook_outfits_eax(ctx), p3d_hook_outfits_ecx(ctx), p3d_hook_outfits_ebx(ctx);
+    assert(ctx->rax == 5 && ctx->rcx == 6 && ctx->rbx == 7);
+    assert(call(ctx, p3d_saved_costume, first + 8, 0) == 0x1108 && call(ctx, p3d_saved_hair, first + 1, 0) == HAIR_DEFAULT);
+    assert(!forwarded && call(ctx, p3d_saved_costume, first + 9, 0) == 0x1234 && call(ctx, p3d_saved_hair, 301 - first, 0) == 0x3234);
+    forwarded = 4;
 
     const uint64_t table = 0x40000;
     for (int language = 0; language < SONG_LANGUAGES; language++) {
@@ -99,12 +113,58 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     p3d_other_game_sprite_part(ctx);
     assert(ctx->rbx == 0x1234 && ctx->rsi == 64);
 
+    // Items: {title, flags, add-on}; only the other title's usable items without an add-on are given.
+    const uint64_t items = 0x70000;
+    const uint32_t own = 3 - g_other->group, wants = g_other->group == 2 ? 9 : 1;
+    MEM_U64(g_other->items + 16) = items, MEM_U32(g_other->items + 24) = 300;
+    const struct { uint32_t title, flags, addon, owned; } item[] = {
+        {g_other->group, 0, 0, 1}, {g_other->group, 0x40, 0, 1}, {g_other->group, ITEM_UNUSED, 0, 0},
+        {g_other->group, ITEM_IS_DLC, wants, 0}, {own, 0, 0, 0}, {3, 0, 0, 0}};
+    for (uint32_t i = 0; i < 6; i++) {
+        MEM_U8(items + i * ITEM_SIZE) = (uint8_t)item[i].title;
+        MEM_U32(items + i * ITEM_SIZE + ITEM_FLAGS) = item[i].flags;
+        MEM_U32(items + i * ITEM_SIZE + ITEM_ADDON) = item[i].addon;
+        assert(call(ctx, p3d_item_owned, 0x1000 | i, 0) == item[i].owned && (item[i].owned || ctx->rsp == 0x20008));
+    }
+    assert(call(ctx, p3d_item_owned, 0x1fff, 0) == 0 && call(ctx, p3d_item_owned, 0x7000, 0) == 0);
+    p3d_hook_outfits_eax(ctx), p3d_hook_outfits_ecx(ctx), p3d_hook_outfits_ebx(ctx);
+    assert((uint32_t)ctx->rax > 8 && (uint32_t)ctx->rcx > 8 && (uint32_t)ctx->rbx > 8);
+    assert(call(ctx, p3d_saved_costume, first + 8, 0) == 0x1234);
+
+    // Add-on slots: the game's own are kept, the other game's are filled from a model of the same kind.
+    for (uint32_t n = 1; n < ADDON_COUNT; n++) {
+        const int empty = g_other->group == 2 ? (n >= 9 && n <= 22) || n == 67 || n == 69 : n <= 8 || n == 66 || n == 68;
+        for (int l = 0; l < 5 && !empty; l++) {
+            const uint64_t slot = g_other->addons[l] + n * ADDON_SIZE;
+            MEM_U64(slot) = 0x9000, MEM_U32(slot + 8) = n < 23 ? 1 : n > 67 ? 4 : n > 65 ? 3 : 2;
+            MEM_U32(slot + 0xc) = 0xa0000 | (0x1910 + n), MEM_U64(slot + 0x10) = 0xa000 + l;
+        }
+        if (empty && n < 23) { // one costume each
+            const uint64_t record = items + (100 + n) * ITEM_SIZE;
+            MEM_U32(record + ITEM_FLAGS) = ITEM_IS_DLC, MEM_U32(record + ITEM_ADDON) = n;
+        }
+    }
+    add_addon_slots(ctx);
+    for (uint32_t n = 1; n < ADDON_COUNT; n++) {
+        char name[16];
+        snprintf(name, sizeof name, "DLCD%05u", n);
+        for (int l = 0; l < 5; l++) {
+            const uint64_t slot = g_other->addons[l] + n * ADDON_SIZE;
+            assert(MEM_U64(slot) == 0x9000 || !strcmp((char *)ctx->mem_base + MEM_U64(slot), name));
+            assert(MEM_U32(slot + 8) == (n < 23 ? 1u : n > 67 ? 4u : n > 65 ? 3u : 2u));
+            assert(MEM_U32(slot + 0xc) == (0xa0000u | (0x1910 + n)) && MEM_U64(slot + 0x10) == 0xa000u + l);
+        }
+    }
+    const uint64_t filled = g_other->addons[4] + wants * ADDON_SIZE;
+    assert(MEM_U64(filled + 0x28) == 2 && MEM_U16(MEM_U64(filled + 0x20)) == 0x1003);
+    assert(MEM_U16(MEM_U64(filled + 0x20) + 2) == 0x1000 + 100 + wants);
+
     char *path = (char *)ctx->mem_base + 0x50000;
     ctx->r13 = 0x60000, ctx->rcx = 0x50000;
-    snprintf(path, 64, "dance/ui/telop/P%c/artist_203.gnf", own);
+    snprintf(path, 64, "dance/ui/telop/P%c/artist_203.gnf", own_digit);
     MEM_U32(ctx->r13 + 0x218) = 300 - first + 3;
     p3d_hook_telop_artist(ctx);
-    assert(path[16] == own);
+    assert(path[16] == own_digit);
     MEM_U32(ctx->r13 + 0x218) = first + 3;
     p3d_hook_telop_artist(ctx);
     assert(path[16] == other && !strcmp(path + 17, "/artist_203.gnf"));
@@ -114,5 +174,5 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
 int main(void) {
     check_game("CUSA12636", 200, 0x80, "mainmenu/G_init_P5.bin", '3', '5');
     check_game("CUSA12380", 100, 0x40, "mainmenu/G_init_P3.bin", '5', '3');
-    puts("other game: song table, availability, titles and captions passed in both directions");
+    puts("other game: song table, availability, titles, captions, outfits and add-ons passed in both directions");
 }

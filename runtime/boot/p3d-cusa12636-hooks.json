@@ -523,6 +523,75 @@
       "function": "p3d_song_addon",
       "expect": "push rbp",
       "reason": "other game: add-on number of song edi; 0 (none) for the other disc's songs, which the game would stop on (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xcf380",
+      "function": "p3d_item_owned",
+      "expect": "push rbp",
+      "reason": "other game: is item edi (costume, hair, accessory) owned; yes for the other title's items that are not DLC (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc2830",
+      "function": "p3d_saved_costume",
+      "expect": "push rbp",
+      "reason": "other game: saved costume of character edi for song esi; the default for the other title's dancers without that game's files (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc3330",
+      "function": "p3d_saved_hair",
+      "expect": "push rbp",
+      "reason": "other game: saved hair of character edi for song esi; the default for the other title's dancers without that game's files (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfe56d",
+      "function": "p3d_hook_outfits_ecx",
+      "expect": "cmp ecx, 0x7",
+      "reason": "other game: random outfit, ecx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfe57f",
+      "function": "p3d_hook_outfits_eax",
+      "expect": "cmp eax, 0x8",
+      "reason": "other game: random outfit, eax = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfe5cf",
+      "function": "p3d_hook_outfits_ecx",
+      "expect": "cmp ecx, 0x7",
+      "reason": "other game: random hair, ecx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfe5e7",
+      "function": "p3d_hook_outfits_eax",
+      "expect": "cmp eax, 0x8",
+      "reason": "other game: random hair, eax = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfea15",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x7",
+      "reason": "other game: costume list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfea27",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x8",
+      "reason": "other game: costume list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfea65",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x7",
+      "reason": "other game: hair list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0xfea7d",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x8",
+      "reason": "other game: hair list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list (pkg/runtime/games/p3d/p3d_other_game.c)"
     }
   ]
 }
