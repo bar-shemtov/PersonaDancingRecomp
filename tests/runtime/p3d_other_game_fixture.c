@@ -28,7 +28,6 @@ void orig_p3d_song_available(GuestContext *ctx) { forwarded++; }
 void orig_p3d_song_addon(GuestContext *ctx) { forwarded++; }
 void orig_p3d_song_title_part(GuestContext *ctx) { ctx->rax = 77, forwarded++; }
 void orig_p3d_sprite_record(GuestContext *ctx) { forwarded++; }
-void orig_p3d_item_owned(GuestContext *ctx) { ctx->rax = 0, forwarded++; }
 void orig_p3d_saved_costume(GuestContext *ctx) { ctx->rax = 0x1234, forwarded++; }
 void orig_p3d_saved_hair(GuestContext *ctx) { ctx->rax = 0x3234, forwarded++; }
 static const char *own_archive;
@@ -105,11 +104,12 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
 
     enable_songs(ctx);
     for (int n = 0; n < 44; n++)
-        assert(MEM_U32(table + n * SONG_SIZE + SONG_FLAGS) == (n >= 1 && n <= 25 ? flag | SONG_ADDON : flag));
-    // first + 1..25 are answered here; the neighbours (its DLC songs, the game's own songs) by the game.
-    assert(call(ctx, p3d_song_available, first + 1, 0) == 1 && call(ctx, p3d_song_available, first + 25, 0) == 1);
+        assert(MEM_U32(table + n * SONG_SIZE + SONG_FLAGS) == flag);
+    // first + 1..25 are no add-ons; the neighbours (its DLC songs, the game's own songs) are answered by the
+    // game, and so is which songs are open: it has the rules of both titles.
+    assert(p3d_other_game_song(first + 1) && p3d_other_game_song(first + 25) && !p3d_other_game_song(first + 26));
     assert(call(ctx, p3d_song_addon, first + 25, 0) == 0 && forwarded == 4);
-    assert(call(ctx, p3d_song_available, first + 26, 0) == 77 && call(ctx, p3d_song_addon, first + 0, 0) == 77);
+    assert(call(ctx, p3d_song_available, first + 1, 0) == 77 && call(ctx, p3d_song_addon, first + 0, 0) == 77);
     assert(call(ctx, p3d_song_addon, 300 - first + 1, 0) == 77 && forwarded == 7);
 
     opened = 300 - first + 1; // the progress tools' switch for the game's own songs
@@ -146,20 +146,11 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     p3d_other_game_sprite_part(ctx);
     assert(ctx->rbx == 0x1234 && ctx->rsi == 64);
 
-    // Items: {title, flags, add-on}; only the other title's usable items without an add-on are given.
     const uint64_t items = 0x70000;
-    const uint32_t own = 3 - g_other->group, wants = g_other->group == 2 ? 9 : 1;
+    const uint32_t wants = g_other->group == 2 ? 9 : 1;
     MEM_U64(g_other->items + 16) = items, MEM_U32(g_other->items + 24) = 300;
-    const struct { uint32_t title, flags, addon, owned; } item[] = {
-        {g_other->group, 0, 0, 1}, {g_other->group, 0x40, 0, 1}, {g_other->group, ITEM_UNUSED, 0, 0},
-        {g_other->group, ITEM_IS_DLC, wants, 0}, {own, 0, 0, 0}, {3, 0, 0, 0}};
-    for (uint32_t i = 0; i < 6; i++) {
-        MEM_U8(items + i * ITEM_SIZE) = (uint8_t)item[i].title;
-        MEM_U32(items + i * ITEM_SIZE + ITEM_FLAGS) = item[i].flags;
-        MEM_U32(items + i * ITEM_SIZE + ITEM_ADDON) = item[i].addon;
-        assert(call(ctx, p3d_item_owned, 0x1000 | i, 0) == item[i].owned && (item[i].owned || ctx->rsp == 0x20008));
-    }
-    assert(call(ctx, p3d_item_owned, 0x1fff, 0) == 0 && call(ctx, p3d_item_owned, 0x7000, 0) == 0);
+    // One costume that comes with an add-on, among the unused ones.
+    MEM_U32(items + 3 * ITEM_SIZE + ITEM_FLAGS) = ITEM_IS_DLC, MEM_U32(items + 3 * ITEM_SIZE + ITEM_ADDON) = wants;
     p3d_hook_outfits_eax(ctx), p3d_hook_outfits_ecx(ctx), p3d_hook_outfits_ebx(ctx);
     assert((uint32_t)ctx->rax > 8 && (uint32_t)ctx->rcx > 8 && (uint32_t)ctx->rbx > 8);
     assert(call(ctx, p3d_saved_costume, first + 8, 0) == 0x1234);

@@ -21,6 +21,8 @@ uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int fla
     return 0x10000;
 }
 void orig_p3d_config_menu_create(GuestContext *ctx) { forwarded++; }
+static int title_flag = -1; // the answer for a flag kept for each title
+int p3d_records_flag(GuestContext *ctx, uint32_t flag, int set) { (void)ctx, (void)flag, (void)set; return title_flag; }
 void orig_p3d_flag_get(GuestContext *ctx) { forwarded++; }
 void orig_p3d_flag_set(GuestContext *ctx) { forwarded++; }
 void orig_p3d_flag_clear(GuestContext *ctx) { forwarded++; }
@@ -85,6 +87,15 @@ int main(void) {
     ctx->rdi = 1;
     p3d_flag_get(ctx);
     assert(forwarded == 2);
+    title_flag = 1; // kept for each title: answered there, but clearing is the game's
+    const uint64_t stack = ctx->rsp;
+    p3d_flag_get(ctx);
+    assert(ctx->rax == 1 && forwarded == 2);
+    ctx->rsp = stack, ctx->rdi = 1, p3d_flag_set(ctx);
+    assert(forwarded == 2);
+    ctx->rsp = stack, ctx->rdi = 1, p3d_flag_clear(ctx);
+    assert(forwarded == 3);
+    ctx->rsp = stack, title_flag = -1;
     ctx->rdi = skip->variable;
     p3d_flag_get(ctx);
     assert(!ctx->rax && ctx->rsp == 8);

@@ -16,6 +16,8 @@ static int calls;
 
 Ps4Config *ps4_config_get(void) { return &config; }
 int p3d_other_game_ready(void) { return ready; }
+static uint32_t added; // a song of the other game
+int p3d_other_game_song(uint32_t song) { return song == added; }
 void orig_p3d_main_menu_open(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_main_menu_task(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_main_menu_create(GuestContext *ctx) { (void)ctx, own++; }
@@ -77,8 +79,21 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     assert(ask(ctx, 0x1162d9 + social) != own_answer && ask(ctx, 0x115c3f + social) == own_answer);
     ctx->rax = 100, assert(ask(ctx, 0x127d2b + social) == 0);
     ctx->rax = 200, assert(ask(ctx, 0x127f45 + social) == 1);
-    ctx->r12 = 107, assert(ask(ctx, 0x1289a1 + social) == 0);
-    ctx->r12 = 210, assert(ask(ctx, 0x12937f + social) == 1);
+    // The partners' and the song list's questions go by the dancer and the song.
+    const uint64_t later = number == 5 ? 0x2af0 : 0;
+    ctx->r15 = 107, assert(ask(ctx, 0x1a0090 + later) == 0);
+    ctx->rsi = 210, assert(ask(ctx, 0x1a0220 + later) == 1);
+    added = number == 5 ? 104 : 204;
+    ctx->rbx = added, assert(ask(ctx, songs) != own_answer);
+    ctx->rbx = 0, assert(ask(ctx, songs) == own_answer);
+    // Everything about one title, and only its rules.
+    assert(!p3d_title_as(8 - number));
+    assert(ask(ctx, rules) != own_answer && ask(ctx, 0x1234) != own_answer);
+    assert(p3d_title_as(0) == 8 - number);
+    const uint64_t last_song = 0x73b50 + social; // result.c: a rule inside the look
+    assert(ask(ctx, last_song) == own_answer && !p3d_title_rules(8 - number));
+    assert(ask(ctx, last_song) != own_answer && ask(ctx, 0x1234) == own_answer);
+    assert(p3d_title_rules(0) == 8 - number);
     MEM_U64(ctx->rsp) = 0x1234;
     ctx->rdi = 7;
     p3d_main_menu_open(ctx);
@@ -105,7 +120,7 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     assert(ctx->rax == PROTAGONIST_P5);
     config.launch.menu_look = PS4_MENU_LOOK_P5;
     ctx->rdi = 105, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
-    assert(ctx->rax == TWINS && !t_cast);
+    assert(ctx->rax == TWINS && !t_title);
     twins = 0;
     free(ctx->mem_base);
 }

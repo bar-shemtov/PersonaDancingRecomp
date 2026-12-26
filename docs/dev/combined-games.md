@@ -24,9 +24,9 @@ missing or an add-on.
 | --- | --- | --- |
 | Settings | `core/ps4_config.c`, `[otherGame] folder` and `dlcFolder` (`PS4_OTHER_GAME_DIR`, `PS4_OTHER_ADDCONT_DIR`) | The two folders; empty means off |
 | Archives | `games/p3d/p3d_other_game.c`, `p3d_mount_base_archives` | Checks the title ID in `param.sfo`, mounts the folder at `/other0` and binds its `ps4.cpk` and `data.cpk` with a lower priority. A path that both discs have comes from the base game |
-| Songs | `enable_songs`, `p3d_song_available`, `p3d_song_addon` | Lists the 25 songs of the other disc after the game's own, unlocked |
+| Songs | `enable_songs`, `p3d_song_available`, `p3d_song_addon` | Lists the 25 songs of the other disc after the game's own, once its rules open them |
 | Titles and captions | `p3d_hook_init_resources`, `p3d_song_title_part`, `p3d_sprite_record`, `p3d_hook_telop_*` | Song titles are pictures: loads the other game's sheet next to the own one |
-| Outfits | `p3d_item_owned`, `p3d_hook_outfits_*`, `p3d_saved_costume`, `p3d_saved_hair` | Gives the other game's dancers all costumes, hair and accessories |
+| Outfits | `p3d_hook_outfits_*`, `p3d_saved_costume`, `p3d_saved_hair` | Lets the other game's dancers wear what they own, not only their default |
 | Add-ons | `add_addon_slots`, `modules/libSceAppContent` | Fills the other title's empty add-on slots and scans the second add-on folder. A number the base game has is skipped |
 | Menus | `games/p3d/p3d_title.c`, `[display] menuLook` | Shows either title's menus in either game; the main menu's dancers come from both casts. See [Menus of either game](#menus-of-either-game) |
 | Folder choice | macOS and Linux launchers (Extras), `ps4_ios_setup.m` | The user picks the folders; the same game twice is refused |
@@ -46,7 +46,8 @@ functions differ.
   it. It is replaced by an answer **per caller**, from the return address: the functions in `LOOK_RANGES` get the
   title of the chosen menus, all others the running game. `RULE_RANGES` lists the callers inside those functions
   that decide which songs and dancers there are, their order, or what gets unlocked; they get the running game
-  too. Without that the song list would drop the game's own songs.
+  too, or the title of the song while its results are written. Without that the song list would drop the
+  game's own songs. `SUBJECT_CALLS` are calls about one song or character, whose number is the answer.
 - The main menu's open, task and return functions and the help window's create function call one version directly.
   They are replaced. The other version is code that the program never reaches, so the translator would skip
   it: hooks of kind `entry` ask for it.
@@ -68,12 +69,33 @@ functions differ.
 The title screen, the message windows and the song itself still look like the running game. The last two
 are compiled for one title only.
 
+- The menu music is one cue sheet per title (`sound/bgm/p3d_bgm.acb`, `p5d_bgm.acb`) with the same cue numbers, so
+  `p3d_title_media.c` loads the other file. The menus' clicks are group 1 of the common sounds (cues from 10000), also
+  numbered alike; the other groups of that sheet are not, so it is loaded as a second player for the clicks only.
+- The picture beside SOCIAL's choices has the same parts in both titles, so the message window draws the other
+  title's sheet (`message_win_p3.bin`, `message_win_p5.bin`) with two part numbers and the place of the eyes changed.
+  The event's number tells whose it is, whichever menus are shown.
+
+### Progress of each title
+
+Each title's songs, partners, outfits and SOCIAL go by its own rules, as if it were played alone. Both executables
+contain the rules of both: which songs open which (P3D `64fb00`, P5D `653b10`), the outfits each dancer starts with, and the
+events' conditions and rewards. Most of the records belong to a song, dancer or item and never meet.
+
+- Some totals do not say which title they are about: added-up combos, perfects, ranks, the most modifiers
+  used at once, a few "done once" flags and the outfits worn. `p3d_records.c` keeps a second set for the title that is
+  not running, in the counters `160` to `17e` of the save, which the games' code does not use
+  ([numbers](game-ids.md#progress)). It is in use while the results of that title's song are written
+  (`71bc0`) and while a condition of one of its characters is checked (`128790`).
+- After a song the game looks for new events of one title's characters; the other's follow.
+- The CUSTOMIZE modifiers are one list, unlocked by the SOCIAL events of both.
+
 ### What stays separate
 
 - **Executables.** Each game is still built from its own `eboot.bin` and is its own program.
 - **Saves.** P3D and P5D keep their own save files, and nothing is copied between them. Outfits are stored
   for each dancer, so those of the other game's dancers have their own slots in the base game's
-  save. Ownership is only answered while the game runs, never saved.
+  save. Unlocked ones are saved like its own.
 - **Without the other folder** the songs are hidden again and its dancers wear their defaults. The choices stay in the save.
 
 ### Two faults found on the way
@@ -92,7 +114,7 @@ are compiled for one title only.
 3. Get the P5D addresses with `tools/dev/port_hooks.py` and read them in the P5D listing: matching
    instructions are a proposal, not proof. The menus of the two games differ, so test both.
 4. Refresh the patch and index ([overlay workflow](translator-overlay.md)) and run the fixtures
-   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
+   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
 5. Look at it in both games with [`drive_game.py`](testing.md#controlling-the-game):
 
    ```sh
@@ -122,7 +144,7 @@ Missing for one game with everything (ideas, not decisions; record the choice in
 | Feature | What is known | First question |
 | --- | --- | --- |
 | Social scenes of both casts | The scripts and rooms are on each game's disc. `cc3a0` selects menus, saves and social content at 969 call sites, and [answers per caller](#menus-of-either-game) | The message windows are compiled for one title only: do its scripts run in the other's? |
-| Rewards, unlocks and records | Kept in each save; the other game's songs are simply unlocked | One save with both parts, or the base game's save plus a second file owned by the port? |
+| Rewards, unlocks and records | Each title has [its own](#progress-of-each-title) in the save of the game that runs | One save with both parts, or the base game's save plus a second file owned by the port? |
 | Song list | The other game's songs come last | One list with a filter for P3, P5 and add-ons |
 | Look of songs | The notes, gauges and messages of a song are compiled for one title only | How to bring the other executable's code for them into a build? |
 | Collection, tutorial and trophies | Not looked at | Which of them read the title directly? |
