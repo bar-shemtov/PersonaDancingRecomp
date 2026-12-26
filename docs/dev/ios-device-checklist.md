@@ -30,6 +30,13 @@ unknown. Recheck the Display page without moving the hinge, then repeat through 
 Compare app and GPU event timestamps. The resize synchronization changes have no confirmed link to
 the timeouts. Check flat and folded portrait separately, including controls below the centre gap.
 
+It happened again on 2026-12-26 (iOS 27.3.1, open landscape, 2x drawable, 60 fps, about 14 minutes into a session, in a
+song): the same `DSF Pause Timeout` (704) with the GPU idle and at its lowest performance state, so neither load nor the
+3x drawable is needed. The iOS driver patch now drops the frame on a timeout or internal error of the
+Metal queue instead of losing the device, up to 64 failed commits in 10 s, and logs
+`[kosmickrisp] GPU error <code>: ... (continuing)`. That recovery has not been seen on a device: after
+the next reset, look for that line and whether the picture and input go on.
+
 For the fully open Duo, compare the physical hold with the app's device and scene logs.
 On iOS 27.3 the camera-down hold with a horizontal hinge reported device direction 4
 (landscape right) while the scene stayed in its previous landscape direction. On the inner display

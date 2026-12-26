@@ -77,7 +77,7 @@ stay macOS programs. Differences from the macOS build:
 | magic_enum | Pinned 0.9.8 headers from Git | Same headers. Version 0.10 rejects the shader recompiler’s bounded opcode name range. |
 | boost, robin-map | Homebrew headers | the same header directories, linked into `build/ps4gpu-ios/deps-prefix/include`; Homebrew's include directory is not on the include path |
 | Build-machine tools | built by CMake | `glslangValidator` from Homebrew, imgui's font converter built for the Mac by the tool |
-| KosmicKrisp | Mesa `b628375` | the same Mesa exported to `build/ios/kosmickrisp/mesa-b628375` plus `kosmickrisp/b628375-ios.patch` (two files), the same meson options, a generated cross file for `arm64-apple-ios26.0`; Mesa's build-machine compilers (`mesa_clc`, `vtn_bindgen2`, `kk_clc`) come from `--kosmickrisp-tools DIR` or are built first |
+| KosmicKrisp | Mesa `b628375` | the same Mesa exported to `build/ios/kosmickrisp/mesa-b628375` plus `kosmickrisp/b628375-ios.patch` (three files), the same meson options, a generated cross file for `arm64-apple-ios26.0`; Mesa's build-machine compilers (`mesa_clc`, `vtn_bindgen2`, `kk_clc`) come from `--kosmickrisp-tools DIR` or are built first |
 | Vulkan loader | bundled `libvulkan.1.dylib` plus ICD manifest next to the executable | none: `vk_platform.cpp` opens `<App>.app/Frameworks/libvulkan_kosmickrisp.dylib` and takes `vk_icdGetInstanceProcAddr` from it. No layers (the driver has no `vkEnumerateInstanceLayerProperties`; requesting validation is an assertion), no other driver, no fallback |
 | Backing view | `mach_vm_remap` from `<mach/mach_vm.h>` | the same call, declared in `ps4gpu.cpp` (the iOS SDK header is `#error`; libSystem exports the function) |
 
