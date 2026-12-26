@@ -1,5 +1,6 @@
 ps4gpu-ios edits to Mesa (KosmicKrisp) b628375fb1fd99476bfbaaa0532deb6fe3a6870e (shadexternals/mesa, pinned by shadPS4)
 Files: src/kosmickrisp/vulkan/kk_bo.c (Copyright 2025 LunarG, Inc.; Copyright 2025 Google LLC),
+       src/kosmickrisp/vulkan/kk_queue.c (Copyright 2022 Collabora Ltd. and Red Hat Inc.; 2025 LunarG, Inc.; 2025 Google LLC),
        src/vulkan/wsi/wsi_common_metal_layer.m (Copyright 2024 Autodesk, Inc.)
 License: MIT, as the patched files (SPDX-License-Identifier: MIT); edits marked 'ps4gpu-ios'
 Apply: patch -p1 in a `git archive b628375` export (tools/build_ps4gpu.py build-ios)
@@ -25,6 +26,67 @@ Apply: patch -p1 in a `git archive b628375` export (tools/build_ps4gpu.py build-
  #endif /* DETECT_OS_APPLE */
  
  VkResult
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -16,7 +16,11 @@
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ #include "kosmickrisp/bridge/vk_to_mtl_map.h"
+ 
++#include "util/os_time.h"
++#include "util/simple_mtx.h"
+ #include "vk_cmd_queue.h"
++
++#include <stdio.h>
+ 
+ struct kk_commit_data {
+    struct kk_queue *queue;
+@@ -40,10 +44,46 @@
+    util_dynarray_append(&queue->free_cmd_buffers, &cmd->vk);
+ }
+ 
++/* ps4gpu-ios: iPhone GPUs sometimes reset by themselves ("DSF Pause Timeout" in the gpuEvent report).
++ * Metal fails the commits that were running and keeps the queue usable, and the events of
++ * a submission are signalled by the queue, not by the failed commit. So the frame is dropped
++ * instead of the device. One reset can fail every commit in flight; more than that is a lost device. */
++#define PS4GPU_ERROR_WINDOW_NS (10ull * 1000000000ull)
++#define PS4GPU_ERROR_LIMIT 64u
++
++static bool
++ps4gpu_ignore_queue_error(enum mtl_command_queue_error error)
++{
++   static simple_mtx_t lock = SIMPLE_MTX_INITIALIZER;
++   static uint64_t window_start;
++   static uint32_t errors;
++
++   if (error != MTL_COMMAND_QUEUE_ERROR_TIMEOUT &&
++       error != MTL_COMMAND_QUEUE_ERROR_INTERNAL)
++      return false;
++
++   const uint64_t now = os_time_get_nano();
++   simple_mtx_lock(&lock);
++   if (!errors || now - window_start > PS4GPU_ERROR_WINDOW_NS) {
++      window_start = now;
++      errors = 0u;
++   }
++   const bool ignore = ++errors <= PS4GPU_ERROR_LIMIT;
++   simple_mtx_unlock(&lock);
++   return ignore;
++}
++
+ static void
+ check_device_lost(struct kk_device *dev, struct mtl_feedback_data *data)
+ {
+    if (data->error != MTL_COMMAND_QUEUE_ERROR_NONE) {
++      const bool ignore = ps4gpu_ignore_queue_error(data->error);
++      /* On stderr as well: the message of a lost device never reached the debug messenger. */
++      fprintf(stderr, "[kosmickrisp] GPU error %d: %s (%s)\n", (int)data->error,
++              data->error_message ? data->error_message : "no message",
++              ignore ? "continuing" : "device lost");
++      if (ignore)
++         return;
+       vk_device_set_lost(
+          &dev->vk, "Command queue error: %s, with message \"%s\"",
+          mtl_command_queue_error_to_string(data->error), data->error_message);
 --- a/src/vulkan/wsi/wsi_common_metal_layer.m
 +++ b/src/vulkan/wsi/wsi_common_metal_layer.m
 @@ -8,6 +8,7 @@
