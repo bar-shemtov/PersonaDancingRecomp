@@ -139,6 +139,9 @@ python3 tools/dev/drive_game.py --build generated/p3d/my-build --game /path/to/C
 - Every argument after the options is one command, for example `"open song list" "select 3" "press cross"`.
 - The game is closed after `--seconds` (45). `--height 1440` measures at that resolution, and `--shots 4`
   saves a picture of the window every 4 seconds (macOS; needs the Screen Recording permission).
+- `--env NAME=VALUE` sets a variable for the game; other `PS4_*` variables of your shell are not passed on.
+  `--cap 120 --env PS4_FRAME_TIME_TRACE=1` logs once per second how evenly the song time advances
+  ("uneven 0" is right) and how far it is from the audio.
 - It ends with 1 when a command failed or had no answer, or when the game stopped by itself. Look at the pictures as well:
   a song that starts can still be drawn wrongly.
 - Game saves: a copy of the test saves or of yours, as with every probe. For P5D use a save past the prologue (`--saves`, a copy).

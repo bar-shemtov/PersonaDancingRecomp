@@ -55,6 +55,8 @@ def main() -> int:
     parser.add_argument("--other-game", type=Path, help="extracted folder of the other game, for its songs")
     parser.add_argument("--dlc", type=Path, help="add-on folder of the game (an empty one: no add-ons)")
     parser.add_argument("--saves", type=Path, help="save folder; the game writes to it, so give a copy")
+    parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE",
+                        help="environment variable for the game, for example PS4_FRAME_TIME_TRACE=1")
     parser.add_argument("--output", type=Path, required=True, help="new folder under local/ for the log and pictures")
     parser.add_argument("--seconds", type=int, default=45, help="run time including the start (default 45)")
     parser.add_argument("--height", type=int, default=720, help="render height (default 720)")
@@ -75,6 +77,7 @@ def main() -> int:
     (work / "config.toml").write_text(settings(args.height, args.cap))
     (work / "commands").write_text("".join(command + "\n" for command in args.commands))
     env = {key: value for key, value in os.environ.items() if not key.startswith("PS4_")}
+    env |= dict(item.split("=", 1) for item in args.env)
     env |= {"PS4_CONFIG_PATH": str((work / "config.toml").resolve()), "PS4_DEV_CONTROL": str((work / "commands").resolve())}
     for name, path in (("PS4_OTHER_GAME_DIR", args.other_game), ("PS4_ADDCONT_DIR", args.dlc),
                        ("PS4_SAVEDATA_DIR", args.saves)):
