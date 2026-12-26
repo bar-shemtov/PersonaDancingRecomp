@@ -1,6 +1,6 @@
 # Start here for development
 
-Reviewed 2026-12-19. This is the current review for [AGENTS.md](../../AGENTS.md).
+Reviewed 2026-12-26. This is the current review for [AGENTS.md](../../AGENTS.md).
 Use it with the [strategy](strategy.md) and the latest merged PR for your area.
 The [historical reviews](../reviews/README.md) record what happened on earlier builds.
 Older commit IDs, paths and Actions runs can predate the current history.
@@ -34,13 +34,14 @@ Older commit IDs, paths and Actions runs can predate the current history.
 
 | Gate | Evidence and limit |
 | --- | --- |
-| Profile | P3D US CUSA12636 01.00 only. Match the prepared executable SHA-256 and individual hook instructions in [the profile](../../runtime/boot/p3d-cusa12636-hooks.json). |
+| Profile | P3D US CUSA12636 01.00 and P5D US CUSA12380 01.00, each with its own hooks. The P3D one: match the prepared executable SHA-256 and individual hook instructions in [the profile](../../runtime/boot/p3d-cusa12636-hooks.json). |
 | Translation, compile and link | The full executable was translated ahead of time and linked for macOS and iPhoneOS. The [CPU slice](../../archive/docs/m2-status.md) covered one leaf with 412 comparisons. Neither result establishes general AMD64 correctness. |
 | Execution, boot and play | [Mac playtest](../reviews/0006-p3d-boot-runtime.md) reached songs and saves. [iOS testing](../reviews/0014-ios-port.md) and [later controls](../reviews/0015-menus-and-cleanup.md) include iPad and iPhone play. [Setup](../reviews/0020-launcher-and-ios-boot-fixes.md) and [native settings](../reviews/0021-ios-settings-and-iphone-duo.md) have separate user reports. |
 | Linux x86-64 | A local `-O2` build on Nobara 44 (AMD RADV, Wayland, PipeWire) reached the first story dialogue with scripted input on 2026-12-19. A song, a physical controller, audible output and saves are untested. See the [Linux port](linux-port.md). |
 | Device evidence | Duo reached the main menu. Five GPU timeouts on iOS 27.3 remain unresolved. Verify portrait and folding on hardware. Check the [device matrix](ios-device-checklist.md). |
 | Automation | [CI](testing.md#ci) exercises game-free fixtures and relaxes selected real-time deadlines. [Release](release-process.md) builds and scans the launcher. Neither runs the game. |
-| P5D | US CUSA12380 01.00 (prepared ELF `7f06b9d2…`) with its own empty profile. On Linux, scripted input reached the tutorial stage through the prologue, with no hooks. No song has been completed yet. See the [P5D plan](p5d-plan.md) progress. Never reuse P3D addresses or claims of compatibility without P5D evidence. |
+| P5D | US CUSA12380 01.00 (prepared ELF `7f06b9d2…`) with the ported P3D features. The user completed songs on macOS and played it on Linux. See the [P5D plan](p5d-plan.md) progress. Never reuse P3D addresses or claims of compatibility without P5D evidence. |
+| Combined games | Each game plays the other's songs with its dancers and outfits, and both games' add-ons. See [combining the games](combined-games.md) for the checks made and the limits. |
 
 For CONFIG and shared pad/list code, start with the [function guide](p3d-functions.md)
 and [hook index](p3d-hook-index.md). Scripted Linux runs opened all four PORT
@@ -49,6 +50,9 @@ return to the game on macOS, iPhone and iPad. Exercise cancellation and existing
 saves with disposable folders. Prior Apple gameplay reports predate these edits.
 
 ## Recommended work, in order
+
+The user's current goal is one game with the features of both. Its open questions and the first step
+are in [combining the games](combined-games.md#towards-one-game). The items below are independent of it.
 
 1. **Protect audio decoding from malformed input.** [Review 0023](../reviews/0023-blind-evaluation-fixes.md)
    and [the AJM fixture](../../tests/runtime/ajm_fixture.c) describe invalid memory access

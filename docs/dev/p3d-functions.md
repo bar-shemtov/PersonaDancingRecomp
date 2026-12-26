@@ -114,6 +114,8 @@ there: the pause menu does not draw on the main menu, and the notify windows onl
 
 ## Songs of the other game
 
+Overview, limits and next steps: [combining the games](combined-games.md).
+
 Implementation: `games/p3d/p3d_other_game.c`, fixture `tests/runtime/p3d_other_game_test.py`.
 P3D (CUSA12636) and P5D (CUSA12380) are one engine. Their song tables, menus and shared
 assets are the same; files that exist on one disc only are named by song or character id
@@ -147,7 +149,7 @@ probes of one song independent of list order.
 
 ## Starting a song
 
-Implementation: `games/p3d/p3d_dev_start.c` (development control, `docs/dev/testing.md`).
+Implementation: `games/p3d/p3d_dev_start.c` ([development control](testing.md#controlling-the-game)).
 The boot task creates the main menu with `140bd0(0)` after the title, and DANCING! creates the music
 select with `1aa370` after stopping the music (`1f61e0(0)`). The music select (update `1aabb0`, `rdi` =
 task, `1f2b20(task)` = its work with the state at `+0`) starts a song with `5be90(parent, params)`, sets its
