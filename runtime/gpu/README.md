@@ -101,6 +101,25 @@ sets a part of it with `ps4gpu_set_image_area` (fractions of the drawable, any t
 (`ps4_game_mouse_set_image_area`), and the pause button and the performance overlay are placed in the fitted
 image. The macOS host does not set it.
 
+## Render passes on Apple GPUs
+
+Ending a render pass costs a tile store, a tile load and an idle gap, so a frame of many short passes
+keeps the GPU "busy" without much work in it. Three local changes in the patch keep passes whole:
+
+- **Fans, 16-bit strips and quad lists** become 32-bit index lists written by the CPU
+  (`Rasterizer::IndexRewrite`). KosmicKrisp would unroll or tessellate them in compute.
+  `PS4GPU_NO_INDEX_REWRITE=1` disables all rewrites, including the next one.
+- **Rectangle lists** become two triangles in the vertex shader itself (`SPIRV::EmitsRectAsList`,
+  `DefineRectListMain`), which runs the guest shader for the three guest vertices and derives the fourth.
+  Shaders with vertex inputs or special outputs keep shadPS4's tessellation.
+- **Early commands** (`Runtime::BeginEarly`): the game uploads and dispatches before almost every
+  character mesh. An upload of guest memory, or a dispatch that uses only buffers, runs in a command
+  buffer ahead of the primary one if the primary one has not used the same bytes in a conflicting way
+  since the last submit. `PS4GPU_NO_EARLY=1` disables this.
+
+Measured on an M1 Pro at 1440p with a 60 fps cap (2026-12-26), in the scenes with all dancers: P3D's
+song 118 35 to 60 fps, P5D's song 218 45 to 60 fps; about 180 passes a frame became 80.
+
 ## Performance displays
 
 - Apple's Metal HUD is off by default (`[display] metalHud`; when on, the macOS host
