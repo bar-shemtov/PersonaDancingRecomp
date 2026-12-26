@@ -73,8 +73,9 @@ python3 tools/run_p3d.py
 ```
 
 Contributors should read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[development starting point](docs/dev/agent-handoff.md). See also [testing](docs/dev/testing.md#controlling-the-game)
-and [combining the two games](docs/dev/combined-games.md).
+[development starting point](docs/dev/agent-handoff.md). See also [testing](docs/dev/testing.md#controlling-the-game),
+[combining the two games](docs/dev/combined-games.md) and
+[game IDs](docs/dev/game-ids.md) for songs, dancers and modifiers.
 
 ## Repository layout
 

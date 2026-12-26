@@ -114,7 +114,8 @@ there: the pause menu does not draw on the main menu, and the notify windows onl
 
 ## Songs of the other game
 
-Overview, limits and next steps: [combining the games](combined-games.md).
+Overview, limits and next steps: [combining the games](combined-games.md). Songs, dancers and items by
+number: [game IDs](game-ids.md).
 
 Implementation: `games/p3d/p3d_other_game.c`, fixture `tests/runtime/p3d_other_game_test.py`.
 P3D (CUSA12636) and P5D (CUSA12380) are one engine. Their song tables, menus and shared
