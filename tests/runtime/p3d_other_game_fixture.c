@@ -18,6 +18,8 @@ bool ps4_sfo_load_file(Ps4SfoContext *ctx, const char *path) { return false; }
 bool ps4_sfo_get_string(const Ps4SfoContext *ctx, const char *key, char *out, size_t size) { return false; }
 void ps4_sfo_free(Ps4SfoContext *ctx) {}
 static uint32_t opened;
+static int look; // the title whose menus are shown
+int p3d_title_look(void) { return look; }
 int p3d_progress_song_open(GuestContext *ctx, uint32_t song) { return song == opened; }
 int p3d_dev_song_hidden(uint32_t song) { (void)song; return 0; }
 uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) { return 0x10000; }
@@ -29,19 +31,30 @@ void orig_p3d_sprite_record(GuestContext *ctx) { forwarded++; }
 void orig_p3d_item_owned(GuestContext *ctx) { ctx->rax = 0, forwarded++; }
 void orig_p3d_saved_costume(GuestContext *ctx) { ctx->rax = 0x1234, forwarded++; }
 void orig_p3d_saved_hair(GuestContext *ctx) { ctx->rax = 0x3234, forwarded++; }
+static const char *own_archive;
+static int own_sheets;
 static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
     assert(!(ctx->rsp & 15));
     const char *memory = (const char *)ctx->mem_base;
     if (address == g_other->resource_find) {
-        assert(!strcmp(memory + ctx->rdi, "MUSIC_TITLE_OTHER"));
+        assert(!strcmp(memory + ctx->rdi, OTHER_TITLE_SHEET));
         ctx->rax = found ? 0x30000 : 0;
     } else if (address == g_other->default_costume) {
         ctx->rax = 0x1100 + ctx->rdi % 100;
     } else if (address == g_other->resource_file) {
         assert(!strcmp(memory + ctx->rcx, init_path) && ctx->rdi == 0x5000);
         requests++;
+    } else if (!strcmp(memory + ctx->rcx, own_archive)) {
+        // Last, with the other look: the own title sheet under the name the other menus ask for.
+        const char *own = g_other->group == 2 ? "MUSIC_TITLE_P3" : "MUSIC_TITLE_P5";
+        assert(address == g_other->resource_member && !strcmp(memory + ctx->rdx, g_other->title_sheet));
+        assert(!strcmp((g_other->group == 2 ? kPackP3 : kPackP5)[ctx->r8].name, own) && ctx->rsi == GROUP_PICTURES);
+        own_sheets++;
     } else {
-        assert(address == g_other->resource_member && !strcmp(memory + ctx->rcx, "COMMON_ARC_OTHER") && ctx->r8 == g_other->title_sheet_index);
+        const PackFile *file = &g_other->pack[ctx->r8];
+        const char *name = strcmp(file->name, g_other->title_sheet) ? file->name : OTHER_TITLE_SHEET;
+        assert(address == g_other->resource_member && !strcmp(memory + ctx->rcx, g_other->archive_name));
+        assert((int)ctx->r8 == requests - 1 && !strcmp(memory + ctx->rdx, name) && ctx->rsi == file->group);
         requests++;
     }
 }
@@ -59,6 +72,9 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     memset(ctx, 0, sizeof *ctx);
     forwarded = requests = g_songs_enabled = 0, found = 1, g_names = g_title_sheet = 0;
     init_path = init;
+    own_archive = first == 200 ? "COMMON_ARC_P3" : "COMMON_ARC_P5";
+    own_sheets = 0;
+    look = first == 200 ? 3 : 5;
     ps4_game_select(title);
     ctx->mem_size = 0xa00000;
     ctx->mem_base = calloc(1, ctx->mem_size);
@@ -103,7 +119,17 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     MEM_U32(g_other->language) = 3;
     ctx->rbx = 0x5000, ctx->rsp = 0x20000;
     p3d_hook_init_resources(ctx);
-    assert(requests == 2);
+    int files = 0;
+    while (g_other->pack[files].name) files++;
+    assert(files == (first == 200 ? 17 : 5) && requests == 1 + files && !own_sheets);
+    // The other title's menus also need the own title sheet; without the other game nothing is requested.
+    g_songs_enabled = requests = 0;
+    p3d_hook_init_resources(ctx);
+    assert(!requests);
+    look = 8 - look, g_songs_enabled = 1;
+    p3d_hook_init_resources(ctx);
+    assert(requests == 1 + files && own_sheets == 1);
+    look = 8 - look;
     found = 0; // the sheet is still loading: the game's own answer, asked again next time
     assert(call(ctx, p3d_song_title_part, first + 3, 0) == 77 && forwarded == 8);
     found = 1;

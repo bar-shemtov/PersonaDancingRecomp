@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Whose menus are shown: the answers per caller, the replaced functions and the main menu's dancers.
+#include <assert.h>
+#define recomp_call_guest runtime_call_guest // the header's own needs the translated game
+#include "recomp_runtime.h"
+#undef recomp_call_guest
+#define recomp_call_guest fixture_call_guest
+static void fixture_call_guest(GuestContext *ctx, uint64_t address);
+#include "p3d_title.c"
+#include "ps4_game.c"
+
+static Ps4Config config;
+static int own, ready, twins;
+static uint64_t called[4];
+static int calls;
+
+Ps4Config *ps4_config_get(void) { return &config; }
+int p3d_other_game_ready(void) { return ready; }
+void orig_p3d_main_menu_open(GuestContext *ctx) { (void)ctx, own++; }
+void orig_p3d_main_menu_task(GuestContext *ctx) { (void)ctx, own++; }
+void orig_p3d_main_menu_create(GuestContext *ctx) { (void)ctx, own++; }
+void orig_p3d_help_window_create(GuestContext *ctx) { (void)ctx, own++; }
+
+static uint64_t ask(GuestContext *ctx, uint64_t from) {
+    const uint64_t rsp = ctx->rsp;
+    ctx->rsp -= 8;
+    MEM_U64(ctx->rsp) = from;
+    p3d_title(ctx);
+    assert(ctx->rsp == rsp);
+    return ctx->rax;
+}
+
+// The game's own answer to "who is next": a friend from the cast it is told about.
+void orig_p3d_menu_next_dancer(GuestContext *ctx) {
+    const uint32_t from = (uint32_t)ctx->rdi, first = ask(ctx, 0x140d7e) ? 200 : 100;
+    assert(ctx->rsi == 2 && (!from || from - first < 100));
+    ctx->rax = twins && first == 200 ? 210 : first + (from ? from - first : 0) % 8 + 1;
+}
+
+static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
+    assert(!(ctx->rsp & 15) && calls < 4);
+    called[calls++] = address;
+    ctx->rax = 0x4000;
+}
+
+static void check_game(const char *title, int number, uint64_t menus, uint64_t select, uint64_t songs,
+                       uint64_t rules) {
+    static GuestContext context;
+    GuestContext *ctx = &context;
+    memset(ctx, 0, sizeof *ctx);
+    ctx->mem_size = 0x10000;
+    ctx->mem_base = calloc(1, ctx->mem_size);
+    assert(ctx->mem_base);
+    ps4_game_select(title);
+    ctx->rsp = 0x8008;
+    const uint64_t own_answer = number == 5;
+
+    // This game's menus: its own answer everywhere, its own functions.
+    config.launch.menu_look = PS4_MENU_LOOK_AUTO;
+    own = calls = 0;
+    assert(p3d_title_look() == number);
+    assert(ask(ctx, menus) == own_answer && ask(ctx, select) == own_answer && ask(ctx, rules) == own_answer);
+    p3d_main_menu_open(ctx), p3d_main_menu_task(ctx), p3d_title_main_menu_return(ctx), p3d_help_window_create(ctx);
+    p3d_hook_menu_background(ctx);
+    assert(own == 4 && !calls);
+
+    // The other game's: the menus follow it, the rules do not. Its files are needed.
+    config.launch.menu_look = number == 5 ? PS4_MENU_LOOK_P3 : PS4_MENU_LOOK_P5;
+    ready = 0;
+    assert(p3d_title_look() == number && ask(ctx, menus) == own_answer);
+    ready = 1;
+    assert(p3d_title_look() == 8 - number);
+    assert(ask(ctx, menus) != own_answer && ask(ctx, select) != own_answer);
+    assert(ask(ctx, songs) == own_answer && ask(ctx, rules) == own_answer);
+    // SOCIAL: the look; an event's rewards and conditions go by its character, the trophies for outfits by the game.
+    const uint64_t social = number == 5 ? 0x3140 : 0;
+    assert(ask(ctx, 0x1162d9 + social) != own_answer && ask(ctx, 0x115c3f + social) == own_answer);
+    ctx->rax = 100, assert(ask(ctx, 0x127d2b + social) == 0);
+    ctx->rax = 200, assert(ask(ctx, 0x127f45 + social) == 1);
+    ctx->r12 = 107, assert(ask(ctx, 0x1289a1 + social) == 0);
+    ctx->r12 = 210, assert(ask(ctx, 0x12937f + social) == 1);
+    MEM_U64(ctx->rsp) = 0x1234;
+    ctx->rdi = 7;
+    p3d_main_menu_open(ctx);
+    assert(own == 4 && calls == 3 && called[0] == game()->own_background && called[1] == game()->own_background_hide);
+    assert(called[2] == game()->menu_open && ctx->rdi == 7 && ctx->rsp == 0x8010);
+    calls = 0, ctx->rsp = 0x8000;
+    p3d_hook_menu_background(ctx);
+    assert(calls == 1 && called[0] == game()->background_create && ctx->rsp == 0x8000);
+
+    // Dancers: the casts take turns with the other game's files; the twins only in Persona 5's menu.
+    ctx->rsp = 0x8008, ctx->rdi = 103, ctx->rsi = 2, ready = 0;
+    config.launch.menu_look = PS4_MENU_LOOK_P3;
+    // Without them the game picks from its own cast.
+    const uint64_t third = number == 3 ? 103 : 203;
+    ctx->rdi = third, p3d_menu_next_dancer(ctx);
+    assert(ctx->rax == third + 1);
+    ready = 1;
+    ctx->rdi = 103, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
+    assert(ctx->rax == 204);
+    ctx->rdi = 204, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
+    assert(ctx->rax == 105);
+    twins = 1;
+    ctx->rdi = 105, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
+    assert(ctx->rax == PROTAGONIST_P5);
+    config.launch.menu_look = PS4_MENU_LOOK_P5;
+    ctx->rdi = 105, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
+    assert(ctx->rax == TWINS && !t_cast);
+    twins = 0;
+    free(ctx->mem_base);
+}
+
+int main(void) {
+    // A main menu caller, two in the song list (its look, its songs), one in datItem.c.
+    check_game("CUSA12636", 3, 0x141b04, 0x1aafe0, 0x1c345a, 0xc7770);
+    check_game("CUSA12380", 5, 0x144dc4, 0x1adad0, 0x1c5f4a, 0xca8b0);
+    puts("P3D title checks passed");
+    return 0;
+}

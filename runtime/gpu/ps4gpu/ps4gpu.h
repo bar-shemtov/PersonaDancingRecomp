@@ -225,6 +225,7 @@ typedef struct Ps4GpuMenuSettings {
     int pause_button;     /* [display] pauseButton: 0 = auto (touch screens), 1 = on, 2 = off; live */
     int touch_controls;   /* [display] touchControls (iOS): 0 = auto (no controller), 1 = on, 2 = off; live */
     int button_icons;     /* [display] buttonIcons: 0 = the controller's own, 1 = DualShock 4, 2 = Xbox; live */
+    int menu_look;        /* [display] menuLook: 0 = this game's menus, 1 = Persona 3, 2 = Persona 5; next launch */
     int skip_intro;       /* [system] skipIntro, next launch */
 } Ps4GpuMenuSettings;
 
@@ -354,6 +355,7 @@ void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView *view), void (*run
 typedef struct Ps4GpuMenuHost {
     Ps4GpuMenuSettings settings; /* values in effect now */
     int ps4_pro_at_launch;       /* value the running game was given */
+    int menu_look_at_launch;     /* the same for menu_look */
     int metal_hud_live;          /* Apple's HUD was enabled at launch, so it can be shown/hidden */
     unsigned env_mask;           /* PS4GPU_MENU_ENV_* fixed by an environment variable at launch */
     const char *env_names[PS4GPU_MENU_ENV_COUNT]; /* per bit index: the variable name (or NULL) */

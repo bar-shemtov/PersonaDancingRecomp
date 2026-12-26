@@ -47,6 +47,7 @@ void ps4_frame_rate_song_frame(void) {
 
 // Normal title input, without the development shortcut to CONFIG.
 int p3d_intro_route_title(void) { return 0; }
+int p3d_title_look(void) { return 3; }
 int p3d_progress_request(int action) { (void)action; return 0; }
 
 /* --- the settings menu and the pause button's drawing (libSceVideoOut/ps4_settings_menu.m), recorded --- */

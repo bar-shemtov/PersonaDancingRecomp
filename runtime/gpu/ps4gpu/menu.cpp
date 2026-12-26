@@ -59,6 +59,7 @@ struct HostCopy {
     Ps4GpuMenuSettings settings{0, 1, 60, 0, 0, 0, 0};
     int window_max_height = 0;
     int ps4_pro_at_launch = 0;
+    int menu_look_at_launch = 0;
     int metal_hud_live = 0;
     unsigned env_mask = 0;
     std::array<std::string, PS4GPU_MENU_ENV_COUNT> env_names;
@@ -399,10 +400,10 @@ void Commit(HostCopy& host, const Ps4GpuMenuSettings& next) {
                  g_status.error ? g_status.text.c_str() : ("saved to " + host.config_path).c_str());
     std::fprintf(stderr,
                  "[ps4gpu] menu graphics: scalingFilter=%d sharpness=%d anisotropicFiltering=%d "
-                 "antiAliasing=%d pauseButton=%d touchControls=%d buttonIcons=%d skipIntro=%d fullscreen=%d "
+                 "antiAliasing=%d pauseButton=%d touchControls=%d buttonIcons=%d menuLook=%d skipIntro=%d fullscreen=%d "
                  "windowHeight=%d\n",
                  next.scaling_filter, next.sharpness, next.anisotropy, next.anti_aliasing,
-                 next.pause_button, next.touch_controls, next.button_icons, next.skip_intro, next.fullscreen,
+                 next.pause_button, next.touch_controls, next.button_icons, next.menu_look, next.skip_intro, next.fullscreen,
                  next.window_height);
 }
 
@@ -781,7 +782,7 @@ bool LaunchPending(const HostCopy& host, const Ps4GpuMenuSettings& next) {
     const int next_height = next.render_height ? next.render_height : (next.is_ps4_pro ? 2160 : 1080);
     const bool size_pending = host.render_size_known && next_height != host.render_height;
     const bool pro_pending = (next.is_ps4_pro != 0) != (host.ps4_pro_at_launch != 0);
-    return size_pending || pro_pending;
+    return size_pending || pro_pending || next.menu_look != host.menu_look_at_launch;
 }
 
 void AddRestart(const HostCopy& host, const Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
@@ -939,6 +940,11 @@ void AddHostActions(const HostCopy& host, int page, std::vector<Row>& rows) {
 
 void BuildSystem(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
     rows.push_back(Section("Game"));
+    Row look = Choice("Menus", {"This game's", "Persona 3", "Persona 5"}, next.menu_look,
+                      [&next](int v) { next.menu_look = v; }, 0);
+    look.note = std::string("The main menu, song list and other menus. The other game's need its files. Applies when the game restarts.") +
+                RestartNote(host, next);
+    rows.push_back(std::move(look));
     Row skip = Toggle("Skip intro", next.skip_intro != 0, [&next](int v) { next.skip_intro = v; }, 0);
     skip.note = "Applies on next launch.";
     rows.push_back(std::move(skip));
@@ -2880,6 +2886,7 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.attached = true;
     g_host.settings = host->settings;
     g_host.ps4_pro_at_launch = host->ps4_pro_at_launch;
+    g_host.menu_look_at_launch = host->menu_look_at_launch;
     g_host.metal_hud_live = host->metal_hud_live;
     g_host.window_max_height = host->window_max_height;
     g_host.env_mask = host->env_mask;

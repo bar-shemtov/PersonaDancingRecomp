@@ -9,7 +9,7 @@ License: GPL-2.0 (PS4Recomp's LICENSE; most patched files carry no "or later" gr
   GPL-2.0-only and so compatible with it.
 
 diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
-index 10fb45a..ebe52a6 100644
+index 10fb45a..9b4ff36 100644
 --- a/pkg/cli/cli.go
 +++ b/pkg/cli/cli.go
 @@ -3,6 +3,8 @@ package cli
@@ -105,14 +105,14 @@ index 10fb45a..ebe52a6 100644
  	// Auto-detect AppDir (directory containing game files/assets if omitted)
  	if cfg.AppDir == "" && cfg.ElfPath != "" {
  		elfDir := filepath.Dir(cfg.ElfPath)
-@@ -376,11 +406,44 @@ func Execute(args []string) error {
- 	em.ChunkSize = cfg.ChunkSize
- 	em.Funcs = funcs
- 	em.HLE = hle
+@@ -268,7 +298,26 @@ func Execute(args []string) error {
+ 		return fmt.Errorf("failed to initialize disassembler: %w", err)
+ 	}
+ 
++	var hooks map[uint64]*emitter.InstructionHook
 +	profile := cfg.HooksPath
 +	if cfg.CheckHooks != "" {
 +		profile = cfg.CheckHooks
-+		em.VerifyHooksOnly = true
 +		fmt.Println("Linux CPU: checking profile instructions without inserting host UI calls")
 +	}
 +	if profile != "" {
@@ -121,12 +121,23 @@ index 10fb45a..ebe52a6 100644
 +			return fmt.Errorf("instruction hooks: %w", err)
 +		}
 +		sum := sha256.Sum256(elfBytes)
-+		hooks, err := emitter.LoadInstructionHooks(profile, hex.EncodeToString(sum[:]))
++		hooks, err = emitter.LoadInstructionHooks(profile, hex.EncodeToString(sum[:]))
 +		if err != nil {
 +			return fmt.Errorf("instruction hooks: %w", err)
 +		}
-+		em.Hooks = hooks
 +	}
++
+ 	entries := disasm.SeedEntryPoints(loaded, cfg.AllSymbols)
++	entries = append(entries, emitter.HostEntries(hooks)...)
+ 	lastReport := time.Now()
+ 	funcs, err := d.DiscoverReachable(entries, func(nFn, nInst int) {
+ 		if time.Since(lastReport) >= 2*time.Second {
+@@ -376,11 +425,28 @@ func Execute(args []string) error {
+ 	em.ChunkSize = cfg.ChunkSize
+ 	em.Funcs = funcs
+ 	em.HLE = hle
++	em.Hooks = hooks
++	em.VerifyHooksOnly = cfg.CheckHooks != ""
  
  	cFiles, err := em.EmitAll(cfg.OutDir)
  	if err != nil {
@@ -150,7 +161,7 @@ index 10fb45a..ebe52a6 100644
  	hlePath := filepath.Join(cfg.OutDir, "hle_report.txt")
  	if err := hle.WriteFile(hlePath); err != nil {
  		return fmt.Errorf("failed to write HLE report: %w", err)
-@@ -388,6 +451,9 @@ func Execute(args []string) error {
+@@ -388,6 +454,9 @@ func Execute(args []string) error {
  	fmt.Print(hle.SyscallSummary())
  	fmt.Printf("             Wrote %s\n", hlePath)
  
@@ -160,7 +171,7 @@ index 10fb45a..ebe52a6 100644
  	if cfg.AppDir != "" {
  		srcAssets := filepath.Join(cfg.AppDir, "assets")
  		dstAssets := filepath.Join(cfg.OutDir, "assets")
-@@ -517,7 +583,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+@@ -517,7 +586,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	if runtime.GOOS == "darwin" {
  		ldflags = append(ldflags, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -170,7 +181,7 @@ index 10fb45a..ebe52a6 100644
  	} else {
  		ldflags = append(ldflags, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -707,7 +774,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
+@@ -707,7 +777,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
  	}
  	if runtime.GOOS == "darwin" {
  		linkArgs = append(linkArgs, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -180,7 +191,7 @@ index 10fb45a..ebe52a6 100644
  	} else {
  		linkArgs = append(linkArgs, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -1184,4 +1252,3 @@ func findMinimp3() string {
+@@ -1184,4 +1255,3 @@ func findMinimp3() string {
  	}
  	return ""
  }
@@ -2835,10 +2846,10 @@ index 9d7028b..555e7ed 100644
  	return writeFileIfChanged(path, []byte(content))
 diff --git a/pkg/emitter/hooks.go b/pkg/emitter/hooks.go
 new file mode 100644
-index 0000000..b701068
+index 0000000..39af530
 --- /dev/null
 +++ b/pkg/emitter/hooks.go
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,171 @@
 +package emitter
 +
 +import (
@@ -2865,9 +2876,12 @@ index 0000000..b701068
 +// orig_<its name>(ctx) (orig_fn_0xADDR under a name that does not depend on the executable's layout)
 +// to run the game's code; one that answers by itself returns like the guest's
 +// ret (ctx->rsp += 8, the caller pushed the return address). Expect pins the first instruction.
++//
++// A hook of kind "entry" calls nothing: it names a function the program contains but never reaches, so that
++// it is translated and the host can call it through recomp_call_guest. Function is its name in the profile.
 +type InstructionHook struct {
 +	Address  uint64
-+	Kind     string // "" (an instruction hook) or "replace"
++	Kind     string // "" (an instruction hook), "replace" or "entry"
 +	Function string // C identifier: void Function(GuestContext *ctx)
 +	Expect   string // the instruction in x86asm Intel syntax; emission fails on a mismatch
 +	Reason   string
@@ -2913,7 +2927,7 @@ index 0000000..b701068
 +		if !cIdentifier.MatchString(h.Function) {
 +			return nil, fmt.Errorf("hook %d: function %q is not a C identifier", i, h.Function)
 +		}
-+		if h.Kind != "" && h.Kind != HookReplace {
++		if h.Kind != "" && h.Kind != HookReplace && h.Kind != HookEntry {
 +			return nil, fmt.Errorf("hook %d at 0x%x: unknown kind %q", i, addr, h.Kind)
 +		}
 +		if h.Expect == "" {
@@ -2943,6 +2957,21 @@ index 0000000..b701068
 +// HookReplace is the kind of a whole-function replacement hook.
 +const HookReplace = "replace"
 +
++// HookEntry is the kind of a function that only the host calls.
++const HookEntry = "entry"
++
++// HostEntries returns the addresses of the functions that only the host calls, in order.
++func HostEntries(hooks map[uint64]*InstructionHook) []uint64 {
++	var entries []uint64
++	for addr, h := range hooks {
++		if h.Kind == HookEntry {
++			entries = append(entries, addr)
++		}
++	}
++	slices.Sort(entries)
++	return entries
++}
++
 +// replacementWrapper returns fn_0xADDR for a replaced function, or an error when the function's
 +// first instruction is not the expected one or the function has other entry points that the
 +// replacement would bypass.
@@ -2968,6 +2997,9 @@ index 0000000..b701068
 +	got := x86asm.IntelSyntax(inst, pc, nil)
 +	if got != hook.Expect {
 +		return "", fmt.Errorf("instruction hook %s at 0x%x: expected %q, found %q", hook.Function, pc, hook.Expect, got)
++	}
++	if hook.Kind == HookEntry {
++		return fmt.Sprintf("    /* %s: only the host calls this function */", hook.Function), nil
 +	}
 +	return fmt.Sprintf("    { extern void %s(GuestContext *ctx); %s(ctx); } /* instruction hook before 0x%x */",
 +		hook.Function, hook.Function, pc), nil
@@ -6551,10 +6583,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..b3fc8c5
+index 0000000..c29da66
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1081 @@
+@@ -0,0 +1,1086 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -6616,6 +6648,8 @@ index 0000000..b3fc8c5
 +     "touchControls must be \"auto\", \"on\" or \"off\""},
 +    {"buttonIcons", offsetof(Ps4Settings, button_icons), {"auto", "ds4", "xbox"}, 3,
 +     "buttonIcons must be \"auto\", \"ds4\" or \"xbox\""},
++    {"menuLook", offsetof(Ps4Settings, menu_look), {"auto", "p3", "p5"}, 3,
++     "menuLook must be \"auto\", \"p3\" or \"p5\""},
 +};
 +#define CHOICE_COUNT (sizeof(kChoices) / sizeof(kChoices[0]))
 +
@@ -6686,6 +6720,7 @@ index 0000000..b3fc8c5
 +    s->pause_button = PS4_PAUSE_BUTTON_AUTO;
 +    s->touch_controls = PS4_TOUCH_CONTROLS_AUTO;
 +    s->button_icons = PS4_BUTTON_ICONS_AUTO;
++    s->menu_look = PS4_MENU_LOOK_AUTO;
 +}
 +
 +int ps4_config_pause_button_on(int pause_button) {
@@ -7168,9 +7203,11 @@ index 0000000..b3fc8c5
 +           "# tabletop posture. \"auto\" (when no controller is connected), \"on\" or \"off\".\n"
 +           "touchControls = \"%s\"\n"
 +           "# Button pictures of the app's own screens: \"auto\" (the controller's) or \"ds4\" (DualShock 4).\n"
-+           "buttonIcons = \"%s\"\n",
++           "buttonIcons = \"%s\"\n"
++           "# The game's own menus: \"auto\" (this game's), \"p3\" (Persona 3) or \"p5\" (Persona 5); next launch.\n"
++           "menuLook = \"%s\"\n",
 +           s->scaling_filter, s->sharpness, s->anisotropy, s->anti_aliasing, choice_name(s, 0), choice_name(s, 1),
-+           choice_name(s, 2));
++           choice_name(s, 2), choice_name(s, 3));
 +    append(buf, buf_size, &used,
 +           "\n"
 +           "[dlc]\n"
@@ -7638,10 +7675,10 @@ index 0000000..b3fc8c5
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..55c8387
+index 0000000..6f85783
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,227 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -7686,6 +7723,7 @@ index 0000000..55c8387
 +//             "auto" = when no game controller is connected.
 +//   [display] buttonIcons    = "auto"  live, iOS; "auto" (the connected controller's button pictures in
 +//             the app's own screens) | "ds4" (DualShock 4).
++//   [display] menuLook       = "auto"  next launch; "auto" (this game's menus), "p3" or "p5"
 +//   [dlc]     folder = "..."   PS4_ADDCONT_DIR=<folder>          next launch
 +//             The DLC folder: one sub-folder per add-on (sce_sys/param.sfo, CATEGORY ac). "" = the
 +//             default, addcont next to this file (created at launch). Relative paths resolve against
@@ -7744,6 +7782,7 @@ index 0000000..55c8387
 +    int pause_button;     // PS4_PAUSE_BUTTON_AUTO (default), _ON or _OFF ([display] pauseButton, live)
 +    int touch_controls;   // PS4_TOUCH_CONTROLS_* ([display] touchControls, iOS, live)
 +    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, live)
++    int menu_look;        // PS4_MENU_LOOK_* ([display] menuLook, next launch)
 +    int skip_intro;       // 0/1: [system] skipIntro, skip the logos and the opening movie (next launch)
 +} Ps4Settings;
 +
@@ -7751,6 +7790,8 @@ index 0000000..55c8387
 +enum { PS4_TOUCH_CONTROLS_AUTO = 0, PS4_TOUCH_CONTROLS_ON = 1, PS4_TOUCH_CONTROLS_OFF = 2 };
 +// ps4_ui_kit.h: the button pictures of the app's own screens.
 +enum { PS4_BUTTON_ICONS_AUTO = 0, PS4_BUTTON_ICONS_DS4 = 1, PS4_BUTTON_ICONS_XBOX = 2 };
++// games/p3d/p3d_title.h: whose menus the game shows.
++enum { PS4_MENU_LOOK_AUTO = 0, PS4_MENU_LOOK_P3 = 1, PS4_MENU_LOOK_P5 = 2 };
 +
 +enum {
 +    PS4_PAUSE_BUTTON_AUTO = 0, // on for touch screens: the iOS host, off on macOS
@@ -7867,10 +7908,10 @@ index 0000000..55c8387
 +#endif // PS4_CONFIG_H
 diff --git a/pkg/runtime/core/ps4_game.c b/pkg/runtime/core/ps4_game.c
 new file mode 100644
-index 0000000..ebfb03f
+index 0000000..be494f2
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_game.c
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,57 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-game addresses (see ps4_game.h).
 +#include "ps4_game.h"
@@ -7882,11 +7923,17 @@ index 0000000..ebfb03f
 +static const Ps4Game kP3d = {"CUSA12636", 0x983d50, 0x7eacd8, 0x916ed8};
 +static const Ps4Game kP5d = {"CUSA12380", 0x987dd0, 0x7eed58, 0x91af58};
 +
-+// Return addresses of the menus' calls into the shared list widget: {P5D, P3D}.
-+static const struct {
++// Return addresses of the menus' calls into the shared list widget: {here, the P3D one the layouts are kept
++// under}. Each executable has the main menu of both games (games/p3d/p3d_title.c).
++typedef struct {
 +    uint64_t here, p3d;
-+} kP5dCallSites[] = {
++} CallSite;
++static const CallSite kP3dCallSites[] = {
++    {0x141afb, 0x153d69}, {0x141bf5, 0x153e73}, // Persona 5's main menu, system menu
++};
++static const CallSite kP5dCallSites[] = {
 +    {0x144dbb, 0x153d69}, {0x144eb5, 0x153e73}, // main menu, system menu
++    {0x157029, 0x153d69}, {0x157133, 0x153e73}, // Persona 3's
 +    {0x1b0fac, 0x1ae4bc},  // song list
 +    {0x16b0b7, 0x167df7},  // choice window
 +    {0x1ae6b7, 0x1abbc7},  // costume list
@@ -7912,7 +7959,11 @@ index 0000000..ebfb03f
 +}
 +
 +uint64_t ps4_game_call_site(uint64_t return_address) {
-+    if (ps4_game != &kP5d) return return_address;
++    if (ps4_game != &kP5d) {
++        for (size_t i = 0; i < sizeof(kP3dCallSites) / sizeof(kP3dCallSites[0]); i++)
++            if (kP3dCallSites[i].here == return_address) return kP3dCallSites[i].p3d;
++        return return_address;
++    }
 +    for (size_t i = 0; i < sizeof(kP5dCallSites) / sizeof(kP5dCallSites[0]); i++)
 +        if (kP5dCallSites[i].here == return_address) return kP5dCallSites[i].p3d;
 +    // A P5D address must not be read as a P3D one.
@@ -12039,10 +12090,10 @@ index 0000000..883d6e9
 +int p3d_dev_song_hidden(uint32_t song);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
 new file mode 100644
-index 0000000..eb195e4
+index 0000000..5bf255a
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_start.c
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,176 @@
 +// Direct start of a song for the development control (p3d_dev_control.h, `play`).
 +//
 +// The music select task starts a song like this: it fills a parameter block, creates the dance
@@ -12060,10 +12111,10 @@ index 0000000..eb195e4
 +#include "p3d_dev_control.h"
 +#include "p3d_config_menu.h"
 +#include "p3d_progress.h"
++#include "p3d_title.h"
 +#include "ps4_game.h"
 +#include "recomp_runtime.h"
 +
-+void orig_p3d_main_menu_create(GuestContext *ctx);
 +void orig_p3d_music_select_update(GuestContext *ctx);
 +
 +typedef struct {
@@ -12080,9 +12131,12 @@ index 0000000..eb195e4
 +    uint64_t item_param;     // (item) -> costume number of a params entry
 +    uint64_t fader;          // (0) -> screen fader task
 +    uint64_t fader_state;    // (task) -> 0 while it is still fading
-+    uint64_t wipe;           // () -> the menus' screen wipe task, or 0; each game has its own
-+    uint64_t wipe_closed;    // (12) -> 1 when it covers the screen
-+    uint64_t wipe_remove;    // (task)
++    // The menus' screen wipe, by the look of the menus (p3d_title.h): Persona 3's, Persona 5's.
++    struct {
++        uint64_t task;       // () -> its task, or 0
++        uint64_t closed;     // (12) -> 1 when it covers the screen
++        uint64_t remove;     // (task)
++    } wipe[2];
 +    uint64_t task_work;      // (task) -> its work
 +    uint64_t legend_clear;   // (0): the button help at the bottom of the screen
 +    uint64_t music_stop;     // (0)
@@ -12091,9 +12145,9 @@ index 0000000..eb195e4
 +
 +static const DevAddresses kGames[] = {
 +    {"CUSA12636", 0x1aa370, 0x5be90, 0x58cb0, 0x19fb80, 0x19fda0, 0x19fe10, 0xc4d80, 0xc8790, 0xc2970, 0x1aa770,
-+     0x1fef40, 0x1ff350, 0x14f0a0, 0x14fb20, 0x14f4b0, 0x1f2b20, 0x13f380, 0x1f61e0, 0xc2770},
++     0x1fef40, 0x1ff350, {{0x14f0a0, 0x14fb20, 0x14f4b0}, {0x151b00, 0x151cc0, 0x151ac0}}, 0x1f2b20, 0x13f380, 0x1f61e0, 0xc2770},
 +    {"CUSA12380", 0x1ace60, 0x5efd0, 0x5bdf0, 0x1a2670, 0x1a2890, 0x1a2900, 0xc7ec0, 0xcb8d0, 0xc5ab0, 0x1ad260,
-+     0x201a30, 0x201e40, 0x154dc0, 0x154f80, 0x154d80, 0x1f5610, 0x1424c0, 0x1f8cd0, 0xc58b0},
++     0x201a30, 0x201e40, {{0x152360, 0x152de0, 0x152770}, {0x154dc0, 0x154f80, 0x154d80}}, 0x1f5610, 0x1424c0, 0x1f8cd0, 0xc58b0},
 +};
 +
 +#define PARAMS_SIZE 0x1e8u
@@ -12154,13 +12208,14 @@ index 0000000..eb195e4
 +    ctx->rsp += PARAMS_SIZE + 8;
 +}
 +
-+// Replaces 0x140bd0 (creates the main menu; also when the game comes back to it).
++// Replaces 0x140bd0 (creates the main menu when the game comes back to it).
 +void p3d_main_menu_create(GuestContext *ctx) {
 +    p3d_progress_save_ready();
 +    if (!p3d_dev_skip_menu()) {
-+        orig_p3d_main_menu_create(ctx);
++        p3d_title_main_menu_return(ctx);
 +        return;
 +    }
++    p3d_title_hide_background(ctx);
 +    const uint64_t rsp = ctx->rsp;
 +    ctx->rsp = (rsp - 8) & ~15ULL;
 +    // As the main menu does it when DANCING! is chosen (0x1541e0).
@@ -12186,11 +12241,12 @@ index 0000000..eb195e4
 +        abort();
 +    }
 +    const uint32_t state = MEM_U32(work);
++    const int look = p3d_title_look() == 5;
 +    // The screen of the menu before must be gone; the wipe is removed here as in the select's state 2 (0x1aafe7).
-+    const uint64_t wipe = state == SELECT_START ? call(ctx, at->wipe, 0, 0) : 0;
++    const uint64_t wipe = state == SELECT_START ? call(ctx, at->wipe[look].task, 0, 0) : 0;
 +    if (state == SELECT_START && call(ctx, at->fader_state, call(ctx, at->fader, 0, 0), 0) &&
-+        (!wipe || call(ctx, at->wipe_closed, 12, 0) & 0xff) && p3d_dev_take_start(&start)) {
-+        if (wipe) call(ctx, at->wipe_remove, wipe, 0);
++        (!wipe || call(ctx, at->wipe[look].closed, 12, 0) & 0xff) && p3d_dev_take_start(&start)) {
++        if (wipe) call(ctx, at->wipe[look].remove, wipe, 0);
 +        start_song(ctx, at, &start);
 +        MEM_U32(work) = SELECT_DANCING;
 +    }
@@ -12880,10 +12936,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..6dde0ed
+index 0000000..d45ab0a
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,480 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -12909,6 +12965,7 @@ index 0000000..6dde0ed
 +//   are filled at boot; the add-ons themselves come from [otherGame] dlcFolder.
 +// - The captions at the start of a song (dancer and artist) are only in the other game's folder.
 +#include "p3d_other_game.h"
++#include "p3d_title.h"
 +#include "p3d_progress.h"
 +
 +#include <stdio.h>
@@ -12942,7 +12999,21 @@ index 0000000..6dde0ed
 +#define OTHER_BASE_SONGS 25u         // on each disc; the later ones are DLC with their own checks
 +#define GROUP_ARCHIVE 0xf8u          // the groups the game uses for its own init archive (P3D 0x140a78)
 +#define GROUP_PICTURES 0xf5u
++#define GROUP_POLYGONS 0xf7u
++#define OTHER_TITLE_SHEET "OTHER_MUSIC_TITLE" // our name for the other game's title sheet
 +#define TITLE_PART_MARK 0x2000u      // above any part number of a title sheet (65 parts)
++
++// The files of each title's menu pack ("mainmenu/<language>init_P3.bin"), in its order: the lists of the two
++// games' init tasks (P3D 0x1409f0, P5D 0x143b30). Both discs have both packs, and no name is in both.
++typedef struct { const char *name; uint32_t group; } PackFile;
++static const PackFile kPackP3[] = {{"COMMON_P3", GROUP_PICTURES}, {"CIRCLE_BG", GROUP_PICTURES},
++    {"MUSIC_TITLE_P3", GROUP_PICTURES}, {"LOADING_LOADING_SPR_P3", GROUP_PICTURES}, {"VR_HELP_P3", GROUP_PICTURES}, {0}};
++static const PackFile kPackP5[] = {{"COMMON_P5", GROUP_PICTURES}, {"MUSIC_TITLE_P5", GROUP_PICTURES},
++    {"BG_TXST02", GROUP_PICTURES}, {"HELP", GROUP_PICTURES}, {"NOTIFY_LINE3", GROUP_POLYGONS}, {"NOTIFY_LINE6", GROUP_POLYGONS},
++    {"NOTIFY_LINE9", GROUP_POLYGONS}, {"NOTIFY_LINE12", GROUP_POLYGONS}, {"SENTAKUSI_WIN", GROUP_POLYGONS},
++    {"PLG_A", GROUP_POLYGONS}, {"PLG_B", GROUP_POLYGONS}, {"PLG_C", GROUP_POLYGONS}, {"PLG_D", GROUP_POLYGONS},
++    {"HELP_BASE", GROUP_POLYGONS}, {"COSTUME_HELP_WIN", GROUP_POLYGONS}, {"LOADING_LOADING_SPR_P5", GROUP_PICTURES},
++    {"VR_HELP_P5", GROUP_PICTURES}, {0}};
 +
 +// One entry per base game: where its executable has things, and what the other game is.
 +typedef struct OtherGame {
@@ -12951,7 +13022,8 @@ index 0000000..6dde0ed
 +    uint32_t group;             // its songs are 100 * group + n
 +    uint32_t flag;              // their title flag in the song table
 +    const char *init_archive;   // its init archive, after the language prefix
-+    uint32_t title_sheet_index; // of its music_title sheet in that archive
++    const char *archive_name, *title_sheet; // the names its own init task gives them
++    const PackFile *pack;
 +    char own_digit;             // "telop/P3" or "telop/P5": the running game's
 +    char digit;                 // and the other game's
 +    uint64_t archive_bind;      // (path) -> bind id, 0 on failure
@@ -12967,10 +13039,10 @@ index 0000000..6dde0ed
 +} OtherGame;
 +
 +static const OtherGame kGames[] = {
-+    {"CUSA12636", "CUSA12380", 2, 0x80, "init_P5.bin", 1, '3', '5',
++    {"CUSA12636", "CUSA12380", 2, 0x80, "init_P5.bin", "COMMON_ARC_P5", "MUSIC_TITLE_P5", kPackP5, '3', '5',
 +     0x20b930, 0x3ab020, 0x646f80, 0x203a40, 0x203b00, 0xd8a80, 0x906620,
 +     0xc2970, 0x599c00, {0x625b70, 0x626890, 0x6275b0, 0x6282d0, 0x628ff0}},
-+    {"CUSA12380", "CUSA12636", 1, 0x40, "init_P3.bin", 2, '5', '3',
++    {"CUSA12380", "CUSA12636", 1, 0x40, "init_P3.bin", "COMMON_ARC_P3", "MUSIC_TITLE_P3", kPackP3, '5', '3',
 +     0x20e420, 0x3adb10, 0x64af90, 0x206530, 0x2065f0, 0xdbbc0, 0x90a6a0,
 +     0xc5ab0, 0x59dc00, {0x629b70, 0x62a890, 0x62b5b0, 0x62c2d0, 0x62cff0}},
 +};
@@ -12998,7 +13070,9 @@ index 0000000..6dde0ed
 +#define ADDON_MAX_ITEMS 16u
 +
 +static int g_songs_enabled;
-+static uint64_t g_names;       // guest page with the strings below
++
++int p3d_other_game_ready(void) { return g_songs_enabled; }
++static uint64_t g_names;       // guest page with names; the first is the title sheet's
 +static uint64_t g_title_sheet; // the other game's title sheet once loaded
 +
 +static void fail(const char *what, uint64_t value) {
@@ -13168,12 +13242,17 @@ index 0000000..6dde0ed
 +    orig_p3d_song_available(ctx);
 +}
 +
-+#define NAME_ARCHIVE 0x00
-+#define NAME_TITLES 0x40
-+#define NAME_PATH 0x80
++static uint64_t put_name(GuestContext *ctx, uint64_t at, const char *text) {
++    const size_t size = strlen(text) + 1;
++    if (at + size > g_names + 4096) fail("too many names", at);
++    memcpy((void *)(ctx->mem_base + at), text, size);
++    return at + size;
++}
 +
-+// Before 0x140b28 `call 0xd8a50` (init task: rbx = the resource list, every file of the game's own init
-+// archive requested): requests the other game's title sheet the same way.
++// Before 0x140b28 `call 0xd8a50` (init task: rbx = the global resource list, with every file of the game's
++// own menu pack requested): requests the other title's pack the same way, for its look and song titles.
++// Its title sheet gets a name of our own. Each game's menus look for their own sheet, but the picture numbers
++// come from the running game, so with the other look its sheet is loaded under the other's name too.
 +void p3d_hook_init_resources(GuestContext *ctx) {
 +    if (!g_songs_enabled) return;
 +    if (!g_names) {
@@ -13182,18 +13261,37 @@ index 0000000..6dde0ed
 +    }
 +    static const char *const prefix[] = {"", "F_", "I_", "G_", "S_"}; // as at P3D 0x140a2a
 +    const uint32_t language = MEM_U32(g_other->language);
-+    char *names = (char *)(ctx->mem_base + g_names);
-+    strcpy(names + NAME_ARCHIVE, "COMMON_ARC_OTHER");
-+    strcpy(names + NAME_TITLES, "MUSIC_TITLE_OTHER");
-+    snprintf(names + NAME_PATH, 64, "mainmenu/%s%s", prefix[language < 5 ? language : 0], g_other->init_archive);
++    char file[64];
++    snprintf(file, sizeof file, "mainmenu/%s%s", prefix[language < 5 ? language : 0], g_other->init_archive);
++    const uint64_t archive = put_name(ctx, g_names, OTHER_TITLE_SHEET);
++    const uint64_t path = put_name(ctx, archive, g_other->archive_name);
++    uint64_t next = put_name(ctx, path, file);
 +    const uint64_t rsp = ctx->rsp;
 +    if (rsp & 15) fail("unaligned stack in the init task", rsp);
-+    ctx->rdi = ctx->rbx, ctx->rsi = GROUP_ARCHIVE, ctx->rdx = g_names + NAME_ARCHIVE, ctx->rcx = g_names + NAME_PATH;
-+    ctx->r8 = 0;
++    ctx->rdi = ctx->rbx, ctx->rsi = GROUP_ARCHIVE, ctx->rdx = archive, ctx->rcx = path, ctx->r8 = 0;
 +    recomp_call_guest(ctx, g_other->resource_file);
-+    ctx->rdi = ctx->rbx, ctx->rsi = GROUP_PICTURES, ctx->rdx = g_names + NAME_TITLES, ctx->rcx = g_names + NAME_ARCHIVE;
-+    ctx->r8 = g_other->title_sheet_index, ctx->r9 = 0;
-+    recomp_call_guest(ctx, g_other->resource_member);
++    for (uint32_t i = 0; g_other->pack[i].name; i++) {
++        const char *name = g_other->pack[i].name;
++        if (!strcmp(name, g_other->title_sheet)) {
++            ctx->rdx = g_names;
++        } else {
++            ctx->rdx = next;
++            next = put_name(ctx, next, name);
++        }
++        ctx->rdi = ctx->rbx, ctx->rsi = g_other->pack[i].group, ctx->rcx = archive, ctx->r8 = i, ctx->r9 = 0;
++        recomp_call_guest(ctx, g_other->resource_member);
++    }
++    if (p3d_title_look() == (g_other->group == 2 ? 5 : 3)) {
++        const OtherGame *own = &kGames[g_other == &kGames[0]]; // the running game as the other one's other game
++        uint32_t i = 0;
++        while (strcmp(own->pack[i].name, own->title_sheet)) i++;
++        ctx->rdx = next;
++        next = put_name(ctx, next, g_other->title_sheet);
++        ctx->rcx = next;
++        next = put_name(ctx, next, own->archive_name);
++        ctx->rdi = ctx->rbx, ctx->rsi = own->pack[i].group, ctx->r8 = i, ctx->r9 = 0;
++        recomp_call_guest(ctx, g_other->resource_member);
++    }
 +    if (ctx->rsp != rsp) fail("resource request left the stack unbalanced", ctx->rsp);
 +}
 +
@@ -13215,7 +13313,7 @@ index 0000000..6dde0ed
 +    if (!g_title_sheet) {
 +        const uint64_t rsp = ctx->rsp;
 +        ctx->rsp = (rsp - 8) & ~15ULL;
-+        ctx->rdi = g_names + NAME_TITLES;
++        ctx->rdi = g_names;
 +        recomp_call_guest(ctx, g_other->resource_find);
 +        ctx->rsp = rsp;
 +        g_title_sheet = ctx->rax;
@@ -13324,15 +13422,18 @@ index 0000000..6dde0ed
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.h b/pkg/runtime/games/p3d/p3d_other_game.h
 new file mode 100644
-index 0000000..c1a4c3d
+index 0000000..b1f6573
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,34 @@
 +// P3D (CUSA12636 01.00) and P5D (CUSA12380 01.00): playing the other game's songs. Addresses are P3D's. The two discs are one code tree with the same
 +// tables; this mounts the other disc's archives and lets its songs into the game's own lists.
 +#pragma once
 +
 +#include "recomp_context.h"
++
++// The other disc's archives are mounted: its songs, dancers and outfits can be loaded.
++int p3d_other_game_ready(void);
 +
 +// Replacements (runtime/boot/p3d-cusa12636-hooks.json).
 +void p3d_mount_base_archives(GuestContext *ctx); // 0x20b830: binds ps4.cpk and data.cpk
@@ -13361,10 +13462,10 @@ index 0000000..c1a4c3d
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_progress.c b/pkg/runtime/games/p3d/p3d_progress.c
 new file mode 100644
-index 0000000..284a2eb
+index 0000000..9a07931
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_progress.c
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,293 @@
 +// Progress tools (p3d_progress.h).
 +//
 +// The game keeps its progress in one store of flags (bit `id & 31` of word `id >> 5`), which is part of the
@@ -13385,6 +13486,7 @@ index 0000000..284a2eb
 +#include <stdlib.h>
 +#include <string.h>
 +
++#include "p3d_other_game.h"
 +#include "ps4_game.h"
 +#include "recomp_runtime.h"
 +#if PS4_GPU_BACKEND_SHADPS4
@@ -13400,6 +13502,7 @@ index 0000000..284a2eb
 +#define RECORD_SIZE 0x38u
 +#define EVENTS 8u              // for each character
 +#define EVENT_SIZE 0x20u
++#define ALL_EVENTS (30 * EVENTS) // of both titles
 +#define CHARACTER_FLAGS 3u     // after the last event's "unlocked"
 +
 +typedef struct {
@@ -13409,13 +13512,13 @@ index 0000000..284a2eb
 +    uint64_t song_rules;     // SONG_COUNT of {song, flags, ...}
 +    uint64_t song_groups;    // [language][4 groups] of {u64 records, u32 count, u32}
 +    uint64_t items;          // [6 categories] of {u64 table, u32 count, u32}
-+    uint64_t events;         // its own title's
-+    uint32_t event_count;
++    uint64_t events;         // P3's 17 characters, then P5's 13
++    uint32_t first_event, event_count; // its own title's
 +} Addresses;
 +
 +static const Addresses kGames[] = {
-+    {"CUSA12636", 1, 0x1658, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 17 * EVENTS},
-+    {"CUSA12380", 2, 0x17b8, 0x653b10, 0x64af90, 0x59dc00, 0x63ffb0, 13 * EVENTS},
++    {"CUSA12636", 1, 0x1658, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 0, 17 * EVENTS},
++    {"CUSA12380", 2, 0x17b8, 0x653b10, 0x64af90, 0x59dc00, 0x63eeb0, 17 * EVENTS, 13 * EVENTS},
 +};
 +// First number of each item category over all categories (0xc6ef0 adds the sizes at P3D 0x426a80), and the end.
 +static const uint32_t kItemStart[] = {0, 0, 0x1ea, 0xf00, 0xfe7, 0x10ed, 0x1241};
@@ -13506,7 +13609,10 @@ index 0000000..284a2eb
 +
 +static void events(GuestContext *ctx, const Addresses *at, int what, Count *unlocked, Count *seen) {
 +    *unlocked = *seen = (Count){0, 0};
-+    for (uint32_t i = 0; i < at->event_count; i++) {
++    // With the other game's files its SOCIAL can be opened too (p3d_title.c).
++    const int both = p3d_other_game_ready();
++    const uint32_t first = both ? 0 : at->first_event, count = both ? ALL_EVENTS : at->event_count;
++    for (uint32_t i = first; i < first + count; i++) {
 +        const uint64_t event = at->events + EVENT_SIZE * (uint64_t)i;
 +        const uint32_t open = MEM_U32(event), fresh = MEM_U32(event + 4);
 +        if (!open) continue;
@@ -13687,6 +13793,249 @@ index 0000000..a609049
 +void p3d_progress_frame(GuestContext *ctx);
 +// 1 when the switch for all songs is on and `song` is one of the base game's own.
 +int p3d_progress_song_open(GuestContext *ctx, uint32_t song);
++
++#endif
+diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
+new file mode 100644
+index 0000000..5383070
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_title.c
+@@ -0,0 +1,208 @@
++// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
++//
++// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
++// code asks one function which of the two it is (P3D 0xcc3a0, a constant in each executable, 969 callers). The
++// answer is given per caller here: the menus get the chosen look, everything else (rules, save data,
++// songs) the running game. A few places were decided when the program was compiled: the main menu's three
++// entry points and the help window's create function call one version directly, and the other one is code
++// nobody reaches. They are replaced below; the hook list asks the translator for the unreached versions
++// ("entry" in runtime/boot/*-hooks.json).
++#include "p3d_title.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_config_menu.h"
++#include "p3d_other_game.h"
++#include "ps4_config.h"
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++
++void orig_p3d_main_menu_open(GuestContext *ctx);
++void orig_p3d_main_menu_task(GuestContext *ctx);
++void orig_p3d_main_menu_create(GuestContext *ctx);
++void orig_p3d_menu_next_dancer(GuestContext *ctx);
++void orig_p3d_help_window_create(GuestContext *ctx);
++
++// The functions that follow the look, in program order: from the first to the end of the last. Left out are
++// the callers with rules: datGame.c and datItem.c (0xc4940..0xc8610), datCollection.c (0xf5810), the score lists
++// (0xfbf40), costume.c (0xfe210..), the message windows (0x48070..0x50e10), the song
++// itself (0x18a7f0) and musicFormat.c.
++typedef struct { uint64_t from, to; } Range;
++#define RANGES 13
++#define RULES 18
++#define RANGE(d, from, to) {(from) + (d), (to) + (d)}
++#define LOOK_RANGES(a, b, c) { \
++    RANGE(a, 0x71bc0, 0x78ce0),   /* result.c */ \
++    RANGE(a, 0xda300, 0xf3850),   /* collection */ \
++    RANGE(a, 0x102860, 0x107970), /* costume lists */ \
++    RANGE(a, 0x108fa0, 0x1107f0), /* polygons, systemWindow.c */ \
++    RANGE(a, 0x115800, 0x134870), /* SOCIAL */ \
++    RANGE(b, 0x134870, 0x140970), /* config, cross-save, help, button legend, loading */ \
++    RANGE(b, 0x140d50, 0x15d000), /* main menus */ \
++    RANGE(b, 0x160d60, 0x16aa70), /* notices, pause menu */ \
++    RANGE(b, 0x1717d0, 0x171e50), /* previewmodel.c */ \
++    RANGE(b, 0x176090, 0x178280), /* tutorial */ \
++    RANGE(b, 0x183830, 0x184e90), /* custom */ \
++    RANGE(c, 0x1aa0b0, 0x1c4680), /* song list */ \
++}
++// Rules inside those functions: which songs and dancers there are and which come first, what gets unlocked.
++#define RULE_RANGES(a, b, c) { \
++    RANGE(a, 0x73b40, 0x73b7c),   /* result: flags 0x1615 and 0x1616 for the last song */ \
++    RANGE(a, 0xda440, 0xdaa20),   /* collection: the own cast first, then the other */ \
++    RANGE(a, 0xde250, 0xde280),   /* collection: CREDIT, by a SOCIAL event of 111 or 210 */ \
++    RANGE(a, 0xe16ea, 0xe1700), RANGE(a, 0xe183b, 0xe1850), RANGE(a, 0xe1a9e, 0xe1ab0), /* the same */ \
++    RANGE(a, 0xe1b17, 0xe1b30), RANGE(a, 0xe1d5d, 0xe1d70), \
++    RANGE(a, 0x115be0, 0x1160e0), /* trophies for outfits */ \
++    RANGE(b, 0x13c4f0, 0x13c500), /* cross-save: the own title's songs */ \
++    RANGE(b, 0x166400, 0x166420), /* notice: the number of an unlocked song */ \
++    RANGE(b, 0x177d60, 0x178280), /* tutorial: what is unlocked */ \
++    RANGE(c, 0x1aa0b0, 0x1aa370), /* songs marked as new */ \
++    RANGE(c, 0x1b1da0, 0x1b1e60), /* song list: per difficulty */ \
++    RANGE(c, 0x1c33b0, 0x1c3d40), /* song list: which songs, in which order */ \
++}
++
++#define REWARDS_SIZE 0x2c0u
++#define CONDITIONS_SIZE 0x1860u
++
++typedef struct {
++    const char *title_id;
++    int title;               // 3 or 5
++    // The other title's versions of the functions decided at compile time.
++    uint64_t menu_open, menu_task, menu_return, help_create;
++    uint64_t background_create; // () -> the task of the other title's menu background and screen wipe
++    uint64_t own_background, own_background_hide; // () -> the running title's, or 0; (task)
++    uint64_t rewards;    // commuRewardTable.c; it asks with eax = 100 * the character's title
++    uint64_t conditions; // of commuTable.c; it asks with r12d = the character
++    Range look[RANGES], rules[RULES];
++} TitleGame;
++
++static const TitleGame kGames[] = {
++    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x14f0a0, 0x14f4b0, 0x127d00, 0x128790, LOOK_RANGES(0, 0, 0),
++     RULE_RANGES(0, 0, 0)},
++    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x154dc0, 0x154d80, 0x12ae40, 0x12b8d0,
++     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0)},
++};
++
++static const TitleGame *game(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [title] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++#define TWINS 210u
++#define PROTAGONIST_P5 201u
++
++static int chosen_look(void) {
++    const int chosen = ps4_config_get()->launch.menu_look;
++    return chosen == PS4_MENU_LOOK_P3 ? 3 : chosen == PS4_MENU_LOOK_P5 ? 5 : game()->title;
++}
++
++// The stage behind the other title's main menu is on its own disc only.
++int p3d_title_look(void) { return p3d_other_game_ready() ? chosen_look() : game()->title; }
++
++// While the next main menu dancer is picked: the title of the cast to pick from, or 0.
++static _Thread_local int t_cast;
++
++static int in_ranges(const Range *ranges, int count, uint64_t at) {
++    for (int i = 0; i < count && ranges[i].to; i++)
++        if (at >= ranges[i].from && at < ranges[i].to) return 1;
++    return 0;
++}
++
++static int other_look(void) { return p3d_title_look() != game()->title; }
++
++void p3d_title(GuestContext *ctx) {
++    const TitleGame *g = game();
++    int title = g->title;
++    if (t_cast) {
++        title = t_cast;
++    } else if (other_look()) {
++        const uint64_t from = MEM_U64(ctx->rsp);
++        // A SOCIAL event's rewards and conditions belong to a character, whose number tells the title.
++        const uint32_t character = from >= g->rewards && from < g->rewards + REWARDS_SIZE ? (uint32_t)ctx->rax
++                                 : from >= g->conditions && from < g->conditions + CONDITIONS_SIZE ? (uint32_t)ctx->r12 : 0;
++        if (character) title = character >= 200 ? 5 : 3;
++        else if (in_ranges(g->look, RANGES, from) && !in_ranges(g->rules, RULES, from)) title = p3d_title_look();
++    }
++    ctx->rax = title == 5;
++    p3d_guest_return(ctx);
++}
++
++// Calls the other title's function in place of the one the game calls, with its arguments.
++static void instead(GuestContext *ctx, uint64_t function) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = rsp - 8;
++    recomp_call_guest(ctx, function);
++    ctx->rsp = rsp;
++    p3d_guest_return(ctx);
++}
++
++void p3d_title_hide_background(GuestContext *ctx) {
++    if (!other_look()) return;
++    const uint64_t rsp = ctx->rsp, item = ctx->rdi;
++    ctx->rsp = rsp - 8;
++    recomp_call_guest(ctx, game()->own_background);
++    if (ctx->rax) {
++        ctx->rdi = ctx->rax;
++        recomp_call_guest(ctx, game()->own_background_hide);
++    }
++    ctx->rsp = rsp;
++    ctx->rdi = item;
++}
++
++void p3d_main_menu_open(GuestContext *ctx) {
++    if (!other_look()) {
++        orig_p3d_main_menu_open(ctx);
++        return;
++    }
++    p3d_title_hide_background(ctx);
++    instead(ctx, game()->menu_open);
++}
++void p3d_main_menu_task(GuestContext *ctx) {
++    if (other_look()) instead(ctx, game()->menu_task);
++    else orig_p3d_main_menu_task(ctx);
++}
++void p3d_title_main_menu_return(GuestContext *ctx) {
++    if (other_look()) instead(ctx, game()->menu_return);
++    else orig_p3d_main_menu_create(ctx);
++}
++// The main menu's dancer changes every 15 seconds: the game follows a list of each dancer's friends, one for
++// each cast, and now and then takes 111 (Elizabeth) or 210 (Justine and Caroline) once they are unlocked.
++// With the other game's files the casts take turns: the next dancer is a friend of the one with the same
++// number in the other cast.
++void p3d_menu_next_dancer(GuestContext *ctx) {
++    const uint32_t from = (uint32_t)ctx->rdi, step = (uint32_t)ctx->rsi;
++    if (!p3d_other_game_ready()) {
++        orig_p3d_menu_next_dancer(ctx);
++        return;
++    }
++    const int cast = from > 200 ? 3 : from > 100 ? 5 : p3d_title_look();
++    const uint32_t friend_of = from > 200 ? from - 100 : from > 100 ? from + 100 : 0;
++    const uint64_t rsp = ctx->rsp;
++    t_cast = cast;
++    for (int tries = 0; tries < 8; tries++) {
++        ctx->rsp = rsp;
++        ctx->rdi = friend_of, ctx->rsi = step;
++        orig_p3d_menu_next_dancer(ctx);
++        // Only Persona 5's menu has the twins on stage together.
++        if ((uint32_t)ctx->rax != TWINS || p3d_title_look() == 5) break;
++        ctx->rax = PROTAGONIST_P5;
++    }
++    t_cast = 0;
++}
++void p3d_help_window_create(GuestContext *ctx) {
++    if (other_look()) instead(ctx, game()->help_create);
++    else orig_p3d_help_window_create(ctx);
++}
++
++// Boot, where the game creates its own background: the other title's too.
++void p3d_hook_menu_background(GuestContext *ctx) {
++    const int look = p3d_title_look();
++    fprintf(stderr, "[title] Persona %d menus%s\n", look,
++            look == chosen_look() ? "" : ": the chosen ones need the other game's files");
++    if (!other_look()) return;
++    recomp_call_guest(ctx, game()->background_create);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_title.h b/pkg/runtime/games/p3d/p3d_title.h
+new file mode 100644
+index 0000000..42f1e76
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_title.h
+@@ -0,0 +1,23 @@
++// One program for both games: whose menus and rules are used where (games/p3d/p3d_title.c).
++#ifndef P3D_TITLE_H
++#define P3D_TITLE_H
++
++#include "recomp_context.h"
++
++// Whose menus this run shows: 3 or 5 ([display] menuLook; the running game's own without it
++// or without the other game's files).
++int p3d_title_look(void);
++// Called as a function is entered: the title screen leaves its own background running for the menu it expects;
++// this hides it for the other title's menus.
++void p3d_title_hide_background(GuestContext *ctx);
++
++// Hooks. Addresses are P3D's; P5D has the same functions elsewhere.
++void p3d_title(GuestContext *ctx);                 // 0xcc3a0 -> eax: 0 Persona 3, 1 Persona 5
++void p3d_main_menu_open(GuestContext *ctx);        // 0x140bb0 (edi = item)
++void p3d_main_menu_task(GuestContext *ctx);        // 0x140bc0 -> its task or 0
++void p3d_title_main_menu_return(GuestContext *ctx); // for 0x140bd0 (edi = item), see p3d_dev_start.c
++void p3d_menu_next_dancer(GuestContext *ctx);      // 0x140d50 (edi = dancer, esi = step) -> the next one
++void p3d_help_window_create(GuestContext *ctx);    // 0x13e1b0 -> its private data
++void p3d_hook_menu_background(GuestContext *ctx);  // before 0x20f2f2
 +
 +#endif
 diff --git a/pkg/runtime/kernel/aio/ps4_aio.c b/pkg/runtime/kernel/aio/ps4_aio.c
@@ -27829,10 +28178,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..0f60231
+index 0000000..c188225
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2256 @@
+@@ -0,0 +1,2261 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -27854,6 +28203,7 @@ index 0000000..0f60231
 +#include "p3d_dev_control.h"
 +#include "p3d_intro.h"
 +#include "p3d_config_menu.h"
++#include "p3d_title.h"
 +
 +// The song screen's pause button needs the settings menu layer (shadPS4 GPU backend): its geometry and
 +// hold durations are shared with the presenter that draws it. Without that backend there is no button.
@@ -29011,7 +29361,7 @@ index 0000000..0f60231
 +
 +// SYSTEM submenu of P3D's main menu: rows 108 high in the circle on the left.
 +static int system_menu_hit(const P3dListState *ls, float x, float y) {
-+    if (strcmp(ps4_game->title_id, "CUSA12380") == 0)
++    if (p3d_title_look() == 5)
 +        return slanted_rows_hit(kP5dSystemMenu, ls->count < 2 ? ls->count : 2, 30.f, x, y);
 +    if (x < 60.f || x >= 500.f || y < 166.f) return -1;
 +    const int row = (int)((y - 166.f) / 108.f);
@@ -29025,7 +29375,7 @@ index 0000000..0f60231
 +// rows start at y = 10 with a pitch of 46; the selected row is 93 high (the rows below it start 47
 +// lower) and wider.
 +static int main_menu_hit(const P3dListState *ls, float x, float y) {
-+    if (strcmp(ps4_game->title_id, "CUSA12380") == 0)
++    if (p3d_title_look() == 5)
 +        return slanted_rows_hit(kP5dMainMenu, ls->count < 6 ? ls->count : 6, 24.f, x, y);
 +    const int cur = p3d_list_cursor(ls);
 +    for (int i = 0; i < ls->count && i < 7; i++) {
@@ -29113,8 +29463,8 @@ index 0000000..0f60231
 +     PLAIN_B, NULL, 0, 0x11e632},
 +    {0x11e632, "social event list", 1, LS_MAX_COUNT, 5, NULL, 298.f, 44.8f, 662.f, 89.9f, 89.9f, SITE("social event list"),
 +     PLAIN},
-+    // COLLECTION (mainmenu/collection/collectionMain.c): CHARACTER, SCORE, CREDIT.
-+    {0xde79b, "collection menu", 3, 3, 3, NULL, 43.f, 199.4f, 367.f, 40.f, 40.f, SITE("collection menu"), PLAIN},
++    // COLLECTION (mainmenu/collection/collectionMain.c): CHARACTER, SCORE and, once unlocked, CREDIT.
++    {0xde79b, "collection menu", 2, 3, 3, NULL, 43.f, 199.4f, 367.f, 40.f, 40.f, SITE("collection menu"), PLAIN},
 +    // COLLECTION -> CHARACTER: 4 rows of 95 on the right; the selected character's model is shown.
 +    {0xdfd08, "collection character list", 1, LS_MAX_COUNT, 4, NULL, 571.f, 81.1f, 358.f, 95.f, 95.f,
 +     SITE("collection character list"), PREVIEW},
@@ -29167,7 +29517,7 @@ index 0000000..0f60231
 +
 +static const ListSite *list_site_for(uint64_t caller);
 +
-+// Where P5D draws a list P3D has too, at other places (measured from window captures): the sites are
++// Where Persona 5's menus draw a list Persona 3's have too, at other places (measured from window captures): the sites are
 +// moved once, before their first use.
 +static const ListButton kP5dSongArrows[] = {
 +    {{420.f, 28.f, 130.f, 52.f}, P3D_BTN_LEFT, "difficulty tabs, left"},
@@ -29177,6 +29527,10 @@ index 0000000..0f60231
 +    if (s->caller == 0x1ae4bc) { // song list: 5 rows 84 apart
 +        s->x = 360.f, s->y = 84.f, s->w = 560.f, s->pitch = 84.f, s->h = 84.f;
 +        s->buttons = kP5dSongArrows;
++    } else if (s->caller == 0xde79b) { // COLLECTION: rows 36 apart on the right
++        s->x = 630.f, s->y = 194.f, s->w = 210.f, s->pitch = 36.f, s->h = 36.f;
++    } else if (s->caller == 0xdfd08) { // its characters: 8 rows 30 apart on the left
++        s->x = 100.f, s->y = 159.f, s->w = 250.f, s->pitch = 30.f, s->h = 30.f, s->visible = 8;
 +    } else if (s->caller == 0x13688a) {
 +        // Config menu: value controls further left. The rows are where P3D has them at the top of the
 +        // list and 10 units higher once it is scrolled: the hit area takes the middle.
@@ -29197,7 +29551,7 @@ index 0000000..0f60231
 +    list_debug(ctx, caller ? caller : ret, s);
 +    if (!s) return; // a list this profile has no layout for
 +    static int p5d_placed[LIST_SITE_COUNT];
-+    if (strcmp(ps4_game->title_id, "CUSA12380") == 0 && !p5d_placed[s - g_list_sites]) {
++    if (p3d_title_look() == 5 && !p5d_placed[s - g_list_sites]) {
 +        p5d_placed[s - g_list_sites] = 1;
 +        p5d_list_layout(s);
 +    }
@@ -37060,10 +37414,10 @@ index 0000000..1af3043
 +#endif // PS4_SETTINGS_MENU_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
 new file mode 100644
-index 0000000..7779201
+index 0000000..ad18703
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
-@@ -0,0 +1,653 @@
+@@ -0,0 +1,657 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (see ps4_settings_menu.h).
 +#include <TargetConditionals.h>
@@ -37196,6 +37550,7 @@ index 0000000..7779201
 +    MENU_TAKE(pause_button) // live: the pause button logic reads effective.pause_button at every pad update
 +    MENU_TAKE(touch_controls) // live: the iOS host reads both at its next layout
 +    MENU_TAKE(button_icons)
++    MENU_TAKE(menu_look) // next launch
 +#undef MENU_TAKE
 +    const int rc = ps4_config_save(cfg);
 +    if (rc != 0) snprintf(error, error_size, "%s", cfg->error);
@@ -37379,6 +37734,7 @@ index 0000000..7779201
 +    s->pause_button = e->pause_button;
 +    s->touch_controls = e->touch_controls;
 +    s->button_icons = e->button_icons;
++    s->menu_look = e->menu_look;
 +}
 +
 +int ps4_settings_host_snapshot(Ps4GpuMenuHost *out) {
@@ -37467,8 +37823,10 @@ index 0000000..7779201
 +    host.settings.pause_button = e.pause_button;
 +    host.settings.touch_controls = e.touch_controls;
 +    host.settings.button_icons = e.button_icons;
++    host.settings.menu_look = e.menu_look;
 +    host.window_max_height = max_window_height;
 +    host.ps4_pro_at_launch = cfg->launch.is_ps4_pro;
++    host.menu_look_at_launch = cfg->launch.menu_look;
 +    host.render_size_known = ps4_render_size_status(&host.game_render_width, &host.game_render_height,
 +                                                    &host.render_width, &host.render_height);
 +    host.metal_hud_live = g_hud_live;
