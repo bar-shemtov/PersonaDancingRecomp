@@ -12764,10 +12764,10 @@ index 0000000..4d4e8b4
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_graft.c b/pkg/runtime/games/p3d/p3d_graft.c
 new file mode 100644
-index 0000000..9f669bd
+index 0000000..b2c9921
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_graft.c
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,157 @@
 +// The song's display and the message windows of the song's or event's own title (games/p3d/p3d_graft.h).
 +//
 +// Nearly everything of the two games is in both executables. The song's display (notes, score, combo, FEVER) and
@@ -12831,7 +12831,7 @@ index 0000000..9f669bd
 +static int g_song, g_event;      // titles
 +static int g_messages_of_other;  // the other title's windows are being loaded
 +
-+static int available(void) { return recomp_graft_base != 0 && p3d_other_game_ready(); }
++int p3d_graft_ready(void) { return recomp_graft_base != 0 && p3d_other_game_ready(); }
 +
 +int p3d_graft_title(uint64_t address) {
 +    if (!recomp_graft_base || address < recomp_graft_base) return 0;
@@ -12839,29 +12839,27 @@ index 0000000..9f669bd
 +    return address < recomp_graft_base + g->copied_end ? 8 - g->title : 0;
 +}
 +
-+int p3d_graft_song_title(void) { return available() ? g_song : 0; }
-+
 +typedef void Original(GuestContext *ctx);
 +
 +// Both versions get the call as it is: registers, stack and return address.
 +static void enter(GuestContext *ctx, int title, int entry, Original *own) {
 +    const Game *g = game();
-+    if (title && title != g->title && available()) recomp_dispatch(ctx, recomp_graft_base + g->copied[entry]);
++    if (title && title != g->title && p3d_graft_ready()) recomp_dispatch(ctx, recomp_graft_base + g->copied[entry]);
 +    else own(ctx);
 +}
 +
-+#define REPLACEMENT(name, title, entry) \
-+    void orig_##name(GuestContext *ctx); \
-+    void name(GuestContext *ctx) { enter(ctx, title, entry, orig_##name); }
++#define REPLACEMENT(id, title, entry) \
++    void orig_p3d_##id(GuestContext *ctx); \
++    void p3d_##id(GuestContext *ctx) { enter(ctx, title, entry, orig_p3d_##id); }
 +
-+REPLACEMENT(p3d_message_window, g_event, MESSAGE_WINDOW)
-+REPLACEMENT(p3d_message_back, g_event, MESSAGE_BACK)
-+REPLACEMENT(p3d_message_front, g_event, MESSAGE_FRONT)
-+REPLACEMENT(p3d_song_combo_effect, g_song, SONG_COMBO_EFFECT)
-+REPLACEMENT(p3d_song_combo_number, g_song, SONG_COMBO_NUMBER)
-+REPLACEMENT(p3d_song_combo_word, g_song, SONG_COMBO_WORD)
-+REPLACEMENT(p3d_song_draw_back, g_song, SONG_DRAW_BACK)
-+REPLACEMENT(p3d_song_draw_front, g_song, SONG_DRAW_FRONT)
++REPLACEMENT(message_window, g_event, MESSAGE_WINDOW)
++REPLACEMENT(message_back, g_event, MESSAGE_BACK)
++REPLACEMENT(message_front, g_event, MESSAGE_FRONT)
++REPLACEMENT(song_combo_effect, g_song, SONG_COMBO_EFFECT)
++REPLACEMENT(song_combo_number, g_song, SONG_COMBO_NUMBER)
++REPLACEMENT(song_combo_word, g_song, SONG_COMBO_WORD)
++REPLACEMENT(song_draw_back, g_song, SONG_DRAW_BACK)
++REPLACEMENT(song_draw_front, g_song, SONG_DRAW_FRONT)
 +
 +static uint64_t task_data(GuestContext *ctx, uint64_t task) {
 +    const uint64_t rsp = ctx->rsp, rdi = ctx->rdi;
@@ -12878,7 +12876,7 @@ index 0000000..9f669bd
 +    const uint32_t song = MEM_U32(task_data(ctx, ctx->rdi) + SONG);
 +    const int title = song >= 200 ? 5 : 3;
 +    if (g_song != title) fprintf(stderr, "[graft] song %u: Persona %d's display%s\n", song, title,
-+                                 title == game()->title || available() ? "" : " is not in this build");
++                                 title == game()->title || p3d_graft_ready() ? "" : " is not in this build");
 +    g_song = title;
 +    enter(ctx, title, SONG_LOAD, orig_p3d_song_load);
 +}
@@ -12888,7 +12886,7 @@ index 0000000..9f669bd
 +void p3d_message_load(GuestContext *ctx) {
 +    const uint64_t task = ctx->rdi;
 +    enter(ctx, g_messages_of_other ? 8 - game()->title : 0, MESSAGE_LOAD, orig_p3d_message_load);
-+    if ((int32_t)ctx->rax != -1 || !available()) return;
++    if ((int32_t)ctx->rax != -1 || !p3d_graft_ready()) return;
 +    g_messages_of_other = !g_messages_of_other;
 +    if (!g_messages_of_other) return;
 +    MEM_U32(task_data(ctx, task)) = 0;
@@ -12896,7 +12894,7 @@ index 0000000..9f669bd
 +}
 +
 +void p3d_graft_event(GuestContext *ctx, int title) {
-+    if (!available() || title == g_event) return;
++    if (!p3d_graft_ready() || title == g_event) return;
 +    const Game *g = game();
 +    const int shown = title ? title : g->title, before = g_event ? g_event : g->title;
 +    g_event = title;
@@ -12929,7 +12927,7 @@ index 0000000..9f669bd
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_graft.h b/pkg/runtime/games/p3d/p3d_graft.h
 new file mode 100644
-index 0000000..e2e11e5
+index 0000000..21c75e6
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_graft.h
 @@ -0,0 +1,29 @@
@@ -12944,8 +12942,8 @@ index 0000000..e2e11e5
 +
 +// The title (3 or 5) of the copied function that a return address is in, or 0.
 +int p3d_graft_title(uint64_t address);
-+// The title of the last song that was loaded, or 0.
-+int p3d_graft_song_title(void);
++// Each song and event can have the display of its own title: the functions are there, and the other disc.
++int p3d_graft_ready(void);
 +// An event of this title starts; 0: SOCIAL was left.
 +void p3d_graft_event(GuestContext *ctx, int title);
 +
@@ -14979,10 +14977,10 @@ index 0000000..04a4c79
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..f05d6c9
+index 0000000..6ae3102
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,328 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -15010,6 +15008,7 @@ index 0000000..f05d6c9
 +void orig_p3d_main_menu_create(GuestContext *ctx);
 +void orig_p3d_menu_next_dancer(GuestContext *ctx);
 +void orig_p3d_help_window_create(GuestContext *ctx);
++void orig_p3d_pause_menu_close(GuestContext *ctx);
 +
 +// The functions that follow the look, in program order: from the first to the end of the last. Left out are
 +// the callers with rules: datGame.c and datItem.c (0xc4940..0xc8610), datCollection.c (0xf5810), the score lists
@@ -15049,6 +15048,13 @@ index 0000000..f05d6c9
 +    RANGE(c, 0x1c33b0, 0x1c3d40), /* song list: which songs, in which order */ \
 +}
 +
++// Shown while a song is loaded or ends, so its pause menu exists, but parts of the menus before and after it.
++#define MENUS 2
++#define MENU_RANGES(a, b) { \
++    RANGE(a, 0x71bc0, 0x78ce0),   /* result.c */ \
++    {0x13ff60 + (a), 0x140970 + (b)}, /* loadingMain.c */ \
++}
++
 +// Calls about one character or song, whose number tells the title: from, to and the register it is in.
 +enum { REGISTER_RAX, REGISTER_RBX, REGISTER_RSI, REGISTER_R15 };
 +typedef struct { Range at; int in; } Subject;
@@ -15072,15 +15078,21 @@ index 0000000..f05d6c9
 +    // How to hide it: P5D closes it, (task), and its title screen makes a new one. P3D's title screen needs
 +    // the old one, so there it only stops drawing: (task) -> its data, which begins with its state.
 +    uint64_t own_background_close, own_background_data;
-+    Range look[RANGES], rules[RULES];
++    uint64_t song_pause;       // where a starting song returns to after creating its pause menu
++    uint64_t dance_song;       // (dance) -> its song
++    uint64_t legend_place;     // () puts the button legend where the look has it
++    uint64_t load_sprites;     // (loader, kind, name, path, 0)
++    Range look[RANGES], rules[RULES], menus[MENUS];
 +    Subject subjects[SUBJECTS];
 +} TitleGame;
 +
 +static const TitleGame kGames[] = {
-+    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x151b00, {0x151b10, 0x151b60}, 0x14f0a0, 0, 0x1f2b20, LOOK_RANGES(0, 0, 0),
-+     RULE_RANGES(0, 0, 0), SUBJECT_CALLS(0, 0)},
-+    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x152360, {0x152b80, 0x1527d0}, 0x154dc0, 0x154d80, 0,
-+     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0), SUBJECT_CALLS(0x3140, 0x2af0)},
++    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x151b00, {0x151b10, 0x151b60}, 0x14f0a0, 0, 0x1f2b20, 0x5cc96, 0x19f9c0, 0x13f910, 0x203a40,
++     LOOK_RANGES(0, 0, 0),
++     RULE_RANGES(0, 0, 0), MENU_RANGES(0, 0), SUBJECT_CALLS(0, 0)},
++    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x152360, {0x152b80, 0x1527d0}, 0x154dc0, 0x154d80, 0, 0x5fdd6, 0x1a24b0, 0x142a50, 0x206530,
++     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0), MENU_RANGES(0x3140, 0x32c0),
++     SUBJECT_CALLS(0x3140, 0x2af0)},
 +};
 +
 +static const TitleGame *game(void) {
@@ -15103,7 +15115,9 @@ index 0000000..f05d6c9
 +int p3d_title_menu_look(void) { return p3d_other_game_ready() ? chosen_look() : game()->title; }
 +static int g_look; // 0: the menus' own
 +void p3d_title_set_look(int title) { g_look = title; }
-+int p3d_title_look(void) { return g_look ? g_look : p3d_title_menu_look(); }
++static int g_pause; // the title of the song that has a pause menu (all the time, open or not), or 0
++static int p3d_title_own_look(void) { return g_look ? g_look : p3d_title_menu_look(); }
++int p3d_title_look(void) { return g_pause ? g_pause : p3d_title_own_look(); }
 +
 +// Set for a while: the title everything is about, and the one whose rules apply. 0: not set.
 +static _Thread_local int t_title, t_rules;
@@ -15154,6 +15168,7 @@ index 0000000..f05d6c9
 +        const int about = subject(ctx, g, from);
 +        if (about) title = about;
 +        else if (in_ranges(g->rules, RULES, from)) title = t_rules ? t_rules : title;
++        else if (in_ranges(g->menus, MENUS, from)) title = p3d_title_own_look();
 +        else if (in_ranges(g->look, RANGES, from)) title = p3d_title_look();
 +    }
 +    ctx->rax = title == 5;
@@ -15252,6 +15267,40 @@ index 0000000..f05d6c9
 +    else orig_p3d_help_window_create(ctx);
 +}
 +
++// The button legend is made once and has the pictures of the look at that time. It gets both, as it asks for
++// them by name when it draws and the look can be another one then.
++#define LEGEND_P5 0xbe // from each name and path of Persona 3's to that of Persona 5's
++void p3d_title_legend_load(GuestContext *ctx) {
++    if (!p3d_other_game_ready()) return;
++    const uint64_t loader = ctx->rdi, kind = ctx->rsi, name = ctx->rdx, path = ctx->rcx;
++    const uint64_t other = p3d_title_look() == 5 ? -(uint64_t)LEGEND_P5 : LEGEND_P5;
++    ctx->rdx = name + other, ctx->rcx = path + other, ctx->r8 = 0;
++    recomp_call_guest(ctx, game()->load_sprites);
++    ctx->rdi = loader, ctx->rsi = kind, ctx->rdx = name, ctx->rcx = path, ctx->r8 = 0;
++}
++
++void p3d_title_pause_open(GuestContext *ctx) {
++    const TitleGame *g = game();
++    if (MEM_U64(ctx->rsp) != g->song_pause || !p3d_graft_ready()) return;
++    const uint64_t rsp = ctx->rsp, kind = ctx->rdi, chosen = ctx->rsi, data = ctx->rdx;
++    ctx->rsp = rsp - 8;
++    ctx->rdi = ctx->r14; // the dance, as for the song's display a few calls later
++    recomp_call_guest(ctx, g->dance_song);
++    g_pause = (uint32_t)ctx->rax >= 200 ? 5 : 3;
++    recomp_call_guest(ctx, g->legend_place);
++    ctx->rsp = rsp;
++    ctx->rdi = kind, ctx->rsi = chosen, ctx->rdx = data;
++}
++void p3d_pause_menu_close(GuestContext *ctx) {
++    orig_p3d_pause_menu_close(ctx);
++    if (!g_pause) return;
++    g_pause = 0;
++    const uint64_t rsp = ctx->rsp, result = ctx->rax;
++    ctx->rsp = (rsp - 8) & ~15ull;
++    recomp_call_guest(ctx, game()->legend_place);
++    ctx->rsp = rsp, ctx->rax = result;
++}
++
 +// Boot, where the game creates its own background: the other title's too.
 +void p3d_hook_menu_background(GuestContext *ctx) {
 +    const int look = p3d_title_look();
@@ -15262,10 +15311,10 @@ index 0000000..f05d6c9
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_title.h b/pkg/runtime/games/p3d/p3d_title.h
 new file mode 100644
-index 0000000..b147984
+index 0000000..3fee809
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,36 @@
 +// One program for both games: whose menus and rules are used where (games/p3d/p3d_title.c).
 +#ifndef P3D_TITLE_H
 +#define P3D_TITLE_H
@@ -15279,6 +15328,11 @@ index 0000000..b147984
 +// set back to 0. p3d_title_menu_look is the menus' own throughout.
 +void p3d_title_set_look(int title);
 +int p3d_title_menu_look(void);
++// Where a pause menu is created and where its task ends: the one of a song, with what is opened from it, has
++// the look of the song.
++void p3d_title_pause_open(GuestContext *ctx);
++void p3d_pause_menu_close(GuestContext *ctx);
++void p3d_title_legend_load(GuestContext *ctx); // the button legend asks for its pictures
 +// Answer every question with this title (3 or 5), or only those about rules (songs, unlocks), until it is
 +// called again with what it returned. For the calling thread; 0 for the usual answers.
 +int p3d_title_as(int title);
