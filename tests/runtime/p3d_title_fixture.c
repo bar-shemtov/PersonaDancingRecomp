@@ -13,12 +13,14 @@ static Ps4Config config;
 static int own, ready, twins;
 static uint64_t called[8];
 static int calls, closed;
-static uint64_t started_with[2];
+static uint64_t started_with[2], legend_name;
 
 Ps4Config *ps4_config_get(void) { return &config; }
 // The other executable's functions, copied to this address.
 #define COPIED 0x1500000ull
 int p3d_graft_title(uint64_t address) { return address >= COPIED ? 8 - (strcmp(ps4_game->title_id, "CUSA12636") ? 5 : 3) : 0; }
+static int song, graft; // the title of the starting song
+int p3d_graft_ready(void) { return graft; }
 int p3d_other_game_ready(void) { return ready; }
 static uint32_t added; // a song of the other game
 int p3d_other_game_song(uint32_t song) { return song == added; }
@@ -26,6 +28,7 @@ void orig_p3d_main_menu_open(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_main_menu_task(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_main_menu_create(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_help_window_create(GuestContext *ctx) { (void)ctx, own++; }
+void orig_p3d_pause_menu_close(GuestContext *ctx) { (void)ctx, assert(p3d_title_look() == song); }
 
 static uint64_t ask(GuestContext *ctx, uint64_t from) {
     const uint64_t rsp = ctx->rsp;
@@ -51,6 +54,8 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
     // A task, and its data; the chosen menus' background may be closed.
     ctx->rax = address == game()->background && closed ? 0 : 0x4000;
     if (address == game()->background_create) closed = 0;
+    if (address == game()->load_sprites) legend_name = ctx->rdx;
+    if (address == game()->dance_song) assert(ctx->rdi == 44), ctx->rax = song == 5 ? 218 : 101;
 }
 
 static void check_game(const char *title, int number, uint64_t menus, uint64_t select, uint64_t songs,
@@ -106,6 +111,28 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     p3d_title_main_menu_return(ctx);
     assert(own == 1 && calls == 1 && called[0] == game()->menu_return);
     p3d_title_set_look(0), own = 4, calls = 0, ctx->rsp = 0x8008;
+    assert(p3d_title_look() == 8 - number);
+    // The pause menu of a song has the song's look until it has closed; another one the menus'.
+    const uint64_t returns = number == 5 ? 0x5fdd6 : 0x5cc96;
+    song = number, graft = 1, ctx->rsp = 0x8008;
+    MEM_U64(ctx->rsp) = 0x1234, p3d_title_pause_open(ctx);
+    assert(p3d_title_look() == 8 - number);
+    MEM_U64(ctx->rsp) = returns, graft = 0, p3d_title_pause_open(ctx); // a build of one game
+    assert(p3d_title_look() == 8 - number && !calls);
+    graft = 1, ctx->r14 = 44, ctx->rdi = 1, ctx->rsi = 2, ctx->rdx = 3;
+    p3d_title_pause_open(ctx);
+    assert(calls == 2 && called[0] == game()->dance_song && called[1] == game()->legend_place && ctx->rsp == 0x8008);
+    assert(ctx->rdi == 1 && ctx->rsi == 2 && ctx->rdx == 3);
+    assert(p3d_title_look() == number && ask(ctx, menus) == own_answer && p3d_title_menu_look() == 8 - number);
+    assert(ask(ctx, 0x71bd0 + social) != own_answer); // the results
+    p3d_pause_menu_close(ctx), song = 0;
+    assert(calls == 3 && called[2] == game()->legend_place && ctx->rsp == 0x8008);
+    // The button legend gets the pictures of the other look first, then its own as the game asks for them.
+    calls = 0, ctx->rsp = 0x8000, ctx->rdi = 0x5000, ctx->rsi = 0xf5, ctx->rdx = 0x100000, ctx->rcx = 0x200000;
+    p3d_title_legend_load(ctx);
+    assert(calls == 1 && called[0] == game()->load_sprites && ctx->rdx == 0x100000 && ctx->rcx == 0x200000);
+    assert(legend_name == 0x100000 + (number == 3 ? -0xbell : 0xbell) && ctx->rdi == 0x5000 && ctx->rsi == 0xf5);
+    calls = 0, ctx->rsp = 0x8008;
     assert(p3d_title_look() == 8 - number);
     // Everything about one title, and only its rules.
     assert(!p3d_title_as(8 - number));

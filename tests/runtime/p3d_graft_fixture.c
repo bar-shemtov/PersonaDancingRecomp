@@ -63,7 +63,7 @@ static void check(GuestContext *ctx, int title) {
     // Without the copy or the other game's files everything is the game's own.
     ready = 1, recomp_graft_base = 0;
     MEM_U32(DATA + SONG) = other_song;
-    assert(!run(ctx, p3d_song_load) && !run(ctx, p3d_song_draw_back) && !p3d_graft_song_title());
+    assert(!run(ctx, p3d_song_load) && !run(ctx, p3d_song_draw_back) && !p3d_graft_ready());
     assert(!run(ctx, p3d_message_load) && ctx->rax == (uint64_t)-1 && !p3d_graft_title(g->copied[SONG_LOAD]));
     p3d_graft_event(ctx, 8 - title);
     assert(!run(ctx, p3d_message_window) && MEM_U64(LISTS + 24) == mine[0].size);
@@ -71,7 +71,7 @@ static void check(GuestContext *ctx, int title) {
     recomp_graft_base = BASE, ready = 0;
     assert(!run(ctx, p3d_song_load));
     ready = 1;
-    assert(run(ctx, p3d_song_load) == g->copied[SONG_LOAD] && p3d_graft_song_title() == 8 - title);
+    assert(run(ctx, p3d_song_load) == g->copied[SONG_LOAD] && p3d_graft_ready());
     Original *const drawn[] = {p3d_song_combo_effect, p3d_song_combo_number, p3d_song_combo_word, p3d_song_draw_back,
                                p3d_song_draw_front};
     for (int i = 0; i < 5; i++) assert(run(ctx, drawn[i]) == g->copied[SONG_COMBO_EFFECT + i]);
