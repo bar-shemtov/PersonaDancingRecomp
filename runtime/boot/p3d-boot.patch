@@ -32178,14 +32178,15 @@ index c3b2677..bb270d7 100644
  }
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
 new file mode 100644
-index 0000000..7d21325
+index 0000000..c35d949
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,219 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (see ps4_frame_time.h).
 +#include "ps4_frame_time.h"
 +
++#include <math.h>
 +#include <stdint.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -32258,6 +32259,143 @@ index 0000000..7d21325
 +    g_dt_max = 0;
 +}
 +
++// --- The song's clocks above 60 Hz ----------------------------------------------------------------
++//
++// The game rounds both to 60 steps per second and moves them by whole steps to stay with the audio
++// (P3D 0x66280 for dancers, camera and stage, 0x1899a0 for the notes). At 120 Hz every position is then
++// shown for one to three frames. Above 60 Hz they run on the frames' own time here and follow the audio
++// slowly.
++
++typedef struct {
++    const char *name;
++    int running;
++    uint32_t frame;     // the game's frame counter at the last call
++    double time;        // what the game gets
++    double target;      // the last time asked for
++    double still;       // how long the target has not moved
++    double game;        // trace: the game's own value
++    unsigned count, uneven, game_uneven;
++} SongClock;
++
++static SongClock g_dance_clock = {.name = "dance"}, g_note_clock = {.name = "notes"};
++
++#define CLOCK_JUMP 0.1   // s: a seek or another song, not drift
++#define CLOCK_STILL 0.06 // s without movement: paused
++#define CLOCK_FOLLOW 0.03 // part of the distance to the audio closed in a frame
++
++// The frames' time on the display: dt is measured on the CPU and jitters, the display shows whole ticks.
++static double display_step(double dt, uint32_t hz) {
++    const double ticks = floor(dt * hz + 0.5);
++    return (ticks < 1 ? 1 : ticks) / hz;
++}
++
++static double song_clock_step(SongClock *c, double target, uint32_t frame, double step) {
++    const double off = target - c->time;
++    if (!c->running || frame - c->frame > 2 || off > CLOCK_JUMP || off < -CLOCK_JUMP) {
++        c->running = 1;
++        c->still = 0;
++        c->time = target;
++    } else {
++        c->still = target == c->target ? c->still + step : 0;
++        if (c->still < CLOCK_STILL) c->time += step + (off - step) * CLOCK_FOLLOW;
++    }
++    c->target = target;
++    c->frame = frame;
++    return c->time;
++}
++
++// target: the audio's time for this frame; game: what the game made of it. Returns the time to use.
++static float song_clock(GuestContext *ctx, SongClock *c, double target, float game) {
++    uint32_t hz = 60;
++#if PS4_GPU_BACKEND_SHADPS4
++    hz = ps4gpu_present_hz();
++#endif
++    if (hz <= 60) {
++        c->running = 0;
++        return game;
++    }
++    float dt;
++    uint32_t frame;
++    memcpy(&dt, ctx->mem_base + TIMING_GLOBAL + 8, 4);
++    memcpy(&frame, ctx->mem_base + TIMING_GLOBAL + 0xc, 4);
++    const double step = display_step(dt, hz), before = c->time, game_before = c->game;
++    const int going = c->running;
++    const double time = song_clock_step(c, target, frame, step);
++    c->game = game;
++    if (g_trace > 0 && going) {
++        // Uneven: the motion of this frame is a quarter of a tick or more off the time it is shown after.
++        const double limit = 0.25 / hz;
++        c->uneven += fabs(time - before - step) > limit;
++        c->game_uneven += fabs(game - game_before - step) > limit;
++        if (++c->count == hz) {
++            fprintf(stderr, "[frame-time] %s clock: %u frames, uneven %u (the game's own: %u), %.1f ms from the audio\n",
++                    c->name, c->count, c->uneven, c->game_uneven, (time - target) * 1e3);
++            c->count = c->uneven = c->game_uneven = 0;
++        }
++    }
++    return (float)time;
++}
++
++void orig_p3d_dance_clock(GuestContext *ctx);
++
++// 0x66280 (rdi: +0 f32 time, +8 i32 its 60 Hz step) -> xmm0: the time of dancers, camera and stage.
++void p3d_dance_clock(GuestContext *ctx) {
++    const uint64_t clock = ctx->rdi;
++    if (clock + 12 > ctx->mem_size) {
++        fprintf(stderr, "FATAL: [frame-time] dance clock outside guest memory (0x%llx)\n", (unsigned long long)clock);
++        abort();
++    }
++    float audio;
++    memcpy(&audio, ctx->mem_base + clock, 4);
++    orig_p3d_dance_clock(ctx);
++    const float game = ctx->xmm[0].f32[0];
++    // The game's value is up to one 60 Hz step after the audio's: stay in the middle.
++    const float time = song_clock(ctx, &g_dance_clock, (double)audio + 1.0 / 120, game);
++    if (time == game) return;
++    const int32_t step = (int32_t)(time * 60.0f);
++    ctx->xmm[0].f32[0] = time;
++    memcpy(ctx->mem_base + clock, &time, 4);
++    memcpy(ctx->mem_base + clock + 8, &step, 4);
++}
++
++// The scene update (P3D 0x63e50; r14 = the clock above: +0 the time, +4 the time from it to a second one)
++// rounds once more: it adds an offset (eax) in whole steps. Before 0x63edf xmm0 = the first time in steps,
++// before 0x63f0e the second.
++static double g_scene_steps;
++
++static double clock_field(GuestContext *ctx, uint64_t offset) {
++    float value;
++    if (ctx->r14 + 8 > ctx->mem_size) {
++        fprintf(stderr, "FATAL: [frame-time] scene clock outside guest memory (0x%llx)\n", (unsigned long long)ctx->r14);
++        abort();
++    }
++    memcpy(&value, ctx->mem_base + ctx->r14 + offset, 4);
++    return value;
++}
++
++void p3d_hook_scene_clock(GuestContext *ctx) {
++    g_scene_steps = -1;
++    if (!g_dance_clock.running) return;
++    g_scene_steps = clock_field(ctx, 0) * 60.0 + (int32_t)ctx->rax;
++    ctx->xmm[0].f32[0] = (float)g_scene_steps;
++}
++
++void p3d_hook_scene_clock_end(GuestContext *ctx) {
++    if (g_scene_steps >= 0) ctx->xmm[0].f32[0] = (float)(g_scene_steps + (int32_t)(clock_field(ctx, 4) * 60.0));
++}
++
++// Two keys one 60 Hz step apart are a camera cut: the game's times are whole steps, so it never shows a
++// picture between them. Hold the key before the cut. Dances have a key every second step or less often.
++// Before each `vdivss` of an animation track's key search: xmm0 = time since the key, xmm1 = to the next.
++void p3d_hook_key_cut(GuestContext *ctx) {
++    if (g_dance_clock.running && ctx->xmm[1].f32[0] < 1.25f / 60) ctx->xmm[0].f32[0] = 0;
++}
++
++// Before 0x189b1f `vmovss [rbx+0x228], xmm0`: the notes' time, with the player's timing setting in it.
++void p3d_hook_note_clock(GuestContext *ctx) {
++    ctx->xmm[0].f32[0] = song_clock(ctx, &g_note_clock, ctx->xmm[0].f32[0], ctx->xmm[0].f32[0]);
++}
++
 +void ps4_frame_rate_song_frame(void) {
 +#if PS4_GPU_BACKEND_SHADPS4
 +    ps4gpu_high_rate_frame();
@@ -32265,16 +32403,16 @@ index 0000000..7d21325
 +}
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h
 new file mode 100644
-index 0000000..33ad5d8
+index 0000000..973dc09
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,29 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (docs/decisions/0006-high-frame-rate.md).
 +//
 +// The game's main loop (CUSA12636 0x295a40) measures each frame with sceKernelGetProcessTime and
 +// stores dt in seconds at 0x983d50+8; its song clock, notes, judgement and dance motion follow the
-+// audio, but its menus and HUD tweens step once per frame. A frame-rate cap above 60 therefore
++// audio in steps of 1/60 s, and its menus and HUD tweens step once per frame. A frame-rate cap above 60 therefore
 +// applies only while a song is played: the gameplay hook calls ps4_frame_rate_song_frame() every
 +// frame of note input, and the GPU present clock runs at the cap for the next 250 ms.
 +#ifndef PS4_FRAME_TIME_H
@@ -32285,6 +32423,14 @@ index 0000000..33ad5d8
 +// Hook before `vmovss [r14+0x8], xmm0` in the main loop (xmm0 = the frame's dt): checks the guest
 +// state (fail closed) and, with PS4_FRAME_TIME_TRACE=1, logs frames and dt once per second.
 +void ps4_hook_p3d_frame_dt(GuestContext *ctx);
++
++// The song's clocks (replaces P3D 0x66280; before P3D 0x189b1f): above 60 Hz a continuous time in place
++// of the game's 60 steps per second. With PS4_FRAME_TIME_TRACE=1 logs how even both are.
++void p3d_dance_clock(GuestContext *ctx);
++void p3d_hook_scene_clock(GuestContext *ctx);
++void p3d_hook_scene_clock_end(GuestContext *ctx);
++void p3d_hook_note_clock(GuestContext *ctx);
++void p3d_hook_key_cut(GuestContext *ctx);  // animation keys of a camera cut: nothing between them
 +
 +// A frame of song play (note input active): a cap above 60 may apply now.
 +void ps4_frame_rate_song_frame(void);

@@ -14,13 +14,13 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 | Provenance | Value |
 | --- | --- |
 | Executable SHA-256 (profile) | `b3946a655dee4f8584c7621e038f667d85545bede4b1a825923ab4e5e4a684b4` |
-| Profile SHA-256 | `a447f9f32704da5b2e16c7d45594e8cc9323000f30c782235c48970a68acada5` |
-| Overlay patch SHA-256 | `3a6c674404b6d4241102f58564e8ad606844be97fff65a6177a8a438c8d87fcd` |
-| Hooks | 99 (81 instruction, 18 replace) |
+| Profile SHA-256 | `e8e7f48377260d54f8ce5c1fbc153be4f03c282484ae6c62a1ee7c71f8b59564` |
+| Overlay patch SHA-256 | `3ca1823d7bf5a710162be35746cbf6e1349d9993d9f2c4fd6d352d435e726c04` |
+| Hooks | 115 (96 instruction, 19 replace) |
 
 ## Contents
 
-- [Display and frame timing](#display-and-frame-timing) (2)
+- [Display and frame timing](#display-and-frame-timing) (18)
 - [Development control](#development-control) (3)
 - [Songs of the other game](#songs-of-the-other-game) (19)
 - [Main menu QUIT item](#main-menu-quit-item) (17)
@@ -33,12 +33,28 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 
 ## Display and frame timing
 
-Render size selection and the main loop's frame time.
+Render size selection, the main loop's frame time and the song clocks above 60 Hz.
 
 | Guest VA | Kind | Host function | Registers | Purpose (profile reason) |
 | --- | --- | --- | --- | --- |
-| `0x1d40fe` | instruction | [`ps4_hook_p3d_render_size`](../../runtime/boot/p3d-boot.patch#L36362)<br>`pkg/runtime/modules/libSceVideoOut/ps4_render_size.c:37` | — | render size: main init (0x1d4050) chose 1920x1080 or 3840x2160 and the 2D layout scale from sceKernelIsNeoMode; [display] renderHeight replaces them (pkg/runtime/modules/libSceVideoOut/ps4_render_size.h) |
-| `0x295e92` | instruction | [`ps4_hook_p3d_frame_dt`](../../runtime/boot/p3d-boot.patch#L32219)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:35` | — | frame time: the main loop (0x295a40) stores the frame's dt (sceKernelGetProcessTime delta / 1e6, xmm0) at 0x983d50+8; checks r14 = 0x983d50 (fail closed) and with PS4_FRAME_TIME_TRACE=1 logs frames and dt per second (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h) |
+| `0x63edf` | instruction | [`p3d_hook_scene_clock`](../../runtime/boot/p3d-boot.patch#L32376)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:192`<br>fixture: [frame_time_fixture.c:52](../../tests/runtime/frame_time_fixture.c#L52) | — | frame time: the scene update (0x63e50) rounds the dance time to 60 steps per second again; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x63f0e` | instruction | [`p3d_hook_scene_clock_end`](../../runtime/boot/p3d-boot.patch#L32383)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:199`<br>fixture: [frame_time_fixture.c:55](../../tests/runtime/frame_time_fixture.c#L55) | — | frame time: the scene update's second time, the same (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x66280` | replace | [`p3d_dance_clock`](../../runtime/boot/p3d-boot.patch#L32342)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:158`<br>fixture: [frame_time_fixture.c:43](../../tests/runtime/frame_time_fixture.c#L43) | — | frame time: the time of dancers, camera and stage, rounded to 60 steps per second; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x189b1f` | instruction | [`p3d_hook_note_clock`](../../runtime/boot/p3d-boot.patch#L32395)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:211` | — | frame time: the notes' time in the sequencer (0x1899a0), rounded to 60 steps per second; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x1d40fe` | instruction | [`ps4_hook_p3d_render_size`](../../runtime/boot/p3d-boot.patch#L36508)<br>`pkg/runtime/modules/libSceVideoOut/ps4_render_size.c:37` | — | render size: main init (0x1d4050) chose 1920x1080 or 3840x2160 and the 2D layout scale from sceKernelIsNeoMode; [display] renderHeight replaces them (pkg/runtime/modules/libSceVideoOut/ps4_render_size.h) |
+| `0x224b18` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x224c88` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x224d8e` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x224f01` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x22504e` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x2251c0` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x2252a0` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x225ceb` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x22672b` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x2268bb` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x226a7f` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x226c52` | instruction | [`p3d_hook_key_cut`](../../runtime/boot/p3d-boot.patch#L32390)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:206`<br>fixture: [frame_time_fixture.c:63](../../tests/runtime/frame_time_fixture.c#L63) | — | frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c) |
+| `0x295e92` | instruction | [`ps4_hook_p3d_frame_dt`](../../runtime/boot/p3d-boot.patch#L32220)<br>`pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c:36` | — | frame time: the main loop (0x295a40) stores the frame's dt (sceKernelGetProcessTime delta / 1e6, xmm0) at 0x983d50+8; checks r14 = 0x983d50 (fail closed) and with PS4_FRAME_TIME_TRACE=1 logs frames and dt per second (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h) |
 
 ## Development control
 
@@ -205,6 +221,9 @@ Pointer and touch input for shared menus, dialogs, screens and the bottom-right 
 | `0x50d39` | `ps4_hook_p3d_yesno_down` | Menus, windows and button legend |
 | `0x5be90` | `p3d_hook_dance_create` | Development control |
 | `0x5c020` | `ps4_hook_p3d_dance_scene` | Pad, song play and touch scratch |
+| `0x63edf` | `p3d_hook_scene_clock` | Display and frame timing |
+| `0x63f0e` | `p3d_hook_scene_clock_end` | Display and frame timing |
+| `0x66280` | `p3d_dance_clock` | Display and frame timing |
 | `0x71bc0` | `ps4_hook_p3d_result_update` | Menus, windows and button legend |
 | `0xc2830` | `p3d_saved_costume` | Songs of the other game |
 | `0xc3330` | `p3d_saved_hair` | Songs of the other game |
@@ -260,6 +279,7 @@ Pointer and touch input for shared menus, dialogs, screens and the bottom-right 
 | `0x1841aa` | `ps4_hook_p3d_custom_ok` | Menus, windows and button legend |
 | `0x1893b3` | `p3d_hook_telop_dancer` | Songs of the other game |
 | `0x1893eb` | `p3d_hook_telop_artist` | Songs of the other game |
+| `0x189b1f` | `p3d_hook_note_clock` | Display and frame timing |
 | `0x194424` | `ps4_hook_p3d_gameplay_input` | Pad, song play and touch scratch |
 | `0x1944cd` | `ps4_hook_p3d_scratch_option` | Pad, song play and touch scratch |
 | `0x1945dc` | `ps4_hook_p3d_replay_input` | Pad, song play and touch scratch |
@@ -295,4 +315,16 @@ Pointer and touch input for shared menus, dialogs, screens and the bottom-right 
 | `0x217196` | `ps4_hook_p3d_staffroll_skip` | Menus, windows and button legend |
 | `0x218cd4` | `ps4_hook_p3d_title_press` | Menus, windows and button legend |
 | `0x21da62` | `p3d_hook_boot_intro` | Boot sequence and development routes |
+| `0x224b18` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x224c88` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x224d8e` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x224f01` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x22504e` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x2251c0` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x2252a0` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x225ceb` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x22672b` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x2268bb` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x226a7f` | `p3d_hook_key_cut` | Display and frame timing |
+| `0x226c52` | `p3d_hook_key_cut` | Display and frame timing |
 | `0x295e92` | `ps4_hook_p3d_frame_dt` | Display and frame timing |

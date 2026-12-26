@@ -612,6 +612,103 @@
       "function": "p3d_hook_dance_create",
       "expect": "push rbp",
       "reason": "dev control: dance task create (rsi = parameter block 0x1e8); logs what is started (pkg/runtime/games/p3d/p3d_dev_start.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x66280",
+      "function": "p3d_dance_clock",
+      "expect": "vmovss xmm0, dword ptr [rdi]",
+      "reason": "frame time: the time of dancers, camera and stage, rounded to 60 steps per second; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x63edf",
+      "function": "p3d_hook_scene_clock",
+      "expect": "vdivss xmm1, xmm0, xmm2",
+      "reason": "frame time: the scene update (0x63e50) rounds the dance time to 60 steps per second again; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x63f0e",
+      "function": "p3d_hook_scene_clock_end",
+      "expect": "test rdi, rdi",
+      "reason": "frame time: the scene update's second time, the same (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x224b18",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x224c88",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x224d8e",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm1, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x224f01",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm1, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x22504e",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm1, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x2251c0",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x2252a0",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x225ceb",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x22672b",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x2268bb",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x226a7f",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x226c52",
+      "function": "p3d_hook_key_cut",
+      "expect": "vdivss xmm0, xmm0, xmm1",
+      "reason": "frame time: animation keys one 60 Hz step apart are a camera cut; no picture between them above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "address": "0x189b1f",
+      "function": "p3d_hook_note_clock",
+      "expect": "vmovss dword ptr [rbx+0x228], xmm0",
+      "reason": "frame time: the notes' time in the sequencer (0x1899a0), rounded to 60 steps per second; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
     }
   ]
 }
