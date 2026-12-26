@@ -50,6 +50,12 @@ GROUPS = (
      "Shows Persona 3's or Persona 5's menus in either game (pkg/runtime/games/p3d/p3d_title.c). Kind `entry` "
      "asks the translator for a function the program contains but never reaches.",
      lambda f, r: r.startswith("menu look:")),
+    ("Progress of each title",
+     "Keeps each title's totals and unlocks apart (pkg/runtime/games/p3d/p3d_records.c).",
+     lambda f, r: r.startswith("both titles' progress:")),
+    ("SOCIAL's protagonists",
+     "Shows the event's protagonist beside a choice (pkg/runtime/games/p3d/p3d_title_media.c).",
+     lambda f, r: r.startswith("SOCIAL:")),
     ("Main menu QUIT item",
      "A seventh main menu row drawn from crops of the game's own pictures and letters.",
      lambda f, r: f.startswith(("p3d_main_menu_", "p3d_hook_sprite_")) or (

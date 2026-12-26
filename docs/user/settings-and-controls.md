@@ -23,7 +23,7 @@ Mobile groups save imports and DLC under **Saves & DLC**.
 
 **CONFIG → PORT → System and saves → Menus** chooses whose menus you see, in either game: this game's, Persona 3's
 or Persona 5's. It applies when the game restarts. The main menu, song list, outfits, CONFIG, COLLECTION, TUTORIAL,
-SOCIAL, pause menu and results follow it. The title screen, message windows and the display during songs stay those
+SOCIAL, pause menu and results follow it, and so do the menus' music and clicks. The title screen, message windows and the display during songs stay those
 of the game you started. The QUIT row of the main menu is only in P3D with Persona 3's menus.
 
 SOCIAL brings that game's characters, conversations and rewards. Your save keeps the progress of the two SOCIALs
@@ -42,7 +42,7 @@ you care about its progress.
 | Open all songs | A switch. Your records stay as they are, and turning it off locks the songs again |
 | ALL NIGHT difficulty | A switch for the fourth difficulty of every song. The game also opens it once you have played the last song |
 | Unlock all partners | Cannot be undone in this save |
-| Unlock all outfits | Costumes, hair and accessories of the game you started. Cannot be undone in this save |
+| Unlock all outfits | Costumes, hair and accessories, of both games with the other game's folder. Cannot be undone in this save |
 | Unlock all events | Every SOCIAL event, marked as new |
 | Mark all events as seen | Finishes SOCIAL without its rewards. The CUSTOMIZE modifiers it gives are unlocked |
 | Start SOCIAL over | Locks every event. The game unlocks those you have earned again |
@@ -84,8 +84,10 @@ folder = "/path/to/CUSA12380"
 dlcFolder = "/path/to/P5D add-ons"
 ```
 
-The songs follow the game's own in the song list, all unlocked. The other game's dancers have all their
-costumes, wigs and accessories. The outfits you pick for them are saved for each dancer, apart from those
+The songs follow the game's own in the song list. Each game unlocks as if you played it alone: it starts with
+the same few songs and outfits, its songs open each other, and its conversations give its own outfits. The totals
+its conversations ask for, such as combos and ranks, count that game's songs only. The CUSTOMIZE modifiers
+are shared. To open everything at once, use [the Progress page](#unlocking-songs-outfits-and-social). The outfits you pick for them are saved for each dancer, apart from those
 of the game's own dancers. The DLC of both games is listed once: most of it is the same in both.
 
 The other folders are only read. Remove the lines to hide the songs again; the outfits and results stay in

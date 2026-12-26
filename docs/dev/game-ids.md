@@ -317,6 +317,9 @@ the number of flags 8 bytes later. `games/p3d/p3d_progress.c` uses all of this.
 
 - **Songs** have no flag. `1a9700` (P5D `1ac1f0`) asks for the records of up to four earlier songs. Table `64fb00` (P5D `653b10`):
   87 × `20` bytes of {song, flags (1 none, 2 always open, 8 add-on), ..., songs before it at `10`}.
+- **Counters** are `180` u32 at `7eace0` (P5D `7eed60`): `1a` most modifiers at once, `1b` and `1e` modifiers unlocked, `1c` combos added
+  up, `1d` perfects. The games use those up to `158`. The port keeps the other title's totals in `160` (combos), `161`
+  (perfects), `162` (modifiers), `163` (flags `163e` to `164a`), `164`–`165` (ranks, u16 each) and `166`–`17e` (outfits worn).
 - **SOCIAL events** are in one table per title, `20` bytes each, 8 for each character: P3 `63aea0`, P5 `63bfa0` in P3D;
   `63eeb0` and `63ffb0` in P5D. `0` is the flag "unlocked", `4` the flag "new"; an event is seen when it is unlocked and not
   new (`129ff0`). Three flags after the last event's belong to the character. `128790` tests the conditions.

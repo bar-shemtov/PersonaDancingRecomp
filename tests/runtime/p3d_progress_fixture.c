@@ -30,7 +30,8 @@ static void event(GuestContext *ctx, const Addresses *at, uint32_t i, uint32_t o
     MEM_U32(record + 4) = open + 0x100;
 }
 
-static void check_game(const char *title, uint32_t group, uint32_t partner_flags) {
+static void check_game(const char *title, uint32_t group) {
+    const uint32_t partner_flags = group == 1 ? 0x1658 : 0x17b8, other_partners = group == 1 ? 0x17b8 : 0x1658;
     static GuestContext context;
     GuestContext *ctx = &context;
     memset(ctx, 0, sizeof *ctx);
@@ -58,7 +59,12 @@ static void check_game(const char *title, uint32_t group, uint32_t partner_flags
     assert(set_flags(ctx) == 1 && g_progress.songs_open);
     assert(p3d_progress_song_open(ctx, 100 * group + 1));
     assert(!p3d_progress_song_open(ctx, 100 * group + 2) && !p3d_progress_song_open(ctx, 100 * group + 3));
+    // The other title's only with its files.
+    MEM_U32(at->song_rules + 2 * SONG_RULE_SIZE) = 100 * (3 - group) + 1;
     assert(!p3d_progress_song_open(ctx, 100 * (3 - group) + 1));
+    other_ready = 1;
+    assert(p3d_progress_song_open(ctx, 100 * (3 - group) + 1));
+    other_ready = 0;
     act(ctx, P3D_PROGRESS_SONGS);
     assert(!set_flags(ctx) && !p3d_progress_song_open(ctx, 100 * group + 1));
 
@@ -77,6 +83,12 @@ static void check_game(const char *title, uint32_t group, uint32_t partner_flags
     act(ctx, P3D_PROGRESS_PARTNERS);
     assert(set_flags(ctx) == 2 && flag(ctx, partner_flags + 8) && flag(ctx, partner_flags + 9));
     assert(g_progress.partners.have == 2 && g_progress.partners.all == 2);
+    MEM_U64(at->song_groups + 16 * (3 - group)) = RECORDS;
+    MEM_U32(at->song_groups + 16 * (3 - group) + 8) = 2;
+    other_ready = 1;
+    act(ctx, P3D_PROGRESS_PARTNERS);
+    assert(set_flags(ctx) == 4 && flag(ctx, other_partners + 8) && g_progress.partners.all == 4);
+    other_ready = 0;
 
     // Outfits: hair (category 3) 0 is this title's, 1 the other's, 2 for both, 3 unused, 4 an add-on.
     MEM_U64(at->items + 16 * 3) = ITEMS;
@@ -85,8 +97,12 @@ static void check_game(const char *title, uint32_t group, uint32_t partner_flags
     const uint32_t kinds[] = {0, 0, 0x20, 1, 4};
     for (int i = 0; i < 5; i++) MEM_U8(ITEMS + 0x3c * i) = titles[i], MEM_U32(ITEMS + 0x3c * i + 8) = kinds[i];
     act(ctx, P3D_PROGRESS_OUTFITS);
-    assert(set_flags(ctx) == 4 && flag(ctx, 0x300 + 0xf00) && flag(ctx, 0x300 + 0xf02));
+    assert(set_flags(ctx) == 6 && flag(ctx, 0x300 + 0xf00) && flag(ctx, 0x300 + 0xf02));
     assert(g_progress.outfits.have == 2 && g_progress.outfits.all == 2);
+    other_ready = 1;
+    act(ctx, P3D_PROGRESS_OUTFITS);
+    assert(set_flags(ctx) == 7 && flag(ctx, 0x300 + 0xf01) && g_progress.outfits.all == 3);
+    other_ready = 0;
 
     // SOCIAL: a character with events 0 and 7 (its last), one of them seen already.
     memset(ctx->mem_base + STORE, 0, FLAGS / 8);
@@ -114,8 +130,8 @@ static void check_game(const char *title, uint32_t group, uint32_t partner_flags
 }
 
 int main(void) {
-    check_game("CUSA12636", 1, 0x1658);
-    check_game("CUSA12380", 2, 0x17b8);
+    check_game("CUSA12636", 1);
+    check_game("CUSA12380", 2);
     puts("progress tools: ok");
     return 0;
 }

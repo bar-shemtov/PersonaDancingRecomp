@@ -11276,10 +11276,10 @@ index c04ba6e..218581b 100644
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
-index 0000000..01db9de
+index 0000000..38f9a90
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.c
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,353 @@
 +// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
 +// (docs/decisions/0011-game-integration-layer.md).
 +//
@@ -11299,6 +11299,7 @@ index 0000000..01db9de
 +
 +#include "ps4_config.h"
 +#include "ps4_game.h"
++#include "p3d_records.h"
 +#include "recomp_runtime.h"
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "ps4gpu.h"
@@ -11596,7 +11597,13 @@ index 0000000..01db9de
 +void p3d_flag_get(GuestContext *ctx) {
 +    int i = port_var(ctx, (uint32_t)ctx->rdi);
 +    if (i < 0) {
-+        orig_p3d_flag_get(ctx);
++        const int value = p3d_records_flag(ctx, (uint32_t)ctx->rdi, 0);
++        if (value < 0) {
++            orig_p3d_flag_get(ctx);
++            return;
++        }
++        ctx->rax = (uint64_t)value;
++        p3d_guest_return(ctx);
 +        return;
 +    }
 +    ctx->rax = g_observed[i] = setting_get(i) != 0;
@@ -11605,7 +11612,8 @@ index 0000000..01db9de
 +static void flag_store(GuestContext *ctx, int value, void (*orig)(GuestContext *)) {
 +    int i = port_var(ctx, (uint32_t)ctx->rdi);
 +    if (i < 0) {
-+        orig(ctx);
++        if (value && p3d_records_flag(ctx, (uint32_t)ctx->rdi, 1) >= 0) p3d_guest_return(ctx);
++        else orig(ctx);
 +        return;
 +    }
 +    setting_set(i, value);
@@ -12936,10 +12944,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..d45ab0a
+index 0000000..1917d67
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,459 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -12986,7 +12994,6 @@ index 0000000..d45ab0a
 +void orig_p3d_song_available(GuestContext *ctx);
 +void orig_p3d_song_addon(GuestContext *ctx);
 +void orig_p3d_song_title_part(GuestContext *ctx);
-+void orig_p3d_item_owned(GuestContext *ctx);
 +void orig_p3d_saved_costume(GuestContext *ctx);
 +void orig_p3d_saved_hair(GuestContext *ctx);
 +void orig_p3d_sprite_record(GuestContext *ctx);
@@ -12995,7 +13002,6 @@ index 0000000..d45ab0a
 +#define SONG_LANGUAGES 5
 +#define SONG_SIZE 0x38ULL
 +#define SONG_FLAGS 0x8ULL
-+#define SONG_ADDON 0x2u
 +#define OTHER_BASE_SONGS 25u         // on each disc; the later ones are DLC with their own checks
 +#define GROUP_ARCHIVE 0xf8u          // the groups the game uses for its own init archive (P3D 0x140a78)
 +#define GROUP_PICTURES 0xf5u
@@ -13052,7 +13058,6 @@ index 0000000..d45ab0a
 +#define ITEM_CATEGORIES 6u
 +#define ITEM_COSTUME 1u
 +#define ITEM_SIZE 0x3cULL
-+#define ITEM_TITLE 0x0ULL    // u8: 1 = P3, 2 = P5, 3 = both
 +#define ITEM_FLAGS 0x8ULL    // u32
 +#define ITEM_ADDON 0x10ULL   // u32: its add-on number with ITEM_IS_DLC
 +#define ITEM_UNUSED 0x1u
@@ -13142,7 +13147,6 @@ index 0000000..d45ab0a
 +        for (uint32_t n = 1; n <= OTHER_BASE_SONGS; n++) {
 +            const uint64_t flags = table + n * SONG_SIZE + SONG_FLAGS;
 +            if (!(MEM_U32(flags) & g_other->flag)) fail("song table entry of another game", flags);
-+            MEM_U32(flags) |= SONG_ADDON;
 +        }
 +    }
 +    g_songs_enabled = 1;
@@ -13218,7 +13222,7 @@ index 0000000..d45ab0a
 +    fprintf(stderr, "[other-game] %s: archives bound (%u, %u), %u songs added\n", g_other->title, media, data, OTHER_BASE_SONGS);
 +}
 +
-+static int other_base_song(uint32_t song) {
++int p3d_other_game_song(uint32_t song) {
 +    return g_songs_enabled && song > 100u * g_other->group && song <= 100u * g_other->group + OTHER_BASE_SONGS;
 +}
 +
@@ -13226,11 +13230,6 @@ index 0000000..d45ab0a
 +    const uint32_t song = (uint32_t)ctx->rdi;
 +    if (p3d_dev_song_hidden(song)) {
 +        ctx->rax = 0;
-+        p3d_guest_return(ctx);
-+        return;
-+    }
-+    if (other_base_song(song)) {
-+        ctx->rax = 1;
 +        p3d_guest_return(ctx);
 +        return;
 +    }
@@ -13296,7 +13295,7 @@ index 0000000..d45ab0a
 +}
 +
 +void p3d_song_addon(GuestContext *ctx) {
-+    if (!other_base_song((uint32_t)ctx->rdi)) {
++    if (!p3d_other_game_song((uint32_t)ctx->rdi)) {
 +        orig_p3d_song_addon(ctx);
 +        return;
 +    }
@@ -13306,7 +13305,7 @@ index 0000000..d45ab0a
 +
 +void p3d_song_title_part(GuestContext *ctx) {
 +    const uint32_t song = (uint32_t)ctx->rdi;
-+    if (!other_base_song(song) || !g_names) {
++    if (!p3d_other_game_song(song) || !g_names) {
 +        orig_p3d_song_title_part(ctx);
 +        return;
 +    }
@@ -13358,24 +13357,12 @@ index 0000000..d45ab0a
 +// has the names of its own dancers.
 +void p3d_hook_telop_dancer(GuestContext *ctx) {
 +    const uint32_t song = MEM_U32(ctx->r13 + 0x218);
-+    if (other_base_song(song)) telop_from_other_game(ctx);
++    if (p3d_other_game_song(song)) telop_from_other_game(ctx);
 +}
 +
 +// Before 0x1893eb `call 0x203a40`: the same for the artist.
 +void p3d_hook_telop_artist(GuestContext *ctx) {
-+    if (other_base_song(MEM_U32(ctx->r13 + 0x218))) telop_from_other_game(ctx);
-+}
-+
-+// 0xcf380 (edi = item) -> al.
-+void p3d_item_owned(GuestContext *ctx) {
-+    const uint64_t record = g_songs_enabled ? item_record(ctx, (uint32_t)ctx->rdi) : 0;
-+    if (!record || MEM_U8(record + ITEM_TITLE) != g_other->group ||
-+        (MEM_U32(record + ITEM_FLAGS) & (ITEM_UNUSED | ITEM_IS_DLC))) {
-+        orig_p3d_item_owned(ctx);
-+        return;
-+    }
-+    ctx->rax = 1;
-+    p3d_guest_return(ctx);
++    if (p3d_other_game_song(MEM_U32(ctx->r13 + 0x218))) telop_from_other_game(ctx);
 +}
 +
 +// The outfit lists (0xfe4f0 picks a random one, 0xfe950 builds the menu's) compare the character with the
@@ -13422,10 +13409,10 @@ index 0000000..d45ab0a
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.h b/pkg/runtime/games/p3d/p3d_other_game.h
 new file mode 100644
-index 0000000..b1f6573
+index 0000000..df626a3
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.h
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,35 @@
 +// P3D (CUSA12636 01.00) and P5D (CUSA12380 01.00): playing the other game's songs. Addresses are P3D's. The two discs are one code tree with the same
 +// tables; this mounts the other disc's archives and lets its songs into the game's own lists.
 +#pragma once
@@ -13434,6 +13421,8 @@ index 0000000..b1f6573
 +
 +// The other disc's archives are mounted: its songs, dancers and outfits can be loaded.
 +int p3d_other_game_ready(void);
++// It is one of the 25 on the other disc, and that is mounted.
++int p3d_other_game_song(uint32_t song);
 +
 +// Replacements (runtime/boot/p3d-cusa12636-hooks.json).
 +void p3d_mount_base_archives(GuestContext *ctx); // 0x20b830: binds ps4.cpk and data.cpk
@@ -13442,7 +13431,6 @@ index 0000000..b1f6573
 +void p3d_song_title_part(GuestContext *ctx);     // 0xc4d90 (edi = song) -> eax: its picture in the title sheet
 +void p3d_sprite_record(GuestContext *ctx);       // 0x458f0 (rdi = sheet, esi = part) -> rax
 +
-+void p3d_item_owned(GuestContext *ctx);          // 0xcf380 (edi = costume, hair, ...) -> al
 +void p3d_saved_costume(GuestContext *ctx);       // 0xc2830 (edi = character, esi = song) -> eax
 +void p3d_saved_hair(GuestContext *ctx);          // 0xc3330 (the same) -> eax
 +
@@ -13462,10 +13450,10 @@ index 0000000..b1f6573
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_progress.c b/pkg/runtime/games/p3d/p3d_progress.c
 new file mode 100644
-index 0000000..9a07931
+index 0000000..2c17106
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_progress.c
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,300 @@
 +// Progress tools (p3d_progress.h).
 +//
 +// The game keeps its progress in one store of flags (bit `id & 31` of word `id >> 5`), which is part of the
@@ -13508,7 +13496,6 @@ index 0000000..9a07931
 +typedef struct {
 +    const char *title_id;
 +    uint32_t group;          // its songs are 100 * group + n
-+    uint32_t partner_flags;  // + 8 * n
 +    uint64_t song_rules;     // SONG_COUNT of {song, flags, ...}
 +    uint64_t song_groups;    // [language][4 groups] of {u64 records, u32 count, u32}
 +    uint64_t items;          // [6 categories] of {u64 table, u32 count, u32}
@@ -13517,8 +13504,8 @@ index 0000000..9a07931
 +} Addresses;
 +
 +static const Addresses kGames[] = {
-+    {"CUSA12636", 1, 0x1658, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 0, 17 * EVENTS},
-+    {"CUSA12380", 2, 0x17b8, 0x653b10, 0x64af90, 0x59dc00, 0x63eeb0, 17 * EVENTS, 13 * EVENTS},
++    {"CUSA12636", 1, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 0, 17 * EVENTS},
++    {"CUSA12380", 2, 0x653b10, 0x64af90, 0x59dc00, 0x63eeb0, 17 * EVENTS, 13 * EVENTS},
 +};
 +// First number of each item category over all categories (0xc6ef0 adds the sizes at P3D 0x426a80), and the end.
 +static const uint32_t kItemStart[] = {0, 0, 0x1ea, 0xf00, 0xfe7, 0x10ed, 0x1241};
@@ -13566,21 +13553,28 @@ index 0000000..9a07931
 +    MEM_U32(word) = on ? MEM_U32(word) | bit : MEM_U32(word) & ~bit;
 +}
 +
++// Whether a title counts: with the other game's files both do.
++static int with_title(const Addresses *at, uint32_t group) { return group == at->group || p3d_other_game_ready(); }
++
 +// The next three walk over all flags of their kind. set: 1 sets them; the count is of those set after it.
 +static Count partners(GuestContext *ctx, const Addresses *at, int set) {
++    static const uint32_t kPartnerFlags[] = {0, 0x1658, 0x17b8}; // of Persona 3 and Persona 5, + 8 * song
 +    Count c = {0, 0};
-+    const uint64_t group = at->song_groups + 16 * at->group;
-+    const uint64_t table = MEM_U64(group);
-+    for (uint32_t n = 1; n < MEM_U32(group + 8); n++) {
-+        const uint64_t record = table + RECORD_SIZE * (uint64_t)n;
-+        if (MEM_U32(record + 8) & 6) continue; // finales and add-ons: all partners from the start
-+        // Bit 0 is "nobody".
-+        const int count = __builtin_popcount(MEM_U32(record + 0x30) & ~1u);
-+        for (int i = 0; i < count && i < 8; i++) {
-+            const uint32_t id = at->partner_flags + 8 * n + (uint32_t)i;
-+            if (set) flag_set(ctx, id, 1);
-+            c.have += flag(ctx, id);
-+            c.all++;
++    for (uint32_t title = 1; title <= 2; title++) {
++        if (!with_title(at, title)) continue;
++        const uint64_t group = at->song_groups + 16 * title;
++        const uint64_t table = MEM_U64(group);
++        for (uint32_t n = 1; n < MEM_U32(group + 8); n++) {
++            const uint64_t record = table + RECORD_SIZE * (uint64_t)n;
++            if (MEM_U32(record + 8) & 6) continue; // finales and add-ons: all partners from the start
++            // Bit 0 is "nobody".
++            const int count = __builtin_popcount(MEM_U32(record + 0x30) & ~1u);
++            for (int i = 0; i < count && i < 8; i++) {
++                const uint32_t id = kPartnerFlags[title] + 8 * n + (uint32_t)i;
++                if (set) flag_set(ctx, id, 1);
++                c.have += flag(ctx, id);
++                c.all++;
++            }
 +        }
 +    }
 +    return c;
@@ -13588,14 +13582,15 @@ index 0000000..9a07931
 +
 +static Count outfits(GuestContext *ctx, const Addresses *at, int set) {
 +    Count c = {0, 0};
++    const uint32_t titles = p3d_other_game_ready() ? 3 : at->group; // a bit for each
 +    for (uint32_t category = 1; category <= 5; category++) {
 +        const uint64_t table = MEM_U64(at->items + 16 * category);
 +        uint32_t count = MEM_U32(at->items + 16 * category + 8);
 +        if (count > kItemStart[category + 1] - kItemStart[category]) count = kItemStart[category + 1] - kItemStart[category];
 +        for (uint32_t i = 0; i < count; i++) {
 +            const uint64_t item = table + 0x3c * (uint64_t)i;
-+            // Unused numbers, add-ons (owned with the add-on) and outfits only the other title's dancers wear.
-+            if (MEM_U32(item + 8) & 5 || !(MEM_U8(item) & at->group)) continue;
++            // Unused numbers, add-ons (owned with the add-on) and outfits only a missing title's dancers wear.
++            if (MEM_U32(item + 8) & 5 || !(MEM_U8(item) & titles)) continue;
 +            const uint32_t id = FLAG_ITEMS + kItemStart[category] + i;
 +            if (set) flag_set(ctx, id, 1);
 +            c.have += flag(ctx, id);
@@ -13678,7 +13673,7 @@ index 0000000..9a07931
 +
 +int p3d_progress_song_open(GuestContext *ctx, uint32_t song) {
 +    const Addresses *at = addresses();
-+    if (song / 100 != at->group || !flag(ctx, FLAG_ALL_SONGS)) return 0;
++    if (!with_title(at, song / 100) || !flag(ctx, FLAG_ALL_SONGS)) return 0;
 +    for (uint32_t i = 0; i < SONG_COUNT; i++) {
 +        const uint64_t rule = at->song_rules + SONG_RULE_SIZE * (uint64_t)i;
 +        if (MEM_U32(rule) == song) return !(MEM_U32(rule + 4) & SONG_RULE_NONE);
@@ -13795,12 +13790,258 @@ index 0000000..a609049
 +int p3d_progress_song_open(GuestContext *ctx, uint32_t song);
 +
 +#endif
+diff --git a/pkg/runtime/games/p3d/p3d_records.c b/pkg/runtime/games/p3d/p3d_records.c
+new file mode 100644
+index 0000000..8e30e60
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_records.c
+@@ -0,0 +1,211 @@
++// Progress as if each title were played on its own (games/p3d/p3d_records.h).
++//
++// The rules of both titles are in both executables: which songs open which (P3D 0x64fb00), the partners, what
++// a SOCIAL event asks for and gives. Most of what they look at belongs to a song, a dancer or an item and is
++// kept apart by its number. A few totals are not, as each game expects only its own songs: the longest combos
++// added up, perfects, ranks, modifiers used and different outfits worn. For the other title's songs and
++// characters those are kept in a second set, in counters of the save that no game code uses.
++//
++// The second set is in use while the results of the other title's song are written and while a condition of
++// one of its characters is checked. Which modifiers are unlocked stays common: there is one CUSTOMIZE menu.
++#include "p3d_records.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_config_menu.h"
++#include "p3d_other_game.h"
++#include "p3d_title.h"
++#include "ps4_game.h"
++#include "ps4_p3d_menu_mouse.h"
++#include "recomp_runtime.h"
++
++void orig_p3d_result_task(GuestContext *ctx);
++void orig_p3d_social_condition(GuestContext *ctx);
++void orig_p3d_counter_get(GuestContext *ctx);
++void orig_p3d_counter_set(GuestContext *ctx);
++void orig_p3d_rank_add(GuestContext *ctx);
++void orig_p3d_rank_count(GuestContext *ctx);
++void orig_p3d_outfit_worn(GuestContext *ctx);
++void orig_p3d_outfits_worn(GuestContext *ctx);
++
++typedef struct {
++    const char *title_id;
++    int title;
++    uint64_t counters;       // u64 store, u32 count
++    uint64_t task_data;      // () -> the running task's data
++    uint64_t item_model, item_color; // (item) -> its two numbers
++    uint64_t characters[2];  // SOCIAL characters of Persona 3 and Persona 5, each list ends with 0
++} Game;
++
++static const Game kGames[] = {
++    {"CUSA12636", 3, 0x7eace0, 0x1f2b20, 0xc6460, 0xc6490, {0x44da30, 0x44da60}},
++    {"CUSA12380", 5, 0x7eed60, 0x1f5610, 0xc95a0, 0xc95d0, {0x451df0, 0x451e20}},
++};
++
++#define RESULT_SONG 0x190u // in the results screen's data
++
++// The game's totals that are kept twice.
++#define COUNTER_MODIFIERS 0x1au // most at once
++#define COUNTER_COMBOS 0x1cu
++#define COUNTER_PERFECTS 0x1du
++#define FLAG_FIRST 0x163eu      // modifiers used, long combo, ...
++#define FLAG_LAST 0x164au
++#define OUTFITS 50u
++
++// The second set: the counters 0x160 to 0x17e. The game has 0x180 of them and uses those to 0x158.
++#define COUNTERS 0x180u
++enum { SECOND_COMBOS = 0x160, SECOND_PERFECTS, SECOND_MODIFIERS, SECOND_FLAGS, SECOND_RANKS,
++       SECOND_OUTFITS = SECOND_RANKS + 2, SECOND_END = SECOND_OUTFITS + OUTFITS / 2 };
++
++static _Thread_local int t_second; // the second set is in use
++
++static const Game *game(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [records] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++static uint64_t counter(GuestContext *ctx, uint32_t number) {
++    const uint64_t store = MEM_U64(game()->counters);
++    if (!store || MEM_U32(game()->counters + 8) != COUNTERS || store + 4 * COUNTERS > ctx->mem_size) {
++        fprintf(stderr, "FATAL: [records] unexpected counters (0x%llx, %u)\n", (unsigned long long)store,
++                MEM_U32(game()->counters + 8));
++        abort();
++    }
++    return store + 4 * (uint64_t)number;
++}
++
++static uint32_t call(GuestContext *ctx, uint64_t function, uint32_t argument) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    ctx->rdi = argument;
++    recomp_call_guest(ctx, function);
++    ctx->rsp = rsp;
++    return (uint32_t)ctx->rax;
++}
++
++static int title_of(uint32_t number) { return number / 100 == 1 ? 3 : number / 100 == 2 ? 5 : 0; }
++
++void p3d_result_task(GuestContext *ctx) {
++    ps4_hook_p3d_result_update(ctx); // a click continues; one hook for each address
++    int title = 0;
++    if (p3d_other_game_ready()) {
++        const uint64_t rsp = ctx->rsp, rdi = ctx->rdi;
++        ctx->rsp = (rsp - 8) & ~15ULL;
++        recomp_call_guest(ctx, game()->task_data);
++        ctx->rsp = rsp;
++        ctx->rdi = rdi;
++        if (ctx->rax) title = title_of(MEM_U32(ctx->rax + RESULT_SONG));
++    }
++    const int second = t_second, rules = p3d_title_rules(title);
++    t_second = title && title != game()->title;
++    orig_p3d_result_task(ctx);
++    t_second = second;
++    p3d_title_rules(rules);
++}
++
++void p3d_social_condition(GuestContext *ctx) {
++    const int title = p3d_other_game_ready() ? title_of((uint32_t)ctx->rdi) : 0;
++    if (!title) {
++        orig_p3d_social_condition(ctx);
++        return;
++    }
++    const int second = t_second, before = p3d_title_as(title);
++    t_second = title != game()->title;
++    orig_p3d_social_condition(ctx);
++    t_second = second;
++    p3d_title_as(before);
++}
++
++static void second_counter(GuestContext *ctx) {
++    if (!t_second) return;
++    const uint32_t number = (uint32_t)ctx->rdi;
++    if (number == COUNTER_COMBOS) ctx->rdi = SECOND_COMBOS;
++    else if (number == COUNTER_PERFECTS) ctx->rdi = SECOND_PERFECTS;
++    else if (number == COUNTER_MODIFIERS) ctx->rdi = SECOND_MODIFIERS;
++}
++void p3d_counter_get(GuestContext *ctx) {
++    second_counter(ctx);
++    orig_p3d_counter_get(ctx);
++}
++void p3d_counter_set(GuestContext *ctx) {
++    second_counter(ctx);
++    orig_p3d_counter_set(ctx);
++}
++
++int p3d_records_flag(GuestContext *ctx, uint32_t flag, int set) {
++    if (!t_second || flag < FLAG_FIRST || flag > FLAG_LAST) return -1;
++    const uint64_t flags = counter(ctx, SECOND_FLAGS);
++    const uint32_t bit = 1u << (flag - FLAG_FIRST);
++    if (set) MEM_U32(flags) |= bit;
++    return (MEM_U32(flags) & bit) != 0;
++}
++
++// Ranks 2 to 4 are counted, a u16 each; 0 for the others.
++static uint64_t second_rank(GuestContext *ctx) {
++    const uint32_t rank = (uint32_t)ctx->rdi;
++    return rank >= 2 && rank <= 4 ? counter(ctx, SECOND_RANKS) + 2 * (rank - 2) : 0;
++}
++void p3d_rank_add(GuestContext *ctx) {
++    if (!t_second) {
++        orig_p3d_rank_add(ctx);
++        return;
++    }
++    const uint64_t rank = second_rank(ctx);
++    if (rank && MEM_U16(rank) != 0xffff) MEM_U16(rank)++;
++    p3d_guest_return(ctx);
++}
++void p3d_rank_count(GuestContext *ctx) {
++    if (!t_second) {
++        orig_p3d_rank_count(ctx);
++        return;
++    }
++    const uint64_t rank = second_rank(ctx);
++    ctx->rax = rank ? MEM_U16(rank) : 0;
++    p3d_guest_return(ctx);
++}
++
++// The game's list: 50 of model << 8 | color, 0 for a free place.
++void p3d_outfit_worn(GuestContext *ctx) {
++    if (!t_second) {
++        orig_p3d_outfit_worn(ctx);
++        return;
++    }
++    const uint32_t item = (uint32_t)ctx->rdi;
++    const uint32_t model = call(ctx, game()->item_model, item) & 0xff;
++    const uint16_t outfit = (uint16_t)(model << 8 | (call(ctx, game()->item_color, item) & 0xff));
++    const uint64_t list = counter(ctx, SECOND_OUTFITS);
++    for (uint32_t i = 0; outfit && i < OUTFITS; i++) {
++        if (MEM_U16(list + 2 * i) == outfit) break;
++        if (MEM_U16(list + 2 * i)) continue;
++        MEM_U16(list + 2 * i) = outfit;
++        break;
++    }
++    p3d_guest_return(ctx);
++}
++void p3d_outfits_worn(GuestContext *ctx) {
++    if (!t_second) {
++        orig_p3d_outfits_worn(ctx);
++        return;
++    }
++    const uint64_t list = counter(ctx, SECOND_OUTFITS);
++    uint32_t worn = 0;
++    for (uint32_t i = 0; i < OUTFITS; i++) worn += MEM_U16(list + 2 * i) != 0;
++    ctx->rax = worn;
++    p3d_guest_return(ctx);
++}
++
++// The game walks the list of the menus' title until its 0. With the other game's files the other list follows.
++void p3d_hook_new_events(GuestContext *ctx) {
++    if (!p3d_other_game_ready()) return;
++    const Game *g = game();
++    const uint64_t other = g->characters[ctx->rcx == g->characters[0]];
++    uint32_t length = 0;
++    while (MEM_U32(ctx->rcx + 4 * (uint64_t)length)) length++;
++    if ((uint32_t)ctx->rdx < length) return;
++    ctx->rcx = other;
++    ctx->rdx = (uint32_t)ctx->rdx - length;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_records.h b/pkg/runtime/games/p3d/p3d_records.h
+new file mode 100644
+index 0000000..270c836
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_records.h
+@@ -0,0 +1,23 @@
++// Each title's own records for its SOCIAL, and its own unlocks (p3d_records.c).
++#ifndef P3D_RECORDS_H
++#define P3D_RECORDS_H
++
++#include "recomp_context.h"
++
++// Replacements. Addresses are P3D's; P5D has the same functions elsewhere.
++void p3d_result_task(GuestContext *ctx);      // 0x71bc0: the results screen; writes the records of a song
++void p3d_social_condition(GuestContext *ctx); // 0x128790 (edi = character, esi = event, edx) -> al: may it open
++void p3d_counter_get(GuestContext *ctx);      // 0x1fa360 (edi = number) -> eax
++void p3d_counter_set(GuestContext *ctx);      // 0x1fa3d0 (edi = number, esi = value)
++void p3d_rank_add(GuestContext *ctx);         // 0xc5630 (edi = rank)
++void p3d_rank_count(GuestContext *ctx);       // 0xc5670 (edi = rank) -> ax
++void p3d_outfit_worn(GuestContext *ctx);      // 0xc4b00 (edi = item)
++void p3d_outfits_worn(GuestContext *ctx);     // 0xc4b90 -> eax: how many different ones
++// Before 0x1c3ed7 (rcx = a title's SOCIAL characters, rdx = which): the check for new events after a song.
++void p3d_hook_new_events(GuestContext *ctx);
++
++// For the replaced flag functions (p3d_config_menu.c): sets (set = 1) or reads a flag that is kept for each
++// title while the second set is in use; its value, or -1 for the game's own flag.
++int p3d_records_flag(GuestContext *ctx, uint32_t flag, int set);
++
++#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..5383070
+index 0000000..f5af1fe
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,239 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -13866,8 +14107,16 @@ index 0000000..5383070
 +    RANGE(c, 0x1c33b0, 0x1c3d40), /* song list: which songs, in which order */ \
 +}
 +
-+#define REWARDS_SIZE 0x2c0u
-+#define CONDITIONS_SIZE 0x1860u
++// Calls about one character or song, whose number tells the title: from, to and the register it is in.
++enum { REGISTER_RAX, REGISTER_RBX, REGISTER_RSI, REGISTER_R15 };
++typedef struct { Range at; int in; } Subject;
++#define SUBJECTS 4
++#define SUBJECT_CALLS(a, c) { \
++    {RANGE(a, 0x127d00, 0x127fc0), REGISTER_RAX}, /* what a SOCIAL event gives (100 * title) */ \
++    {RANGE(c, 0x1a0080, 0x1a00c0), REGISTER_R15}, /* may 111, 210 and 211 be a partner */ \
++    {RANGE(c, 0x1a0210, 0x1a0260), REGISTER_RSI}, /* the same, another question */ \
++    {RANGE(c, 0x1c3455, 0x1c3478), REGISTER_RBX}, /* song list: a song that is no add-on */ \
++}
 +
 +typedef struct {
 +    const char *title_id;
@@ -13876,16 +14125,15 @@ index 0000000..5383070
 +    uint64_t menu_open, menu_task, menu_return, help_create;
 +    uint64_t background_create; // () -> the task of the other title's menu background and screen wipe
 +    uint64_t own_background, own_background_hide; // () -> the running title's, or 0; (task)
-+    uint64_t rewards;    // commuRewardTable.c; it asks with eax = 100 * the character's title
-+    uint64_t conditions; // of commuTable.c; it asks with r12d = the character
 +    Range look[RANGES], rules[RULES];
++    Subject subjects[SUBJECTS];
 +} TitleGame;
 +
 +static const TitleGame kGames[] = {
-+    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x14f0a0, 0x14f4b0, 0x127d00, 0x128790, LOOK_RANGES(0, 0, 0),
-+     RULE_RANGES(0, 0, 0)},
-+    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x154dc0, 0x154d80, 0x12ae40, 0x12b8d0,
-+     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0)},
++    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x14f0a0, 0x14f4b0, LOOK_RANGES(0, 0, 0),
++     RULE_RANGES(0, 0, 0), SUBJECT_CALLS(0, 0)},
++    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x154dc0, 0x154d80,
++     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0), SUBJECT_CALLS(0x3140, 0x2af0)},
 +};
 +
 +static const TitleGame *game(void) {
@@ -13906,8 +14154,19 @@ index 0000000..5383070
 +// The stage behind the other title's main menu is on its own disc only.
 +int p3d_title_look(void) { return p3d_other_game_ready() ? chosen_look() : game()->title; }
 +
-+// While the next main menu dancer is picked: the title of the cast to pick from, or 0.
-+static _Thread_local int t_cast;
++// Set for a while: the title everything is about, and the one whose rules apply. 0: not set.
++static _Thread_local int t_title, t_rules;
++
++int p3d_title_as(int title) {
++    const int before = t_title;
++    t_title = title;
++    return before;
++}
++int p3d_title_rules(int title) {
++    const int before = t_rules;
++    t_rules = title;
++    return before;
++}
 +
 +static int in_ranges(const Range *ranges, int count, uint64_t at) {
 +    for (int i = 0; i < count && ranges[i].to; i++)
@@ -13917,18 +14176,31 @@ index 0000000..5383070
 +
 +static int other_look(void) { return p3d_title_look() != game()->title; }
 +
++// The title of the song or character a call is about, or 0.
++static int subject(const GuestContext *ctx, const TitleGame *g, uint64_t from) {
++    for (int i = 0; i < SUBJECTS; i++) {
++        const Subject *s = &g->subjects[i];
++        if (from < s->at.from || from >= s->at.to) continue;
++        const uint64_t in[] = {ctx->rax, ctx->rbx, ctx->rsi, ctx->r15};
++        const uint32_t number = (uint32_t)in[s->in];
++        // The list adds the other title's add-on songs itself.
++        if (s->in == REGISTER_RBX && !p3d_other_game_song(number)) return 0;
++        return number >= 200 ? 5 : 3;
++    }
++    return 0;
++}
++
 +void p3d_title(GuestContext *ctx) {
 +    const TitleGame *g = game();
 +    int title = g->title;
-+    if (t_cast) {
-+        title = t_cast;
-+    } else if (other_look()) {
++    if (t_title) {
++        title = t_title;
++    } else if (p3d_other_game_ready()) {
 +        const uint64_t from = MEM_U64(ctx->rsp);
-+        // A SOCIAL event's rewards and conditions belong to a character, whose number tells the title.
-+        const uint32_t character = from >= g->rewards && from < g->rewards + REWARDS_SIZE ? (uint32_t)ctx->rax
-+                                 : from >= g->conditions && from < g->conditions + CONDITIONS_SIZE ? (uint32_t)ctx->r12 : 0;
-+        if (character) title = character >= 200 ? 5 : 3;
-+        else if (in_ranges(g->look, RANGES, from) && !in_ranges(g->rules, RULES, from)) title = p3d_title_look();
++        const int about = subject(ctx, g, from);
++        if (about) title = about;
++        else if (in_ranges(g->rules, RULES, from)) title = t_rules ? t_rules : title;
++        else if (in_ranges(g->look, RANGES, from)) title = p3d_title_look();
 +    }
 +    ctx->rax = title == 5;
 +    p3d_guest_return(ctx);
@@ -13985,7 +14257,7 @@ index 0000000..5383070
 +    const int cast = from > 200 ? 3 : from > 100 ? 5 : p3d_title_look();
 +    const uint32_t friend_of = from > 200 ? from - 100 : from > 100 ? from + 100 : 0;
 +    const uint64_t rsp = ctx->rsp;
-+    t_cast = cast;
++    const int before = p3d_title_as(cast);
 +    for (int tries = 0; tries < 8; tries++) {
 +        ctx->rsp = rsp;
 +        ctx->rdi = friend_of, ctx->rsi = step;
@@ -13994,7 +14266,7 @@ index 0000000..5383070
 +        if ((uint32_t)ctx->rax != TWINS || p3d_title_look() == 5) break;
 +        ctx->rax = PROTAGONIST_P5;
 +    }
-+    t_cast = 0;
++    p3d_title_as(before);
 +}
 +void p3d_help_window_create(GuestContext *ctx) {
 +    if (other_look()) instead(ctx, game()->help_create);
@@ -14011,10 +14283,10 @@ index 0000000..5383070
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_title.h b/pkg/runtime/games/p3d/p3d_title.h
 new file mode 100644
-index 0000000..42f1e76
+index 0000000..0a457e2
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,27 @@
 +// One program for both games: whose menus and rules are used where (games/p3d/p3d_title.c).
 +#ifndef P3D_TITLE_H
 +#define P3D_TITLE_H
@@ -14024,6 +14296,10 @@ index 0000000..42f1e76
 +// Whose menus this run shows: 3 or 5 ([display] menuLook; the running game's own without it
 +// or without the other game's files).
 +int p3d_title_look(void);
++// Answer every question with this title (3 or 5), or only those about rules (songs, unlocks), until it is
++// called again with what it returned. For the calling thread; 0 for the usual answers.
++int p3d_title_as(int title);
++int p3d_title_rules(int title);
 +// Called as a function is entered: the title screen leaves its own background running for the menu it expects;
 +// this hides it for the other title's menus.
 +void p3d_title_hide_background(GuestContext *ctx);
@@ -14036,6 +14312,217 @@ index 0000000..42f1e76
 +void p3d_menu_next_dancer(GuestContext *ctx);      // 0x140d50 (edi = dancer, esi = step) -> the next one
 +void p3d_help_window_create(GuestContext *ctx);    // 0x13e1b0 -> its private data
 +void p3d_hook_menu_background(GuestContext *ctx);  // before 0x20f2f2
++
++#endif
+diff --git a/pkg/runtime/games/p3d/p3d_title_media.c b/pkg/runtime/games/p3d/p3d_title_media.c
+new file mode 100644
+index 0000000..eb03cab
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_title_media.c
+@@ -0,0 +1,182 @@
++// The menus' music and sounds follow the chosen menus, and SOCIAL's choices show the protagonist of their title
++// (games/p3d/p3d_title_media.h).
++//
++// - The menu music is one sheet for each title ("sound/bgm/p3d_bgm.acb", "p5d_bgm.acb") with the same numbers,
++//   so the other title's file is loaded in place of the game's own.
++// - The common sounds are too, but only their first group (10000 to 10037, the menus' clicks) has the same
++//   numbers; the rest belongs to the songs' dancers. The other title's sheet is loaded as a second player.
++// - The message windows were compiled for one title. The picture beside a choice is built from the same parts
++//   in both, so only the sheet, the numbers of two parts and the place of the eyes are changed.
++#include "p3d_title_media.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++
++#include "p3d_other_game.h"
++#include "p3d_title.h"
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++
++#define GROUP_ARCHIVE 0xf8u // as in p3d_other_game.c
++#define GROUP_PICTURES 0xf5u
++
++typedef struct {
++    const char *title_id;
++    int title;
++    // Sound.
++    uint64_t own_sounds;                       // the common sounds' player
++    uint64_t sheet_load, player_create, player_range, player_destroy, player_ready;
++    uint64_t flag;                             // (id) -> al
++    // Pictures.
++    uint64_t resource_file, resource_member, resource_find, resource_list;
++    const char *archive, *archive_name, *hero_name; // the other title's
++    uint32_t hero_member;
++    int light_part, eyes_part;                 // its numbers minus the game's own
++    float eyes_x, eyes_y;                      // the same for the eyes' place
++} Game;
++
++static const Game kGames[] = {
++    {"CUSA12636", 3, 0x7e94c0, 0x1f4670, 0x1f4ab0, 0x1f4ca0, 0x1f4c20, 0x1f4e30, 0x1fa1d0,
++     0x203a40, 0x203b00, 0x203d70, 0xd8a20,
++     "app_user/message_window/message_win_p5.bin", "OTHER_HERO_ARC", "OTHER_HERO", 2, 10, 9, -3, 36},
++    {"CUSA12380", 5, 0x7ed540, 0x1f7160, 0x1f75a0, 0x1f7790, 0x1f7710, 0x1f7920, 0x1fccc0,
++     0x206530, 0x2065f0, 0x206860, 0xdbb60,
++     "app_user/message_window/message_win_p3.bin", "OTHER_HERO_ARC", "OTHER_HERO", 1, -10, -9, 3, -36},
++};
++
++#define FLAG_JAPANESE 0x19feu // voices
++#define MENU_SOUNDS 1u        // group of the common sounds
++#define SOUND_PLAYER "MENU_COMSE"
++enum { NAME_PLAYER = 0, NAME_SOUNDS = 0x20, NAME_ARCHIVE = 0x60, NAME_ARCHIVE_PATH = 0x80, NAME_HERO = 0xc0,
++       NAME_MUSIC = 0x100, NAME_MUSIC_STREAM = 0x140 };
++
++static uint64_t g_names;  // guest page
++static uint64_t g_sounds; // the second player, or 0
++static int g_event_title; // of the event that runs: 3 or 5, 0 before the first
++static int g_hero_requested;
++static _Thread_local int t_other_hero; // the other title's protagonist is being drawn
++
++static const Game *game(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [title-media] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++static uint64_t name(GuestContext *ctx, uint32_t at, const char *text) {
++    if (!g_names) {
++        g_names = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d title media names");
++        if (!g_names || g_names + 4096 > ctx->mem_size) {
++            fprintf(stderr, "FATAL: [title-media] no guest memory for names (0x%llx)\n", (unsigned long long)g_names);
++            abort();
++        }
++    }
++    strcpy((char *)(ctx->mem_base + g_names + at), text);
++    return g_names + at;
++}
++
++// Calls a function of the game from a hook; the arguments are set, the stack is the caller's.
++static uint64_t call(GuestContext *ctx, uint64_t function) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    recomp_call_guest(ctx, function);
++    ctx->rsp = rsp;
++    return ctx->rax;
++}
++
++static int other_look(void) { return p3d_title_look() != game()->title; }
++
++void p3d_hook_menu_music(GuestContext *ctx) {
++    if (!other_look()) return;
++    const uint64_t paths[] = {ctx->rdi, ctx->rsi};
++    for (int i = 0; i < 2; i++) {
++        char *path = (char *)(ctx->mem_base + paths[i]);
++        char *title = strstr(path, "/bgm/p");
++        if (!title || title[6] != '0' + game()->title) {
++            fprintf(stderr, "FATAL: [title-media] unexpected menu music '%s'\n", path);
++            abort();
++        }
++    }
++    char path[2][0x40];
++    for (int i = 0; i < 2; i++) {
++        snprintf(path[i], sizeof path[i], "%s", (const char *)(ctx->mem_base + paths[i]));
++        strstr(path[i], "/bgm/p")[6] = (char)('0' + p3d_title_look());
++    }
++    ctx->rdi = name(ctx, NAME_MUSIC, path[0]);
++    ctx->rsi = name(ctx, NAME_MUSIC_STREAM, path[1]);
++    fprintf(stderr, "[title] menu music: %s\n", path[0]);
++}
++
++void p3d_hook_menu_sounds(GuestContext *ctx) {
++    const Game *g = game();
++    if (g_sounds) { // the voices' language was changed, everything is loaded again
++        ctx->rdi = g_sounds;
++        g_sounds = 0;
++        call(ctx, g->player_destroy);
++    }
++    if (!other_look()) return;
++    ctx->rdi = FLAG_JAPANESE;
++    char path[0x40];
++    snprintf(path, sizeof path, "sound%s/comse/p%dd_comse.acb", call(ctx, g->flag) & 0xff ? "_JP" : "", p3d_title_look());
++    ctx->rdi = name(ctx, NAME_SOUNDS, path), ctx->rsi = 0;
++    const uint64_t sheet = call(ctx, g->sheet_load);
++    // As the game does for its own, under another name.
++    ctx->rdi = name(ctx, NAME_PLAYER, SOUND_PLAYER), ctx->rsi = 0, ctx->rdx = 0x10002, ctx->rcx = sheet;
++    g_sounds = call(ctx, g->player_create);
++    ctx->rdi = g_sounds, ctx->rsi = 0x2710, ctx->rdx = 0x2710, ctx->rcx = 0x1d4bf;
++    call(ctx, g->player_range);
++}
++
++void p3d_hook_menu_sound_play(GuestContext *ctx) {
++    if (!g_sounds || (uint32_t)ctx->rbx != MENU_SOUNDS) return;
++    const uint64_t rdi = ctx->rdi;
++    ctx->rdi = g_sounds;
++    if (call(ctx, game()->player_ready) & 0xff) ctx->rdi = g_names + NAME_PLAYER;
++    else ctx->rdi = rdi;
++}
++
++void p3d_hook_protagonists(GuestContext *ctx) {
++    if (!p3d_other_game_ready()) return;
++    const Game *g = game();
++    const uint64_t list = g->title == 3 ? ctx->r15 : ctx->rbx;
++    const uint64_t archive = name(ctx, NAME_ARCHIVE, g->archive_name);
++    ctx->rdi = list, ctx->rsi = GROUP_ARCHIVE, ctx->rdx = archive;
++    ctx->rcx = name(ctx, NAME_ARCHIVE_PATH, g->archive), ctx->r8 = 0;
++    call(ctx, g->resource_file);
++    ctx->rdi = list, ctx->rsi = GROUP_PICTURES, ctx->rdx = name(ctx, NAME_HERO, g->hero_name);
++    ctx->rcx = archive, ctx->r8 = g->hero_member, ctx->r9 = 0;
++    call(ctx, g->resource_member);
++    g_hero_requested = 1;
++}
++
++// The event's number: 1xx for Persona 3 and 2xx for Persona 5, and the part of it in the upper half.
++void p3d_hook_event_script(GuestContext *ctx) {
++    const uint32_t event = MEM_U16(ctx->r15 + 8);
++    g_event_title = event / 100 == 1 ? 3 : event / 100 == 2 ? 5 : 0;
++}
++
++void p3d_hook_protagonist(GuestContext *ctx) {
++    const Game *g = game();
++    t_other_hero = 0;
++    if (!g_hero_requested || !g_event_title || g_event_title == g->title) return;
++    const uint64_t own = ctx->rax;
++    call(ctx, g->resource_list);
++    ctx->rdi = ctx->rax, ctx->rsi = g_names + NAME_HERO;
++    const uint64_t other = call(ctx, g->resource_find);
++    t_other_hero = other != 0;
++    ctx->rax = other ? other : own;
++}
++
++void p3d_hook_protagonist_eyes(GuestContext *ctx) {
++    if (!t_other_hero) return;
++    const Game *g = game();
++    ctx->rsi = (uint32_t)((int32_t)ctx->rsi + g->eyes_part);
++    ctx->xmm[0].f32[0] += g->eyes_x;
++    ctx->xmm[1].f32[0] += g->eyes_y;
++}
++
++void p3d_hook_protagonist_light(GuestContext *ctx) {
++    if (t_other_hero) ctx->rsi = (uint32_t)((int32_t)ctx->rsi + game()->light_part);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_title_media.h b/pkg/runtime/games/p3d/p3d_title_media.h
+new file mode 100644
+index 0000000..60a679b
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_title_media.h
+@@ -0,0 +1,17 @@
++// The menus' music and sounds and SOCIAL's protagonist in the right title (p3d_title_media.c).
++#ifndef P3D_TITLE_MEDIA_H
++#define P3D_TITLE_MEDIA_H
++
++#include "recomp_context.h"
++
++// Instruction hooks. Addresses are P3D's; P5D has the same code elsewhere.
++void p3d_hook_menu_music(GuestContext *ctx);       // 0x1cd41a: rdi, rsi = files of the menu music, being loaded
++void p3d_hook_menu_sounds(GuestContext *ctx);      // 0x1cd511: the common sounds were loaded
++void p3d_hook_menu_sound_play(GuestContext *ctx);  // 0x1f6283: ebx = their group, rdi = the player's name
++void p3d_hook_protagonists(GuestContext *ctx);     // 0x48d96: the message windows' pictures are being requested
++void p3d_hook_event_script(GuestContext *ctx);     // 0x20d27c: [r15 + 8] = the event being loaded
++void p3d_hook_protagonist(GuestContext *ctx);      // 0x4c78a: rax = the picture of who chooses
++void p3d_hook_protagonist_eyes(GuestContext *ctx); // 0x4cba1: esi = part, xmm0 and xmm1 = place
++void p3d_hook_protagonist_light(GuestContext *ctx); // 0x4ccae, 0x4ccbe, 0x4cd8f: esi = part
 +
 +#endif
 diff --git a/pkg/runtime/kernel/aio/ps4_aio.c b/pkg/runtime/kernel/aio/ps4_aio.c

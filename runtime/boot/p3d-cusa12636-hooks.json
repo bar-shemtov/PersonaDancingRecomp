@@ -32,12 +32,6 @@
       "reason": "mouse: message window (appMessageWindow.c update 0x3c3a0, r15 = window) Cross-pressed test for next page/close; a click advances unless the window shows a selection"
     },
     {
-      "address": "0x71bc0",
-      "function": "ps4_hook_p3d_result_update",
-      "expect": "push rbp",
-      "reason": "mouse: result screen update (dance_ui/result.c 0x71bc0, first instruction); a click on the game image queues a one-frame Cross, which every step of the screen continues on"
-    },
-    {
       "address": "0x50c80",
       "function": "ps4_hook_p3d_yesno_up",
       "expect": "test al, al",
@@ -538,13 +532,6 @@
     },
     {
       "kind": "replace",
-      "address": "0xcf380",
-      "function": "p3d_item_owned",
-      "expect": "push rbp",
-      "reason": "other game: is item edi (costume, hair, accessory) owned; yes for the other title's items that are not DLC (pkg/runtime/games/p3d/p3d_other_game.c)"
-    },
-    {
-      "kind": "replace",
       "address": "0xc2830",
       "function": "p3d_saved_costume",
       "expect": "push rbp",
@@ -790,6 +777,128 @@
       "function": "p3d_other_help_window_create",
       "expect": "push rbp",
       "reason": "menu look: private data of Persona 5's help window (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x71bc0",
+      "function": "p3d_result_task",
+      "expect": "push rbp",
+      "reason": "both titles' progress: the results screen (also: a click continues); totals and unlocks go to the title of the song (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x128790",
+      "function": "p3d_social_condition",
+      "expect": "push rbp",
+      "reason": "both titles' progress: may a SOCIAL event open (edi = character, esi = event) -> al, asked with the character's title and its totals (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fa360",
+      "function": "p3d_counter_get",
+      "expect": "push rbp",
+      "reason": "both titles' progress: counter edi of the save -> eax; the other title's totals are in counters nobody uses (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1fa3d0",
+      "function": "p3d_counter_set",
+      "expect": "push rbp",
+      "reason": "both titles' progress: sets counter edi of the save to esi; as above (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc5630",
+      "function": "p3d_rank_add",
+      "expect": "cmp edi, 0x4",
+      "reason": "both titles' progress: counts a result's rank (edi) (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc5670",
+      "function": "p3d_rank_count",
+      "expect": "cmp edi, 0x4",
+      "reason": "both titles' progress: how often rank edi was reached -> ax (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc4b00",
+      "function": "p3d_outfit_worn",
+      "expect": "push rbp",
+      "reason": "both titles' progress: notes the outfit (edi = item) a dancer wore (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc4b90",
+      "function": "p3d_outfits_worn",
+      "expect": "mov rcx, qword ptr [rip+0x724581]",
+      "reason": "both titles' progress: how many different outfits were worn -> eax (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "address": "0x1c3ed7",
+      "function": "p3d_hook_new_events",
+      "expect": "mov ebx, dword ptr [rcx+4*rdx]",
+      "reason": "both titles' progress: new SOCIAL events after a song, rcx = the characters asked about, rdx = which; the other title's follow (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "address": "0x1cd41a",
+      "function": "p3d_hook_menu_music",
+      "expect": "call 0x1f4670",
+      "reason": "menu look: the menu music's files are loaded (rdi, rsi = paths); the chosen menus' ones (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x1cd511",
+      "function": "p3d_hook_menu_sounds",
+      "expect": "mov edi, 0x19fe",
+      "reason": "menu look: the common sounds were requested; also the chosen menus' ones (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x1f6283",
+      "function": "p3d_hook_menu_sound_play",
+      "expect": "call 0x1f58f0",
+      "reason": "menu look: a common sound starts (ebx = group, rdi = its player's name); the menus' clicks come from the chosen menus' sounds (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x48d96",
+      "function": "p3d_hook_protagonists",
+      "expect": "call 0xd8a50",
+      "reason": "SOCIAL: the message windows' pictures are requested; also the other title's protagonist (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x20d27c",
+      "function": "p3d_hook_event_script",
+      "expect": "mov r8d, dword ptr [r15+0x8]",
+      "reason": "SOCIAL: an event is loaded, [r15+8] = its number, 1xx for Persona 3 and 2xx for Persona 5 (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x4c78a",
+      "function": "p3d_hook_protagonist",
+      "expect": "mov rbx, rax",
+      "reason": "SOCIAL: the picture beside a choice, rax = its sheet; that of the event's title (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x4cba1",
+      "function": "p3d_hook_protagonist_eyes",
+      "expect": "call 0x45f10",
+      "reason": "SOCIAL: its blinking eyes, esi = part, xmm0 and xmm1 = place (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x4ccae",
+      "function": "p3d_hook_protagonist_light",
+      "expect": "call 0x458c0",
+      "reason": "SOCIAL: its light, esi = part (width) (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x4ccc3",
+      "function": "p3d_hook_protagonist_light",
+      "expect": "call 0x459e0",
+      "reason": "SOCIAL: its light, esi = part (height) (pkg/runtime/games/p3d/p3d_title_media.c)"
+    },
+    {
+      "address": "0x4cd8f",
+      "function": "p3d_hook_protagonist_light",
+      "expect": "call 0x45e20",
+      "reason": "SOCIAL: its light, esi = part (drawn) (pkg/runtime/games/p3d/p3d_title_media.c)"
     }
   ]
 }
