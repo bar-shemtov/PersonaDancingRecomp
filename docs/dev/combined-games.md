@@ -52,7 +52,9 @@ functions differ.
   They are replaced. The other version is code that the program never reaches, so the translator would skip
   it: hooks of kind `entry` ask for it.
 - Each title draws its menu background and screen wipe in its own task, and creates only its own at boot. The
-  other one is created there too, and the title screen's is hidden when the other main menu opens.
+  other one is created there too. When the other main menu opens, the title screen's is hidden and the other
+  one is shown as its own title screen does, since it covers the stage until the camera is in place. P3D's title
+  screen expects its background to exist when you return, so there it is set idle instead of closed.
 - `init_P3.bin` or `init_P5.bin`, the pictures all menus share, is requested for both. Each game's menus open the
   song title sheet by its own name, but the picture numbers come from the running game. With the other look the
   running game's sheet is therefore loaded a second time under the other's name, and the other sheet gets a

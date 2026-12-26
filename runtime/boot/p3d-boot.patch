@@ -14038,10 +14038,10 @@ index 0000000..270c836
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..f5af1fe
+index 0000000..2d726b0
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,269 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -14124,15 +14124,19 @@ index 0000000..f5af1fe
 +    // The other title's versions of the functions decided at compile time.
 +    uint64_t menu_open, menu_task, menu_return, help_create;
 +    uint64_t background_create; // () -> the task of the other title's menu background and screen wipe
-+    uint64_t own_background, own_background_hide; // () -> the running title's, or 0; (task)
++    uint64_t background, background_start[2]; // () -> that task, or 0; what its own title screen calls to show it, (task)
++    uint64_t own_background;   // () -> the task of the running title's own, or 0
++    // How to hide it: P5D closes it, (task), and its title screen makes a new one. P3D's title screen needs
++    // the old one, so there it only stops drawing: (task) -> its data, which begins with its state.
++    uint64_t own_background_close, own_background_data;
 +    Range look[RANGES], rules[RULES];
 +    Subject subjects[SUBJECTS];
 +} TitleGame;
 +
 +static const TitleGame kGames[] = {
-+    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x14f0a0, 0x14f4b0, LOOK_RANGES(0, 0, 0),
++    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x151b00, {0x151b10, 0x151b60}, 0x14f0a0, 0, 0x1f2b20, LOOK_RANGES(0, 0, 0),
 +     RULE_RANGES(0, 0, 0), SUBJECT_CALLS(0, 0)},
-+    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x154dc0, 0x154d80,
++    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x152360, {0x152b80, 0x1527d0}, 0x154dc0, 0x154d80, 0,
 +     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0), SUBJECT_CALLS(0x3140, 0x2af0)},
 +};
 +
@@ -14143,6 +14147,7 @@ index 0000000..f5af1fe
 +    abort();
 +}
 +
++#define BACKGROUND_IDLE 2u // loaded, waiting for the title screen (0x14f0b0)
 +#define TWINS 210u
 +#define PROTAGONIST_P5 201u
 +
@@ -14217,12 +14222,36 @@ index 0000000..f5af1fe
 +
 +void p3d_title_hide_background(GuestContext *ctx) {
 +    if (!other_look()) return;
++    const TitleGame *g = game();
 +    const uint64_t rsp = ctx->rsp, item = ctx->rdi;
 +    ctx->rsp = rsp - 8;
-+    recomp_call_guest(ctx, game()->own_background);
++    recomp_call_guest(ctx, g->own_background);
 +    if (ctx->rax) {
 +        ctx->rdi = ctx->rax;
-+        recomp_call_guest(ctx, game()->own_background_hide);
++        recomp_call_guest(ctx, g->own_background_close ? g->own_background_close : g->own_background_data);
++        // While it still loads (0, 1) it draws nothing either, and becomes idle by itself.
++        if (g->own_background_data && MEM_U32(ctx->rax) > BACKGROUND_IDLE) MEM_U32(ctx->rax) = BACKGROUND_IDLE;
++    }
++    ctx->rsp = rsp;
++    ctx->rdi = item;
++}
++
++// Each title screen starts the background of its own menus, which covers the stage until the camera is in place.
++static void show_background(GuestContext *ctx) {
++    const TitleGame *g = game();
++    const uint64_t rsp = ctx->rsp, item = ctx->rdi;
++    ctx->rsp = rsp - 8;
++    recomp_call_guest(ctx, g->background);
++    uint64_t task = ctx->rax;
++    if (!task) { // the song list closes it
++        recomp_call_guest(ctx, g->background_create);
++        // Persona 3's has pictures to load before it can be shown; Persona 5's has none.
++        if (g->title == 3) recomp_call_guest(ctx, g->background), task = ctx->rax;
++    }
++    for (int i = 0; task && i < 2; i++) {
++        // Persona 5's second one takes the frames it needs to come in front of the stage; its title gives 1.
++        ctx->rdi = g->title == 3 && i == 1 ? 1 : task;
++        recomp_call_guest(ctx, g->background_start[i]);
 +    }
 +    ctx->rsp = rsp;
 +    ctx->rdi = item;
@@ -14234,6 +14263,7 @@ index 0000000..f5af1fe
 +        return;
 +    }
 +    p3d_title_hide_background(ctx);
++    show_background(ctx);
 +    instead(ctx, game()->menu_open);
 +}
 +void p3d_main_menu_task(GuestContext *ctx) {

@@ -11,8 +11,9 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address);
 
 static Ps4Config config;
 static int own, ready, twins;
-static uint64_t called[4];
-static int calls;
+static uint64_t called[8];
+static int calls, closed;
+static uint64_t started_with[2];
 
 Ps4Config *ps4_config_get(void) { return &config; }
 int p3d_other_game_ready(void) { return ready; }
@@ -40,9 +41,13 @@ void orig_p3d_menu_next_dancer(GuestContext *ctx) {
 }
 
 static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
-    assert(!(ctx->rsp & 15) && calls < 4);
+    assert(!(ctx->rsp & 15) && calls < 8);
     called[calls++] = address;
-    ctx->rax = 0x4000;
+    for (int i = 0; i < 2; i++)
+        if (address == game()->background_start[i]) started_with[i] = ctx->rdi;
+    // A task, and its data; the chosen menus' background may be closed.
+    ctx->rax = address == game()->background && closed ? 0 : 0x4000;
+    if (address == game()->background_create) closed = 0;
 }
 
 static void check_game(const char *title, int number, uint64_t menus, uint64_t select, uint64_t songs,
@@ -96,9 +101,18 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     assert(p3d_title_rules(0) == 8 - number);
     MEM_U64(ctx->rsp) = 0x1234;
     ctx->rdi = 7;
+    MEM_U32(0x4000) = 10; // the title's background is drawn
     p3d_main_menu_open(ctx);
-    assert(own == 4 && calls == 3 && called[0] == game()->own_background && called[1] == game()->own_background_hide);
-    assert(called[2] == game()->menu_open && ctx->rdi == 7 && ctx->rsp == 0x8010);
+    const int starts = 2;
+    assert(own == 4 && calls == 4 + starts && called[0] == game()->own_background);
+    // P3D's stays, idle, for the next title screen; P5D's is closed.
+    assert(called[1] == (number == 3 ? 0x1f2b20 : 0x154d80) && MEM_U32(0x4000) == (number == 3 ? 2 : 10));
+    assert(called[2] == game()->background && called[3] == game()->background_start[0]);
+    assert(called[3 + starts] == game()->menu_open && ctx->rdi == 7 && ctx->rsp == 0x8010);
+    assert(started_with[0] == 0x4000 && started_with[1] == (number == 3 ? 1 : 0x4000));
+    calls = 0, closed = 1, ctx->rsp = 0x8008;
+    p3d_main_menu_open(ctx); // made again; Persona 3's is not started before it has loaded
+    assert(!closed && called[3] == game()->background_create && calls == (number == 3 ? 8 : 5));
     calls = 0, ctx->rsp = 0x8000;
     p3d_hook_menu_background(ctx);
     assert(calls == 1 && called[0] == game()->background_create && ctx->rsp == 0x8000);
