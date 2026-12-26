@@ -6551,10 +6551,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..5a5eec8
+index 0000000..b3fc8c5
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1064 @@
+@@ -0,0 +1,1081 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -6678,6 +6678,7 @@ index 0000000..5a5eec8
 +    s->dlc_folder[0] = '\0';
 +    s->save_folder[0] = '\0';
 +    s->other_game_folder[0] = '\0';
++    s->other_dlc_folder[0] = '\0';
 +    s->scaling_filter = 0;
 +    s->sharpness = 8;
 +    s->anisotropy = 0;
@@ -6899,7 +6900,7 @@ index 0000000..5a5eec8
 +int ps4_config_parse(const char *text, Ps4Settings *s, char *err, size_t err_size) {
 +    Ps4Settings out = *s;
 +    int section = SEC_NONE;
-+    unsigned seen = 0, seen_input = 0, seen_dlc = 0, seen_saves = 0, seen_other = 0, seen_sections = 0, seen_choice = 0;
++    unsigned seen = 0, seen_input = 0, seen_dlc = 0, seen_saves = 0, seen_other = 0, seen_other_dlc = 0, seen_sections = 0, seen_choice = 0;
 +    uint32_t seen_binding[PS4_INPUT_DEVICE_COUNT] = {0, 0};
 +    int line_no = 0;
 +    const char *p = text ? text : "";
@@ -7007,8 +7008,10 @@ index 0000000..5a5eec8
 +        if (section == SEC_OTHER_GAME) {
 +            const char *why = "";
 +            char detail[96] = "";
-+            if (parse_folder_key("otherGame", token, v, end, out.other_game_folder, sizeof(out.other_game_folder),
-+                                 &seen_other, &why, detail, sizeof(detail)) != 0) {
++            const int dlc = !strcmp(token, "dlcFolder");
++            if (parse_folder_key("otherGame", dlc ? "folder" : token, v, end,
++                                 dlc ? out.other_dlc_folder : out.other_game_folder, sizeof(out.other_game_folder),
++                                 dlc ? &seen_other_dlc : &seen_other, &why, detail, sizeof(detail)) != 0) {
 +                set_error(err, err_size, line_no, why, detail[0] ? detail : NULL);
 +                return -1;
 +            }
@@ -7196,6 +7199,11 @@ index 0000000..5a5eec8
 +           "# this for one run.\n"
 +           "folder = ");
 +    append_string(buf, buf_size, &used, s->other_game_folder);
++    append(buf, buf_size, &used, "\n"
++           "# The other game's DLC, laid out like [dlc] folder; add-ons both games have are read once.\n"
++           "# PS4_OTHER_ADDCONT_DIR overrides this for one run.\n"
++           "dlcFolder = ");
++    append_string(buf, buf_size, &used, s->other_dlc_folder);
 +    append(buf, buf_size, &used, "\n");
 +    static const char *const modes[] = {"auto", "keyboard", "device"};
 +    const Ps4InputSettings *in = &s->input;
@@ -7559,12 +7567,21 @@ index 0000000..5a5eec8
 +    return resolve_folder_value(cfg, get, value, *source == PS4_SAVE_FOLDER_ENV, buf, size);
 +}
 +
-+int ps4_config_other_game_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size) {
-+    const char *env = get ? get("PS4_OTHER_GAME_DIR") : NULL;
++static int other_folder(const Ps4Config *cfg, Ps4GetenvFn get, const char *variable, const char *file_value, char *buf,
++                        size_t size) {
++    const char *env = get ? get(variable) : NULL;
 +    const int from_env = env && *env;
-+    const char *value = from_env ? env : cfg->effective.other_game_folder;
++    const char *value = from_env ? env : file_value;
 +    if (!value[0]) return 0;
 +    return resolve_folder_value(cfg, get, value, from_env, buf, size) == 0 ? 1 : -1;
++}
++
++int ps4_config_other_game_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size) {
++    return other_folder(cfg, get, "PS4_OTHER_GAME_DIR", cfg->effective.other_game_folder, buf, size);
++}
++
++int ps4_config_other_dlc_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size) {
++    return other_folder(cfg, get, "PS4_OTHER_ADDCONT_DIR", cfg->effective.other_dlc_folder, buf, size);
 +}
 +
 +static Ps4Config g_config;
@@ -7621,10 +7638,10 @@ index 0000000..5a5eec8
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..09ecbe9
+index 0000000..55c8387
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,223 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -7682,6 +7699,8 @@ index 0000000..09ecbe9
 +//             The game folder of the other Persona Dancing game (P5D's for P3D and the reverse); its songs are added to this
 +//             game's song list. "" = none. Paths resolve as [dlc] folder does. See
 +//             ps4_config_other_game_folder().
++//   [otherGame] dlcFolder = "..." PS4_OTHER_ADDCONT_DIR=<folder> next launch
++//             The other game's add-ons, laid out like [dlc] folder. "" = none.
 +//   [input]   controller = "auto" | "keyboard" | "device", controllerName = "...",
 +//             controllerCategory = "..."                         live (no environment override)
 +//   [input]   mouse = true                                       live (no environment override)
@@ -7716,6 +7735,7 @@ index 0000000..09ecbe9
 +    char dlc_folder[1024]; // [dlc] folder as written in the file ("" = the default folder)
 +    char save_folder[1024]; // [saves] folder as written in the file ("" = the default save root)
 +    char other_game_folder[1024]; // [otherGame] folder as written in the file ("" = none)
++    char other_dlc_folder[1024]; // [otherGame] dlcFolder as written in the file ("" = none)
 +    // Graphics options (decision 0007), live, file only (no environment override):
 +    int scaling_filter;   // 0 = linear (default), 1 = FSR 1 (upscale; area-filter downscale)
 +    int sharpness;        // 0..10 (default 8): FSR 1 RCAS sharpening; 0 = none
@@ -7829,6 +7849,8 @@ index 0000000..09ecbe9
 +// directory) if set and not empty, else [otherGame] folder. Resolution is the same as ps4_config_dlc_folder().
 +// 1 with the path in buf, 0 when none is set, -1 when it cannot be formed.
 +int ps4_config_other_game_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size);
++// The same for the other game's add-ons: PS4_OTHER_ADDCONT_DIR, else [otherGame] dlcFolder.
++int ps4_config_other_dlc_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size);
 +// Creates path and any missing parents (directories). 0 on success.
 +int ps4_config_make_dirs(const char *path);
 +
@@ -12255,10 +12277,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..8542855
+index 0000000..ad20523
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,442 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -12276,6 +12298,12 @@ index 0000000..8542855
 +//   so the other game's sheet (in its init archive, which both discs have) is loaded next to it and its
 +//   parts are used for these songs: the title lookup returns a marked part number, which the two places
 +//   that read a sheet turn into the other sheet and its real part.
++// - Costumes and hair (docs/dev/p3d-functions.md): both games have one item table, in which every item
++//   belongs to one title and has its own "owned" flag in the save, and outfits are saved per character. The
++//   game offers the other title's dancers their default outfit only; that check is lifted. Their items are
++//   earned in the other game's story, so all that are not DLC count as owned; nothing is written for them.
++// - DLC has one numbering too. The slots of the other game's own sets are empty in this game's table and
++//   are filled at boot; the add-ons themselves come from [otherGame] dlcFolder.
 +// - The captions at the start of a song (dancer and artist) are only in the other game's folder.
 +#include "p3d_other_game.h"
 +
@@ -12296,6 +12324,9 @@ index 0000000..8542855
 +void orig_p3d_song_available(GuestContext *ctx);
 +void orig_p3d_song_addon(GuestContext *ctx);
 +void orig_p3d_song_title_part(GuestContext *ctx);
++void orig_p3d_item_owned(GuestContext *ctx);
++void orig_p3d_saved_costume(GuestContext *ctx);
++void orig_p3d_saved_hair(GuestContext *ctx);
 +void orig_p3d_sprite_record(GuestContext *ctx);
 +
 +#define MOUNT_POINT "/other0"
@@ -12325,16 +12356,42 @@ index 0000000..8542855
 +    uint64_t resource_member;   // (list, group, name, archive name, index, 0): a file in an archive
 +    uint64_t resource_find;     // (name) -> loaded data, 0 while missing
 +    uint64_t language;          // u32: 0 English, 1 French, 2 Italian, 3 German, 4 Spanish
++    uint64_t default_costume;   // (character) -> its default costume
++    uint64_t items;             // [6 categories] of {u64 table, u32 count, u32}
++    uint64_t addons[5];         // per language, ADDON_COUNT slots of ADDON_SIZE
 +} OtherGame;
 +
 +static const OtherGame kGames[] = {
 +    {"CUSA12636", "CUSA12380", 2, 0x80, "init_P5.bin", 1, '3', '5',
-+     0x20b930, 0x3ab020, 0x646f80, 0x203a40, 0x203b00, 0xd8a80, 0x906620},
++     0x20b930, 0x3ab020, 0x646f80, 0x203a40, 0x203b00, 0xd8a80, 0x906620,
++     0xc2970, 0x599c00, {0x625b70, 0x626890, 0x6275b0, 0x6282d0, 0x628ff0}},
 +    {"CUSA12380", "CUSA12636", 1, 0x40, "init_P3.bin", 2, '5', '3',
-+     0x20e420, 0x3adb10, 0x64af90, 0x206530, 0x2065f0, 0xdbbc0, 0x90a6a0},
++     0x20e420, 0x3adb10, 0x64af90, 0x206530, 0x2065f0, 0xdbbc0, 0x90a6a0,
++     0xc5ab0, 0x59dc00, {0x629b70, 0x62a890, 0x62b5b0, 0x62c2d0, 0x62cff0}},
 +};
 +
 +static const OtherGame *g_other = &kGames[0]; // chosen when the archives are bound
++// An item (costume, hair, accessory, ...): id = category << 12 | index.
++#define ITEM_CATEGORIES 6u
++#define ITEM_COSTUME 1u
++#define ITEM_SIZE 0x3cULL
++#define ITEM_TITLE 0x0ULL    // u8: 1 = P3, 2 = P5, 3 = both
++#define ITEM_FLAGS 0x8ULL    // u32
++#define ITEM_ADDON 0x10ULL   // u32: its add-on number with ITEM_IS_DLC
++#define ITEM_UNUSED 0x1u
++#define ITEM_IS_DLC 0x4u
++#define HAIR_DEFAULT 0x3000u
++#define MAIN_DANCERS 8u      // 100 * group + 1..8, the ones the outfit lists restrict
++
++// An add-on slot: +0 name ("DLCD00001"), +8 u32 kind, +0xc u16 its "announced" flag, +0xe u16 10,
++// +0x10 title, +0x18 installed (0 until found), +0x20 u16 item ids to announce, +0x28 their count.
++#define ADDON_COUNT 70u
++#define ADDON_SIZE 0x30ULL
++#define ADDON_COSTUMES 1u    // kind
++#define ADDON_COSTUME_SETS 22u // 1..22: costume sets, 1..8 P3 and 9..22 P5; then 23..65 are in both games
++#define ADDON_FLAGS 0x1910u  // + number
++#define ADDON_MAX_ITEMS 16u
++
 +static int g_songs_enabled;
 +static uint64_t g_names;       // guest page with the strings below
 +static uint64_t g_title_sheet; // the other game's title sheet once loaded
@@ -12412,6 +12469,57 @@ index 0000000..8542855
 +    g_songs_enabled = 1;
 +}
 +
++// The address of item's record, or 0.
++static uint64_t item_record(GuestContext *ctx, uint32_t item) {
++    const uint32_t category = item >> 12, index = item & 0xfff;
++    if (category >= ITEM_CATEGORIES) return 0;
++    const uint64_t table = MEM_U64(g_other->items + 16ULL * category);
++    if (index >= MEM_U32(g_other->items + 16ULL * category + 8)) return 0;
++    const uint64_t record = table + index * ITEM_SIZE;
++    if (!table || record + ITEM_SIZE > ctx->mem_size) fail("unexpected item table", table);
++    return record;
++}
++
++// Fills the empty add-on slots (the other game's own sets) in every language's table.
++static void add_addon_slots(GuestContext *ctx) {
++    const uint64_t page = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d other game add-ons");
++    if (!page || page + 4096 > ctx->mem_size) fail("no guest memory for add-ons", page);
++    uint64_t next = page;
++    for (uint32_t number = 1; number < ADDON_COUNT; number++) {
++        const uint64_t first = g_other->addons[0] + number * ADDON_SIZE;
++        if (MEM_U64(first)) continue;
++        // The wig and contact lens sets come in pairs, 66 and 68 for P3, 67 and 69 for P5.
++        const int costumes = number <= ADDON_COSTUME_SETS;
++        if (!costumes && number < 66) fail("empty slot of a shared add-on", number);
++        const uint32_t model = costumes ? (g_other->group == 2 ? 1 : 9) : ((number - 66) ^ 1) + 66;
++        const uint64_t name = next;
++        next += 16;
++        snprintf((char *)(ctx->mem_base + name), 16, "DLCD%05u", number);
++        const uint64_t list = next;
++        uint32_t count = 0;
++        for (uint32_t i = 0; costumes && i < MEM_U32(g_other->items + 16 * ITEM_COSTUME + 8); i++) {
++            const uint64_t item = item_record(ctx, ITEM_COSTUME << 12 | i);
++            if ((MEM_U32(item + ITEM_FLAGS) & (ITEM_IS_DLC | ITEM_UNUSED)) != ITEM_IS_DLC) continue;
++            if (MEM_U32(item + ITEM_ADDON) != number) continue;
++            if (count == ADDON_MAX_ITEMS) fail("too many costumes in an add-on", number);
++            MEM_U16(list + 2 * count++) = (uint16_t)(ITEM_COSTUME << 12 | i);
++        }
++        if (costumes && !count) fail("add-on without costumes", number);
++        next += 2 * ADDON_MAX_ITEMS;
++        if (next > page + 4096) fail("too many add-ons", number);
++        for (int language = 0; language < SONG_LANGUAGES; language++) {
++            const uint64_t slot = g_other->addons[language] + number * ADDON_SIZE;
++            const uint64_t from = g_other->addons[language] + model * ADDON_SIZE;
++            if (MEM_U64(slot) || !MEM_U64(from)) fail("unexpected add-on table", slot);
++            memcpy(ctx->mem_base + slot, ctx->mem_base + from, ADDON_SIZE);
++            MEM_U64(slot) = name;
++            MEM_U16(slot + 0xc) = (uint16_t)(ADDON_FLAGS + number);
++            MEM_U64(slot + 0x18) = 0;
++            if (costumes) MEM_U64(slot + 0x20) = list, MEM_U64(slot + 0x28) = count;
++        }
++    }
++}
++
 +void p3d_mount_base_archives(GuestContext *ctx) {
 +    const uint64_t rbx = ctx->rbx, rbp = ctx->rbp, r12 = ctx->r12, r13 = ctx->r13, r14 = ctx->r14, r15 = ctx->r15;
 +    orig_p3d_mount_base_archives(ctx);
@@ -12427,6 +12535,7 @@ index 0000000..8542855
 +        return;
 +    }
 +    enable_songs(ctx);
++    add_addon_slots(ctx);
 +    fprintf(stderr, "[other-game] %s: archives bound (%u, %u), %u songs added\n", g_other->title, media, data, OTHER_BASE_SONGS);
 +}
 +
@@ -12559,12 +12668,67 @@ index 0000000..8542855
 +void p3d_hook_telop_artist(GuestContext *ctx) {
 +    if (other_base_song(MEM_U32(ctx->r13 + 0x218))) telop_from_other_game(ctx);
 +}
++
++// 0xcf380 (edi = item) -> al.
++void p3d_item_owned(GuestContext *ctx) {
++    const uint64_t record = g_songs_enabled ? item_record(ctx, (uint32_t)ctx->rdi) : 0;
++    if (!record || MEM_U8(record + ITEM_TITLE) != g_other->group ||
++        (MEM_U32(record + ITEM_FLAGS) & (ITEM_UNUSED | ITEM_IS_DLC))) {
++        orig_p3d_item_owned(ctx);
++        return;
++    }
++    ctx->rax = 1;
++    p3d_guest_return(ctx);
++}
++
++// The outfit lists (0xfe4f0 picks a random one, 0xfe950 builds the menu's) compare the character with the
++// first of the other title's eight main dancers; the register holds the difference. Making it large keeps
++// the full list. P3D and P5D use different registers, so each game reaches one of the two kinds of site.
++void p3d_hook_outfits_eax(GuestContext *ctx) {
++    if (g_songs_enabled) ctx->rax = 0xffffffff;
++}
++void p3d_hook_outfits_ecx(GuestContext *ctx) {
++    if (g_songs_enabled) ctx->rcx = 0xffffffff;
++}
++void p3d_hook_outfits_ebx(GuestContext *ctx) {
++    if (g_songs_enabled) ctx->rbx = 0xffffffff;
++}
++
++// Without the other game's files its dancers' other outfits cannot be loaded: a save that has some chosen
++// shows the default until the files are back. The choice stays in the save.
++static int outfit_without_files(uint32_t character) {
++    const uint32_t first = 100u * g_other->group;
++    return !g_songs_enabled && character > first && character <= first + MAIN_DANCERS;
++}
++
++// 0xc2830 (edi = character, esi = song) -> eax: the costume.
++void p3d_saved_costume(GuestContext *ctx) {
++    if (outfit_without_files((uint32_t)ctx->rdi)) {
++        const uint64_t rsp = ctx->rsp;
++        ctx->rsp = (rsp - 8) & ~15ULL;
++        recomp_call_guest(ctx, g_other->default_costume);
++        ctx->rsp = rsp;
++        p3d_guest_return(ctx);
++        return;
++    }
++    orig_p3d_saved_costume(ctx);
++}
++
++// 0xc3330 (the same) -> eax: the hair.
++void p3d_saved_hair(GuestContext *ctx) {
++    if (outfit_without_files((uint32_t)ctx->rdi)) {
++        ctx->rax = HAIR_DEFAULT;
++        p3d_guest_return(ctx);
++        return;
++    }
++    orig_p3d_saved_hair(ctx);
++}
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.h b/pkg/runtime/games/p3d/p3d_other_game.h
 new file mode 100644
-index 0000000..c714991
+index 0000000..c1a4c3d
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,31 @@
 +// P3D (CUSA12636 01.00) and P5D (CUSA12380 01.00): playing the other game's songs. Addresses are P3D's. The two discs are one code tree with the same
 +// tables; this mounts the other disc's archives and lets its songs into the game's own lists.
 +#pragma once
@@ -12578,10 +12742,20 @@ index 0000000..c714991
 +void p3d_song_title_part(GuestContext *ctx);     // 0xc4d90 (edi = song) -> eax: its picture in the title sheet
 +void p3d_sprite_record(GuestContext *ctx);       // 0x458f0 (rdi = sheet, esi = part) -> rax
 +
++void p3d_item_owned(GuestContext *ctx);          // 0xcf380 (edi = costume, hair, ...) -> al
++void p3d_saved_costume(GuestContext *ctx);       // 0xc2830 (edi = character, esi = song) -> eax
++void p3d_saved_hair(GuestContext *ctx);          // 0xc3330 (the same) -> eax
++
 +// Instruction hooks.
 +void p3d_hook_init_resources(GuestContext *ctx); // 0x140b28: the menus' shared pictures are being requested
 +void p3d_hook_telop_dancer(GuestContext *ctx);   // 0x1893b3: in-song caption, the dancer's name
 +void p3d_hook_telop_artist(GuestContext *ctx);   // 0x1893eb: in-song caption, the song's artist
++
++// 0xfe56d, 0xfe57f, 0xfe5cf, 0xfe5e7, 0xfea15, 0xfea27, 0xfea65, 0xfea7d: "is this one of the other title's
++// main dancers" in the outfit lists, eax/ecx/ebx = character - its first.
++void p3d_hook_outfits_eax(GuestContext *ctx);
++void p3d_hook_outfits_ecx(GuestContext *ctx);
++void p3d_hook_outfits_ebx(GuestContext *ctx);
 +
 +// Called by p3d_hook_sprite_part (0x45c0d; rbx = sheet, esi = part): points a marked title part at the
 +// other game's title sheet.
@@ -14248,7 +14422,7 @@ index 1726cd4..ce294b2 100644
      pthread_mutex_unlock(&g_ajm_lock);
      ctx->rax = 0;
 diff --git a/pkg/runtime/modules/libSceAppContent/ps4_app_content.c b/pkg/runtime/modules/libSceAppContent/ps4_app_content.c
-index 789818d..476c747 100644
+index 789818d..493c9e9 100644
 --- a/pkg/runtime/modules/libSceAppContent/ps4_app_content.c
 +++ b/pkg/runtime/modules/libSceAppContent/ps4_app_content.c
 @@ -1,4 +1,6 @@
@@ -14338,13 +14512,13 @@ index 789818d..476c747 100644
 +// Scanner callback (ps4_addcont_scan): one entry of a DLC folder. Invalid entries and duplicate
 +// labels get one WARNING line each and are not mounted; valid entries are listed to the game.
 +static void addcont_scanned(const Ps4AddcontEntry *e, int valid, const char *why, void *user) {
-+    (void)user;
++    const int other_game = user != NULL; // the shared add-ons are in both games' folders
 +    if (!valid) {
 +        printf("[ps4-appcontent] WARNING: DLC skipped: %s: %s\n", e->folder, why);
 +        return;
 +    }
 +    if (find_addcont_label(e->label) >= 0) {
-+        printf("[ps4-appcontent] WARNING: DLC skipped: %s: entitlement %s already present\n", e->folder, e->label);
++        if (!other_game) printf("[ps4-appcontent] WARNING: DLC skipped: %s: entitlement %s already present\n", e->folder, e->label);
 +        return;
 +    }
 +    if (g_addcont_count >= ORBIS_APP_CONTENT_INFO_LIST_MAX_SIZE) {
@@ -14371,15 +14545,15 @@ index 789818d..476c747 100644
 -            memset(e->key, 0, sizeof(e->key));
 -        }
 +// A folder that does not exist is not an error here (the app-root defaults often are absent).
-+static void scan_addcont_directory(const char *addon_path) {
-+    if (ps4_addcont_scan(addon_path, addcont_scanned, NULL) != 0 && errno != ENOENT) {
++static void scan_addcont_directory(const char *addon_path, int other_game) {
++    if (ps4_addcont_scan(addon_path, addcont_scanned, other_game ? &g_addcont_count : NULL) != 0 && errno != ENOENT) {
 +        printf("[ps4-appcontent] cannot read DLC folder %s: %s\n", addon_path, strerror(errno));
      }
 -    closedir(dir);
  }
  
  static void ensure_temp_dir(char *out_path, size_t out_sz) {
-@@ -151,7 +145,35 @@ int32_t sceAppContentInitialize(const OrbisAppContentInitParam *initParam, Orbis
+@@ -151,16 +145,53 @@ int32_t sceAppContentInitialize(const OrbisAppContentInitParam *initParam, Orbis
      ensure_temp_dir(temp_dir, sizeof(temp_dir));
      ps4_vfs_mount("/temp0", temp_dir);
  
@@ -14397,13 +14571,13 @@ index 789818d..476c747 100644
 +        if (source == PS4_DLC_FOLDER_FILE) source_name = "config.toml [dlc] folder";
 +        if (access(dlc_folder, R_OK | X_OK) == 0) {
 +            printf("[ps4-appcontent] DLC folder: %s (%s)\n", dlc_folder, source_name);
-+            scan_addcont_directory(dlc_folder);
++            scan_addcont_directory(dlc_folder, 0);
 +        } else {
 +            const int saved = errno;
 +            if (source == PS4_DLC_FOLDER_DEFAULT && saved == ENOENT && ps4_config_make_dirs(dlc_folder) == 0) {
 +                printf("[ps4-appcontent] DLC folder: %s (%s; created, drop add-on folders into it)\n", dlc_folder,
 +                       source_name);
-+                scan_addcont_directory(dlc_folder);
++                scan_addcont_directory(dlc_folder, 0);
 +            } else if (source == PS4_DLC_FOLDER_ENV) {
 +                printf("[ps4-appcontent] PS4_ADDCONT_DIR not readable: %s (%s)\n", dlc_folder, strerror(saved));
 +            } else {
@@ -14416,15 +14590,27 @@ index 789818d..476c747 100644
      const char *app_root = ps4_vfs_get_app_root();
      if (app_root && *app_root) {
          char addon_dir[1024];
-@@ -161,6 +183,7 @@ int32_t sceAppContentInitialize(const OrbisAppContentInitParam *initParam, Orbis
+         snprintf(addon_dir, sizeof(addon_dir), "%s/addcont", app_root);
+-        scan_addcont_directory(addon_dir);
++        scan_addcont_directory(addon_dir, 0);
+ 
          snprintf(addon_dir, sizeof(addon_dir), "%s/../addcont/%s", app_root, g_title_id);
-         scan_addcont_directory(addon_dir);
+-        scan_addcont_directory(addon_dir);
++        scan_addcont_directory(addon_dir, 0);
++    }
++    // The other game's add-ons (games/p3d/p3d_other_game.h): one numbering for both games.
++    const int other = ps4_config_other_dlc_folder(ps4_config_get(), process_getenv, dlc_folder, sizeof(dlc_folder));
++    if (other > 0) {
++        printf("[ps4-appcontent] DLC folder of the other game: %s\n", dlc_folder);
++        scan_addcont_directory(dlc_folder, 1);
++    } else if (other < 0) {
++        printf("[ps4-appcontent] WARNING: the [otherGame] dlcFolder cannot be used as a path\n");
      }
 +    printf("[ps4-appcontent] initialize: title=%s addcont entries=%u\n", g_title_id, (unsigned)g_addcont_count);
  
      s_initialized = true;
      return 0;
-@@ -316,13 +339,14 @@ int32_t sceAppContentGetAddcontInfo(uint32_t service_label, const OrbisNpUnified
+@@ -316,13 +347,14 @@ int32_t sceAppContentGetAddcontInfo(uint32_t service_label, const OrbisNpUnified
          return (int32_t)ORBIS_APP_CONTENT_ERROR_PARAMETER;
      }
  
@@ -14445,7 +14631,7 @@ index 789818d..476c747 100644
      return (int32_t)ORBIS_APP_CONTENT_ERROR_DRM_NO_ENTITLEMENT;
  }
  
-@@ -343,6 +367,7 @@ int32_t sceAppContentGetAddcontInfoList(uint32_t service_label, OrbisAppContentA
+@@ -343,6 +375,7 @@ int32_t sceAppContentGetAddcontInfoList(uint32_t service_label, OrbisAppContentA
      if (hit_num) {
          *hit_num = count;
      }
@@ -14453,7 +14639,7 @@ index 789818d..476c747 100644
      return 0;
  }
  
-@@ -367,14 +392,26 @@ int32_t sceAppContentAddcontMount(uint32_t service_label, const OrbisNpUnifiedEn
+@@ -367,14 +400,26 @@ int32_t sceAppContentAddcontMount(uint32_t service_label, const OrbisNpUnifiedEn
          return (int32_t)ORBIS_APP_CONTENT_ERROR_PARAMETER;
      }
  

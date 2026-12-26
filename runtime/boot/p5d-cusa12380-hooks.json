@@ -412,6 +412,75 @@
       "function": "p3d_song_addon",
       "expect": "push rbp",
       "reason": "other game: add-on number of song edi: P5D counterpart of the P3D hook at 0x1a04d0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xd24c0",
+      "function": "p3d_item_owned",
+      "expect": "push rbp",
+      "reason": "other game: is item edi (costume, hair, accessory) owned; yes for the other title's items that are not DLC: P5D counterpart of the P3D hook at 0xcf380 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc5970",
+      "function": "p3d_saved_costume",
+      "expect": "push rbp",
+      "reason": "other game: saved costume of character edi for song esi; the default for the other title's dancers without that game's files: P5D counterpart of the P3D hook at 0xc2830 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc6470",
+      "function": "p3d_saved_hair",
+      "expect": "push rbp",
+      "reason": "other game: saved hair of character edi for song esi; the default for the other title's dancers without that game's files: P5D counterpart of the P3D hook at 0xc3330 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1016ad",
+      "function": "p3d_hook_outfits_ecx",
+      "expect": "cmp ecx, 0x7",
+      "reason": "other game: random outfit, ecx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfe56d (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x1016bf",
+      "function": "p3d_hook_outfits_eax",
+      "expect": "cmp eax, 0x8",
+      "reason": "other game: random outfit, eax = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfe57f (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x10170f",
+      "function": "p3d_hook_outfits_ecx",
+      "expect": "cmp ecx, 0x7",
+      "reason": "other game: random hair, ecx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfe5cf (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x101727",
+      "function": "p3d_hook_outfits_eax",
+      "expect": "cmp eax, 0x8",
+      "reason": "other game: random hair, eax = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfe5e7 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x101b55",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x7",
+      "reason": "other game: costume list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfea15 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x101b67",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x8",
+      "reason": "other game: costume list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfea27 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x101ba5",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x7",
+      "reason": "other game: hair list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfea65 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x101bbd",
+      "function": "p3d_hook_outfits_ebx",
+      "expect": "cmp ebx, 0x8",
+      "reason": "other game: hair list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfea7d (tools/dev/port_hooks.py)"
     }
   ]
 }

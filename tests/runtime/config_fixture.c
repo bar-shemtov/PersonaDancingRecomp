@@ -77,7 +77,8 @@ static int same(const Ps4Settings *a, const Ps4Settings *b) {
            a->render_height == b->render_height && a->fullscreen == b->fullscreen &&
            a->window_height == b->window_height && same_input(&a->input, &b->input) &&
            a->game_mouse == b->game_mouse && !strcmp(a->dlc_folder, b->dlc_folder) &&
-           !strcmp(a->save_folder, b->save_folder) && !strcmp(a->other_game_folder, b->other_game_folder) && a->scaling_filter == b->scaling_filter &&
+           !strcmp(a->save_folder, b->save_folder) && !strcmp(a->other_game_folder, b->other_game_folder) &&
+           !strcmp(a->other_dlc_folder, b->other_dlc_folder) && a->scaling_filter == b->scaling_filter &&
            a->sharpness == b->sharpness && a->anisotropy == b->anisotropy && a->anti_aliasing == b->anti_aliasing &&
            a->pause_button == b->pause_button && a->touch_controls == b->touch_controls &&
            a->button_icons == b->button_icons;
@@ -940,6 +941,7 @@ static void other_game_checks(const char *dir) {
     int rc = ps4_config_parse("[otherGame]\nname = \"x\"\n", &s, err, sizeof(err));
     check("unknown [otherGame] key rejected", rc == -1 && strstr(err, "unknown key 'otherGame.name'") && same(&s, &d), err);
     snprintf(s.other_game_folder, sizeof(s.other_game_folder), "%s", "games/\"P5D\"");
+    snprintf(s.other_dlc_folder, sizeof(s.other_dlc_folder), "%s", "games/dlc");
     back = d;
     rc = ps4_config_format(&s, text, sizeof(text)) > 0 ? ps4_config_parse(text, &back, err, sizeof(err)) : -2;
     check("format writes [otherGame] and round-trips", rc == 0 && strstr(text, "[otherGame]\n") && same(&back, &s), err);
@@ -949,11 +951,13 @@ static void other_game_checks(const char *dir) {
     env_put("HOME", "/Users/tester");
     ps4_config_load(&cfg, path, fake_getenv);
     check("no file: no other game", ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out)) == 0, "set");
-    write_text_file(path, "[otherGame]\nfolder = \"p5d\"\n");
+    write_text_file(path, "[otherGame]\nfolder = \"p5d\"\ndlcFolder = \"/dlc\"\n");
     ps4_config_load(&cfg, path, fake_getenv);
     snprintf(expect, sizeof(expect), "%s/other-game/p5d", dir);
     rc = ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out));
     check("relative other game folder resolves against the config file's folder", rc == 1 && !strcmp(out, expect), out);
+    rc = ps4_config_other_dlc_folder(&cfg, fake_getenv, out, sizeof(out));
+    check("the other game's DLC folder is a setting of its own", rc == 1 && !strcmp(out, "/dlc"), out);
     env_put("PS4_OTHER_GAME_DIR", "");
     rc = ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out));
     check("empty PS4_OTHER_GAME_DIR is ignored", rc == 1 && !strcmp(out, expect), out);
