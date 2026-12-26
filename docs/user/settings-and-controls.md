@@ -23,8 +23,9 @@ Mobile groups save imports and DLC under **Saves & DLC**.
 
 **CONFIG → PORT → System and saves → Menus** chooses whose menus you see, in either game: this game's, Persona 3's
 or Persona 5's. It applies when the game restarts. The main menu, song list, outfits, CONFIG, COLLECTION, TUTORIAL,
-SOCIAL, pause menu and results follow it, and so do the menus' music and clicks. The title screen, message windows and the display during songs stay those
-of the game you started. The QUIT row of the main menu is only in P3D with Persona 3's menus.
+SOCIAL and results follow it, and so do the menus' music and clicks. The title screen stays that of the game you started.
+Songs and SOCIAL events look like their own game with either choice: a Persona 5 song has Persona 5's display and pause
+menu, a Persona 5 event its text box. The QUIT row of the main menu is only in P3D with Persona 3's menus.
 
 SOCIAL opens with that game's characters. Press **Square** on the list of characters to change to the other game's,
 which look as they do there. Your save keeps the progress of the two SOCIALs apart. COLLECTION lists the dancers of both games.
@@ -89,6 +90,9 @@ the same few songs and outfits, its songs open each other, and its conversations
 its conversations ask for, such as combos and ranks, count that game's songs only. The CUSTOMIZE modifiers
 are shared. To open everything at once, use [the Progress page](#unlocking-songs-outfits-and-social). The outfits you pick for them are saved for each dancer, apart from those
 of the game's own dancers. The DLC of both games is listed once: most of it is the same in both.
+
+Adding or changing the other game's folder rebuilds the game once, because the display of its songs and the text
+box of its conversations are part of its program.
 
 The other folders are only read. Remove the lines to hide the songs again; the outfits and results stay in
 the save.

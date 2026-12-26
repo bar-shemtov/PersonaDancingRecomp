@@ -65,6 +65,10 @@ for debugging with `full_boot_build.py --opt 0`. `python3 tools/refresh_boot_ove
 `python3 tools/build_ps4gpu.py check-patch` verify that the tracked patches still reproduce the
 working trees.
 
+`--other-game /path/to/CUSA12380` (or P3D's folder in a P5D build) gives the other game's songs and SOCIAL
+events [their own display](combined-games.md#the-display-of-each-song-and-event). It copies code, so adding the
+game later needs a new build. `ios_build.py` and `linux_build.py` have the same option.
+
 DLC: put each extracted add-on folder into the DLC folder (`[dlc] folder` in `config.toml`, default
 `addcont` next to it; see [settings and controls](../user/settings-and-controls.md)).
 

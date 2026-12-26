@@ -14,9 +14,10 @@ P3D (CUSA12636) and P5D (CUSA12380) are two builds of one program with one numbe
 - A file that is only on one disc is named by such a number, so the two discs do not clash.
 - Both games already ship some content of the other, as add-ons. The code to play it was there.
 
-So no assets are converted and no code of the other executable runs. The game that was started (the base)
-reads two more archives, and hooks correct the places that assume the other title's content is
-missing or an add-on.
+So no assets are converted. The game that was started (the base) reads two more archives, and hooks correct the
+places that assume the other title's content is missing or an add-on. Two parts exist in one executable only, the
+song's display and the message windows. A build that is given both games
+[copies the other one's code](#the-display-of-each-song-and-event).
 
 ## What was added
 
@@ -29,6 +30,7 @@ missing or an add-on.
 | Outfits | `p3d_hook_outfits_*`, `p3d_saved_costume`, `p3d_saved_hair` | Lets the other game's dancers wear what they own, not only their default |
 | Add-ons | `add_addon_slots`, `modules/libSceAppContent` | Fills the other title's empty add-on slots and scans the second add-on folder. A number the base game has is skipped |
 | Menus | `games/p3d/p3d_title.c`, `[display] menuLook` | Shows either title's menus in either game; the main menu's dancers come from both casts. See [Menus of either game](#menus-of-either-game) |
+| Song display and message windows | `pkg/graft`, `runtime/boot/graft-*.json`, `games/p3d/p3d_graft.c` | Each song and event keeps the look of its own game. See [below](#the-display-of-each-song-and-event) |
 | Folder choice | macOS and Linux launchers (Extras), `ps4_ios_setup.m` | The user picks the folders; the same game twice is refused |
 
 The paths are below `pkg/runtime/` of the [translator overlay](translator-overlay.md). One source serves both games: `kGames`
@@ -74,15 +76,43 @@ functions differ.
 - The next dancer of the main menu comes from `140d50` (P5D `144010`), a list of each dancer's friends. With the
   other game's folder the casts take turns.
 
-The title screen, the message windows and the song itself still look like the running game. The last two
-are compiled for one title only.
+The title screen still looks like the running game.
 
 - The menu music is one cue sheet per title (`sound/bgm/p3d_bgm.acb`, `p5d_bgm.acb`) with the same cue numbers, so
   `p3d_title_media.c` loads the other file. The menus' clicks are group 1 of the common sounds (cues from 10000), also
   numbered alike; the other groups of that sheet are not, so it is loaded as a second player for the clicks only.
-- The picture beside SOCIAL's choices has the same parts in both titles, so the message window draws the other
-  title's sheet (`message_win_p3.bin`, `message_win_p5.bin`) with two part numbers and the place of the eyes changed.
+- In a build without the other game's code, the picture beside SOCIAL's choices is still that of the event: it has
+  the same parts in both titles, so the message window draws the other title's sheet (`message_win_p3.bin`, `message_win_p5.bin`) with two part numbers and the place of the eyes changed.
   The event's number tells whose it is, whichever menus are shown.
+
+### The display of each song and event
+
+The two executables differ in 46 functions. Most are the message windows (`48c50`–`4eb10`, P5D `48c50`–`51c50`) and the
+song's display with its notes, score, combo and FEVER (`188cd0`–`19d890`, P5D `18bf90`–`1a0380`). Each executable has
+its own version only. Everything they call or read is in both.
+
+- **At build time**, `full_boot_build.py --other-game` (or the app's builder, from the chosen folder) prepares the other
+  `eboot.bin` too. `pkg/graft` copies those functions and the constants behind the loaded modules, at the same
+  distance from each other, so branches and jump tables inside the copy stay valid. References that leave the copy are
+  changed to the same function or variable of this executable. The translator then handles the copy like any other
+  code: it is compiled ahead of time, and nothing is loaded or changed at run time.
+- **The profile** `runtime/boot/graft-<from>-into-<to>.json` holds the ranges, the entries and the address of each
+  counterpart. [`graft_profile.py`](../../tools/dev/graft_profile.py) writes it: it pairs the functions that are
+  equal in both executables and reads the counterparts from the pairs. The translator checks both SHA-256 values and every
+  reference, and refuses one that is not listed.
+- **At run time**, `p3d_graft.c` replaces the ten functions through which the common code enters either version. A song
+  gets the version of its number (`[data+218]` of the loading task), an event that of its number. Two kinds of
+  message window are in a table that the game copies at boot, with their function and data size; an event of the other
+  title exchanges the entries, and the 14 text colors.
+- Copied code asks `cc3a0` too. It always gets its own title.
+- The pictures need no change: each version asks for its own files by name, and both discs are mounted. The message
+  windows' are loaded at boot, the other title's after the game's own.
+- The pause menu, with the CONFIG and CUSTOMIZE pages opened from it, exists in both executables and needs no copy.
+  `p3d_title.c` lets the menus' functions answer with the song's title for as long as the song has a pause menu (created at
+  `5cc91` with the song, closed by `1689c0`), except the loading screen and the results. The button legend is made once
+  for all menus, so it loads the pictures of both looks (`13edfb`).
+- `recomp_graft_base` is 0 in a build without the other game. Everything then shows the running game's display,
+  as it does when the other folder is missing at run time.
 
 ### Progress of each title
 
@@ -122,7 +152,7 @@ events' conditions and rewards. Most of the records belong to a song, dancer or 
 3. Get the P5D addresses with `tools/dev/port_hooks.py` and read them in the P5D listing: matching
    instructions are a proposal, not proof. The menus of the two games differ, so test both.
 4. Refresh the patch and index ([overlay workflow](translator-overlay.md)) and run the fixtures
-   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_social_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
+   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_social_test.py`, `p3d_graft_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
 5. Look at it in both games with [`drive_game.py`](testing.md#controlling-the-game):
 
    ```sh
