@@ -62,6 +62,17 @@ struct LauncherSettings: Codable {
     var gameFolder: String?
     var dlcFolder: String?
     var savesFolder: String?
+    /// The other game's folder and its DLC: its songs, dancers and outfits are added to this game.
+    var otherGameFolder: String?
+    var otherDLCFolder: String?
+
+    /// Forget everything but the game folder; the rest lives in the game's own settings file.
+    mutating func clearExtras() {
+        dlcFolder = nil
+        savesFolder = nil
+        otherGameFolder = nil
+        otherDLCFolder = nil
+    }
 
     /// ~/Library/Application Support/PS4Recomp, from $HOME like the builder (os.UserHomeDir) and the game
     /// (ps4_config_default_path), so all three use the same folder when HOME is set for a test run.
@@ -117,6 +128,8 @@ final class LauncherModel: ObservableObject {
     @Published var gameValid = false
     @Published var title = ""
     @Published var titleID = ""
+    /// The game whose songs can be added to the chosen one, named by its profile.
+    @Published var otherGame = "Other game"
     @Published var stage = ""
     @Published var stageMessage = ""
     @Published var percent: Double? = nil
@@ -152,8 +165,7 @@ final class LauncherModel: ObservableObject {
     func start() {
         // Older launchers remembered these selections even after the game
         // changed them. Only write folders explicitly chosen during this setup.
-        settings.dlcFolder = nil
-        settings.savesFolder = nil
+        settings.clearExtras()
         guard let folder = settings.gameFolder else { phase = .setup; return }
         refreshStatus(folder: folder, autoBuild: true)
     }
@@ -177,6 +189,7 @@ final class LauncherModel: ObservableObject {
             }
             self.title = status["title"] as? String ?? ""
             self.titleID = status["title_id"] as? String ?? ""
+            if let other = status["other_game"] as? String, !other.isEmpty { self.otherGame = other }
             if status["state"] as? String == "ready" {
                 self.executable = status["executable"] as? String ?? ""
                 self.workingDir = status["working_dir"] as? String ?? ""
@@ -210,10 +223,14 @@ final class LauncherModel: ObservableObject {
         var result = ""
         var valid = false
         var checkedTitle = ""
+        var checkedID = ""
+        var checkedOther = ""
         let check = BuilderRun(arguments: ["check-game", "--game", folder], onEvent: { event in
             if event["event"] as? String == "game" {
                 valid = true
                 checkedTitle = event["title"] as? String ?? ""
+                checkedID = event["title_id"] as? String ?? ""
+                checkedOther = event["other_game"] as? String ?? ""
                 result = "\(event["title_id"] as? String ?? "")  /  Version \(event["app_ver"] as? String ?? "")"
             } else if event["event"] as? String == "error" {
                 result = event["message"] as? String ?? "Not usable."
@@ -221,6 +238,8 @@ final class LauncherModel: ObservableObject {
         }, onExit: { [weak self] status in
             guard let self, self.settings.gameFolder == folder else { return }
             self.title = checkedTitle
+            self.titleID = checkedID
+            self.otherGame = checkedOther.isEmpty ? "Other game" : checkedOther
             self.gameCheck = result.isEmpty ? "The game check failed." : result
             self.gameValid = valid && status == 0
         })
@@ -230,7 +249,7 @@ final class LauncherModel: ObservableObject {
     func continueSetup() {
         guard let folder = settings.gameFolder, gameValid else { return }
         message = ""
-        for case let path? in [settings.dlcFolder, settings.savesFolder] {
+        for case let path? in [settings.dlcFolder, settings.savesFolder, settings.otherGameFolder, settings.otherDLCFolder] {
             if path.utf8.count >= 1024 || path.utf8.contains(where: { $0 < 0x20 }) {
                 show("Choose a shorter folder path without control characters.", error: true)
                 return
@@ -239,6 +258,8 @@ final class LauncherModel: ObservableObject {
         var args = ["set-folders", "--game", folder]
         if let dlc = settings.dlcFolder, !dlc.isEmpty { args += ["--dlc", dlc] }
         if let saves = settings.savesFolder, !saves.isEmpty { args += ["--saves", saves] }
+        if let other = settings.otherGameFolder, !other.isEmpty { args += ["--other-game", other] }
+        if let dlc = settings.otherDLCFolder, !dlc.isEmpty { args += ["--other-dlc", dlc] }
         if args.count == 3 { finishSetup(folder); return }
         phase = .checking
         stageMessage = "Saving folders…"
@@ -258,8 +279,7 @@ final class LauncherModel: ObservableObject {
     }
 
     private func finishSetup(_ folder: String) {
-        settings.dlcFolder = nil
-        settings.savesFolder = nil
+        settings.clearExtras()
         settings.save()
         refreshStatus(folder: folder, autoBuild: true)
     }
@@ -574,7 +594,7 @@ struct LauncherScreen: View {
     var boxTitle: String {
         switch model.phase {
         case .setup: "Game folder"
-        case .extras: "DLC & saves"
+        case .extras: "DLC, saves & songs"
         case .tools: "Developer tools needed"
         case .checking: "Checking"
         case .building: "Building"
@@ -644,13 +664,20 @@ struct LauncherScreen: View {
 
     var extras: some View {
         VStack(alignment: .leading, spacing: PS4_UI_SPACE_M) {
-            Text("Optional. Leave either folder blank to keep the in-game setting.")
+            Text("Optional. Leave a folder blank to keep its current setting.")
             FolderRow(label: "DLC folder", detail: "One folder per add-on", path: model.settings.dlcFolder,
                       choose: { model.choose(\.dlcFolder, prompt: "Choose the folder that contains your DLC folders.") },
                       clear: { model.settings.dlcFolder = nil })
             FolderRow(label: "Save folder", detail: "Existing save data", path: model.settings.savesFolder,
                       choose: { model.choose(\.savesFolder, prompt: "Choose your existing save-data folder.") },
                       clear: { model.settings.savesFolder = nil })
+            FolderRow(label: "\(model.otherGame) folder", detail: "Adds its songs, dancers and outfits to this game",
+                      path: model.settings.otherGameFolder,
+                      choose: { model.choose(\.otherGameFolder, prompt: "Choose the decrypted folder of \(model.otherGame) containing eboot.bin and sce_sys.") },
+                      clear: { model.settings.otherGameFolder = nil })
+            FolderRow(label: "\(model.otherGame) DLC", detail: "One folder per add-on", path: model.settings.otherDLCFolder,
+                      choose: { model.choose(\.otherDLCFolder, prompt: "Choose the folder that contains the DLC folders of \(model.otherGame).") },
+                      clear: { model.settings.otherDLCFolder = nil })
             HStack {
                 Button("Back") { model.message = ""; model.phase = .setup }
                     .buttonStyle(.theme).keyboardShortcut(.cancelAction)

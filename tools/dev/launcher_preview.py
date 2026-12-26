@@ -55,6 +55,11 @@ render("setup-error") {
     $0.show($0.gameCheck, error: true)
     $0.phase = .setup
 }
+render("extras") {
+    $0.otherGame = "Persona 5 Dancing"
+    $0.settings.otherGameFolder = "/Users/you/Games/Persona 5 Dancing"
+    $0.phase = .extras
+}
 render("tools") {
     $0.toolsMessage = "Apple's Command Line Tools are needed to compile the game."
     $0.phase = .tools

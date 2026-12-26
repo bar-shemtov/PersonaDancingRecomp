@@ -130,6 +130,18 @@ hooks with P3D as the other game; `kGames` in the source has both sets of addres
 | `c4d90`, `458f0`, `45bd0` | Title picture of a song: part number, part record, draw | P5D's title sheet (`init_P5.bin`, requested at `140b28`) for 201–225, through a marked part number |
 | `1893b3`, `1893eb` | Requests for the dancer and artist captions, `[r13+218]` = song | Path in `telop/P5` instead of `telop/P3` |
 
+| `cf380` | Item owned (flag `300`+index in the save) | Yes for the other title's items that are neither add-ons nor unused; the save is not changed |
+| `fe56d`…`fe5e7` in `fe4f0`, `fea15`…`fea7d` in `fe950` | Random outfit and outfit list: the other title's main eight get only their default costume and hair | Lifts that limit while the other game's data is mounted |
+| `c2830`, `c3330` | Saved costume and hair of a dancer | Default when the choice is an outfit of the other game and its data is not mounted; the save keeps the choice |
+
+Items are at `599c00`: six categories × {table, count}, records of `3c` bytes with the title at `+0`
+(1 P3, 2 P5, 3 both), flags at `+8` (1 unused, 4 add-on), the characters at `+c` and the add-on number at
+`+10`. The table is the same in both games, and outfits are saved for each character, so the two titles'
+choices never share a slot. Add-ons share one numbering, 1–69: 1–8, 66 and 68 are P3D's, 9–22, 67 and 69
+P5D's, the rest are in both. Each game's five language tables (`625b70` on, 70 slots of `30` bytes) leave the
+other's slots empty; `add_addon_slots` fills them at boot. `libSceAppContent` scans the other game's
+add-on folder after the game's own and skips numbers it already has.
+
 `cc3a0` answers "which game" (0 in P3D, 1 in P5D) at 969 call sites. It is left alone: it
 also selects menus and saves. `P3D_DEV_SONGS=201,219` lists only the named songs, which keeps
 probes of one song independent of list order.

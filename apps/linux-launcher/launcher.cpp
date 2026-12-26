@@ -48,7 +48,7 @@ extern char** environ;
 namespace {
 
 // The executable/version profile tools/linux_build.py builds (runtime/boot/p3d-cusa12636-hooks.json).
-constexpr const char* kTitleId = "CUSA12636";
+std::string g_title_id = "CUSA12636"; // the chosen game; set when its folder was checked
 constexpr const char* kAppName = "Persona Dancing Recomp";
 
 double Now() {
@@ -166,7 +166,7 @@ fs::path DataRoot() {
     return fs::path(home && home[0] == '/' ? home : "/") / ".local/share/PS4Recomp";
 }
 
-fs::path TitleFolder() { return DataRoot() / kTitleId; }
+fs::path TitleFolder() { return DataRoot() / g_title_id; }
 
 // A path for display, with the home folder as ~.
 std::string Pretty(const fs::path& path) {
@@ -178,12 +178,14 @@ std::string Pretty(const fs::path& path) {
 
 struct Settings {
     std::string gameFolder, dlcFolder, savesFolder;
+    // The other game's folder and its DLC: its songs, dancers and outfits are added to this game.
+    std::string otherGameFolder, otherDlcFolder;
 
     static fs::path File() { return DataRoot() / "launcher.json"; }
 
     static Settings Load() {
         auto values = JsonFlat(ReadFile(File()));
-        return Settings{values["gameFolder"], values["dlcFolder"], values["savesFolder"]};
+        return Settings{values["gameFolder"], values["dlcFolder"], values["savesFolder"], {}, {}};
     }
 
     bool Save() const {
@@ -435,10 +437,13 @@ public:
 
     void ContinueSetup() {
         if (settings.gameFolder.empty() || !gameValid || Choosing()) return;
-        const auto error = SaveFolders(ConfigPath(), settings.dlcFolder, settings.savesFolder);
+        const auto error = SaveFolders(ConfigPath(), g_title_id,
+            {settings.dlcFolder, settings.savesFolder, settings.otherGameFolder, settings.otherDlcFolder});
         if (!error.empty()) { Show(error, true); return; }
         settings.dlcFolder.clear();
         settings.savesFolder.clear();
+        settings.otherGameFolder.clear();
+        settings.otherDlcFolder.clear();
         if (!settings.Save()) { Show("Could not save " + Pretty(Settings::File()), true); return; }
         Show("", false);
         RefreshStatus(true);
@@ -637,6 +642,7 @@ private:
         if (ExitedCleanly(*status) && !json.empty()) {
             auto game = JsonFlat(json);
             title = game["title"];
+            g_title_id = game["title_id"];
             gameCheck = game["title_id"] + "  /  Version " + game["app_ver"];
             gameValid = true;
         } else {
@@ -751,7 +757,7 @@ private:
         const double seconds = Now() - buildStarted_;
         std::string stamp = "{\n  \"game_folder\" : " + JsonQuote(settings.gameFolder) + ",\n  \"source\" : " +
                             JsonQuote(SourceRevision()) + ",\n  \"seconds\" : " + std::to_string(static_cast<long>(seconds)) +
-                            ",\n  \"title_id\" : " + JsonQuote(kTitleId) + "\n}\n";
+                            ",\n  \"title_id\" : " + JsonQuote(g_title_id) + "\n}\n";
         WriteFileAtomic(staging / "stamp.json", stamp);
         fs::copy_file(base / "build.log", staging / "build.log", fs::copy_options::overwrite_existing, error);
         const fs::path current = base / "current", previous = base / "previous";
@@ -900,9 +906,13 @@ void SetupView(Launcher& model, float width) {
 }
 
 void ExtrasView(Launcher& model, float width) {
-    Body("Optional. Leave either folder blank to keep the in-game setting.");
+    Body("Optional. Leave a folder blank to keep its current setting.");
     FolderRow(model, "DLC folder", "One folder per add-on", &Settings::dlcFolder, width);
     FolderRow(model, "Save folder", "Existing save data", &Settings::savesFolder, width);
+    const std::string other = OtherGameName(g_title_id);
+    FolderRow(model, (other + " folder").c_str(), "Adds its songs, dancers and outfits to this game",
+              &Settings::otherGameFolder, width);
+    FolderRow(model, (other + " DLC").c_str(), "One folder per add-on", &Settings::otherDlcFolder, width);
     ImGui::Spacing();
     const float left = ImGui::GetCursorPosX();
     if (model.Choosing()) return;
@@ -1001,7 +1011,7 @@ volatile sig_atomic_t shotRequested = 0;
 const char* BoxTitle(const Launcher& model) {
     switch (model.phase) {
     case Phase::Setup: return "Game folder";
-    case Phase::Extras: return "DLC & saves";
+    case Phase::Extras: return "DLC, saves & songs";
     case Phase::Tools: return "Build tools needed";
     case Phase::Checking: return "Checking";
     case Phase::Building: return "Building";
@@ -1125,7 +1135,8 @@ int Preview(SDL_Renderer* renderer, SDL_Window* window, Launcher& model, const f
         {"setup-valid", [&] { model.settings.gameFolder = game; model.gameValid = true; model.title = "Persona 3: Dancing in Moonlight";
                               model.gameCheck = "CUSA12636  /  Version 01.00"; }},
         {"extras", [&] { model.phase = Phase::Extras; }},
-        {"extras-selected", [&] { model.settings.dlcFolder = "/home/player/Games/addcont"; }},
+        {"extras-selected", [&] { model.settings.dlcFolder = "/home/player/Games/addcont";
+                                  model.settings.otherGameFolder = "/home/player/Games/CUSA12380"; }},
         {"setup-invalid", [&] { model.phase = Phase::Setup; model.settings.gameFolder = "/home/player/Downloads"; model.gameValid = false; model.title.clear();
                                 model.gameCheck = "/home/player/Downloads is not an extracted game folder: eboot.bin is missing (choose the folder that contains eboot.bin and sce_sys)"; }},
         {"tools", [&] { model.settings.gameFolder = game; model.title = "Persona 3: Dancing in Moonlight"; model.phase = Phase::Tools;

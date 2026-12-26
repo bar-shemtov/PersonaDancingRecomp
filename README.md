@@ -18,9 +18,9 @@ You need your own copy of the game. This repository contains no game code or ass
 | iPhone and iPad | Playable from a personal sideloaded build, with touch controls |
 | iPhone Duo | Playable open and closed, with a two-screen portrait layout and an editable pad |
 | Linux x86-64 | New and experimental: reaches the story with scripted input; songs untested |
-| Persona 5: Dancing in Starlight | Early: boots on Linux to the tutorial; no song completed |
+| Persona 5: Dancing in Starlight | Plays on macOS and Linux; several songs completed by hand |
 
-Only the US release of P3D (CUSA12636, version 01.00) is supported. Code the port does
+Only the US releases, version 01.00, are supported: P3D (CUSA12636) and P5D (CUSA12380). Code the port does
 not handle stops the game with an error instead of being skipped. Correctness is checked
 by playing and by targeted tests, not proven for every code path.
 

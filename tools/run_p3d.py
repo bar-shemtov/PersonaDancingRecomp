@@ -70,8 +70,8 @@ def candidates() -> list[dict]:
     return sorted(builds, key=lambda item: item["linked"], reverse=True)
 
 
-def config_folder_setting(config: Path, section: str) -> str | None:
-    """The folder value of [section] in config.toml ("" = default), or None when there is no such key."""
+def config_folder_setting(config: Path, section: str, key: str = "folder") -> str | None:
+    """The folder value `key` of [section] in config.toml ("" = default), or None when there is no such key."""
     try:
         lines = config.read_text(errors="replace").splitlines()
     except OSError:
@@ -83,7 +83,7 @@ def config_folder_setting(config: Path, section: str) -> str | None:
         if stripped.startswith("["):
             in_section = stripped == f"[{section}]"
         elif in_section:
-            match = re.fullmatch(r'\s*folder\s*=\s*"((?:[^"\\]|\\.)*)"\s*(?:#.*)?', text)
+            match = re.fullmatch(rf'\s*{key}\s*=\s*"((?:[^"\\]|\\.)*)"\s*(?:#.*)?', text)
             if match:
                 return re.sub(r'\\(.)', r"\1", match.group(1))
     return None
@@ -130,6 +130,18 @@ def configured_other_game_folder(app_dir: Path) -> tuple[Path, str] | None:
     if not folder.is_absolute():
         folder = config.parent / folder
     return folder, "config.toml [otherGame] folder"
+
+
+def configured_other_dlc_folder(app_dir: Path) -> tuple[Path, str] | None:
+    """The other game's DLC when PS4_OTHER_ADDCONT_DIR is unset (mirrors ps4_config_other_dlc_folder)."""
+    config = configured_config_path(app_dir)
+    value = config_folder_setting(config, "otherGame", "dlcFolder") or ""
+    if not value:
+        return None
+    folder = Path(os.path.expanduser(value))
+    if not folder.is_absolute():
+        folder = config.parent / folder
+    return folder, "config.toml [otherGame] dlcFolder"
 
 
 def git(*args: str) -> str:
@@ -236,6 +248,9 @@ def main() -> int:
     other_dir = None
     if os.environ.get("PS4_OTHER_GAME_DIR"):
         other_dir = (Path.cwd() / os.path.expanduser(os.environ["PS4_OTHER_GAME_DIR"])).resolve()
+    other_dlc_dir = None
+    if os.environ.get("PS4_OTHER_ADDCONT_DIR"):
+        other_dlc_dir = (Path.cwd() / os.path.expanduser(os.environ["PS4_OTHER_ADDCONT_DIR"])).resolve()
 
     binary = item["binary"]
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -288,6 +303,9 @@ def main() -> int:
     other = (other_dir, "PS4_OTHER_GAME_DIR") if other_dir else configured_other_game_folder(app_dir)
     if other:
         print(f"Songs of: {other[0]} ({other[1]}){'' if other[0].is_dir() else ' (missing: no songs added)'}")
+    other_dlc = (other_dlc_dir, "PS4_OTHER_ADDCONT_DIR") if other_dlc_dir else configured_other_dlc_folder(app_dir)
+    if other_dlc:
+        print(f"Its DLC:  {other_dlc[0]} ({other_dlc[1]}){'' if other_dlc[0].is_dir() else ' (missing: no add-ons added)'}")
     if args.dry_run:
         return 0
 
@@ -299,6 +317,8 @@ def main() -> int:
         environment["PS4_SAVEDATA_DIR"] = str(saves_dir)
     if other_dir is not None:
         environment["PS4_OTHER_GAME_DIR"] = str(other_dir)
+    if other_dlc_dir is not None:
+        environment["PS4_OTHER_ADDCONT_DIR"] = str(other_dlc_dir)
     lock = acquire_game_lock()
     launch = binary
     if sys.platform == "darwin" and os.environ.get("PS4_KEEP_PROCESS_NAME") != "1":

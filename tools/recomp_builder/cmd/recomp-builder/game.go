@@ -33,6 +33,7 @@ type Profile struct {
 	IOSBundleID   string `json:"ios_bundle_id"`
 	Optimization  string `json:"optimization"`
 	SupportedNote string `json:"supported_note"`
+	OtherGame     string `json:"other_game"` // name of the game whose songs can be added
 	dir           string
 }
 
@@ -48,7 +49,7 @@ type GameInfo struct {
 }
 
 func (g *GameInfo) fields() map[string]any {
-	return map[string]any{"dir": g.Dir, "title_id": g.TitleID, "title": g.Title, "app_ver": g.AppVer,
+	return map[string]any{"dir": g.Dir, "title_id": g.TitleID, "title": g.Title, "app_ver": g.AppVer, "other_game": g.Profile.OtherGame,
 		"container": g.Image.Container, "prepared_elf_sha256": g.Image.SHA256()}
 }
 
@@ -97,8 +98,8 @@ func loadProfiles(resources string) (map[string]*Profile, error) {
 
 var titleIDPattern = regexp.MustCompile(`^[A-Z]{4}[0-9]{5}$`)
 
-// checkGame validates a decrypted game folder against the bundled profiles.
-func checkGame(dir, resources string) (*GameInfo, error) {
+// readGameFolder reads the identity of an extracted game folder from its param.sfo.
+func readGameFolder(dir string) (*GameInfo, error) {
 	if dir == "" {
 		return nil, &userError{"no-folder", "Choose the decrypted game folder."}
 	}
@@ -139,6 +140,15 @@ func checkGame(dir, resources string) (*GameInfo, error) {
 		AppVer: sfo["APP_VER"].Text}
 	if !titleIDPattern.MatchString(info.TitleID) {
 		return nil, &userError{"not-game", fmt.Sprintf("param.sfo has no usable TITLE_ID (%q).", info.TitleID)}
+	}
+	return info, nil
+}
+
+// checkGame validates a decrypted game folder against the bundled profiles.
+func checkGame(dir, resources string) (*GameInfo, error) {
+	info, err := readGameFolder(dir)
+	if err != nil {
+		return nil, err
 	}
 	profiles, err := loadProfiles(resources)
 	if err != nil {
@@ -362,10 +372,21 @@ func staleReason(old, now map[string]any) string {
 	return "The game files changed; the game is built again."
 }
 
-// setFolders writes [dlc] folder and [saves] folder into the title's config.toml, the keys the
-// in-game menu edits. An empty value leaves the key as it is.
-func setFolders(gameDir, resources, support, dlc, saves string) int {
+// folders are the choices of set-folders; an empty one leaves its key as it is.
+type folders struct{ dlc, saves, otherGame, otherDLC string }
+
+// setFolders writes the folders into the title's config.toml, the keys the in-game menu and the
+// game read: [dlc] folder, [saves] folder, [otherGame] folder and [otherGame] dlcFolder.
+func setFolders(gameDir, resources, support string, chosen folders) int {
 	game, err := checkGame(gameDir, resources)
+	if err == nil && chosen.otherGame != "" {
+		err = checkOtherGame(chosen.otherGame, game.TitleID, resources)
+	}
+	for _, dir := range []string{chosen.dlc, chosen.otherDLC} {
+		if err == nil && dir != "" {
+			err = checkDLC(dir)
+		}
+	}
 	if err != nil {
 		return failWith(err, "settings", "")
 	}
@@ -377,9 +398,10 @@ func setFolders(gameDir, resources, support, dlc, saves string) int {
 	if data, err := os.ReadFile(path); err == nil {
 		text = string(data)
 	}
-	for _, item := range [][2]string{{"dlc", dlc}, {"saves", saves}} {
-		if item[1] != "" {
-			text = setTOMLFolder(text, item[0], item[1])
+	for _, item := range [][3]string{{"dlc", "folder", chosen.dlc}, {"saves", "folder", chosen.saves},
+		{"otherGame", "folder", chosen.otherGame}, {"otherGame", "dlcFolder", chosen.otherDLC}} {
+		if item[2] != "" {
+			text = setTOMLString(text, item[0], item[1], item[2])
 		}
 	}
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
@@ -389,17 +411,46 @@ func setFolders(gameDir, resources, support, dlc, saves string) int {
 	return 0
 }
 
-var folderKey = regexp.MustCompile(`^\s*folder\s*=`)
+// checkOtherGame accepts an extracted folder of another supported game. Only its data is read, so
+// its executable may be any version.
+func checkOtherGame(dir, titleID, resources string) error {
+	info, err := readGameFolder(dir)
+	if err != nil {
+		return err
+	}
+	profiles, err := loadProfiles(resources)
+	if err != nil {
+		return err
+	}
+	if info.TitleID == titleID {
+		return &userError{"same-game", "The other game's folder is this game again (" + titleID + "). Choose the other game's folder."}
+	}
+	if profiles[info.TitleID] == nil {
+		return &userError{"unsupported-title", fmt.Sprintf("Songs of %s (%s) cannot be added.", info.Title, info.TitleID)}
+	}
+	return nil
+}
+
+// checkDLC refuses a folder of packages that were not extracted: the game would list no add-ons.
+func checkDLC(dir string) error {
+	packages, _ := filepath.Glob(filepath.Join(dir, "*.pkg"))
+	extracted, _ := filepath.Glob(filepath.Join(dir, "*", "sce_sys", "param.sfo"))
+	if len(packages) > 0 && len(extracted) == 0 {
+		return &userError{"package", "The DLC folder " + dir + " contains .pkg packages. Extract them first, one folder per add-on."}
+	}
+	return nil
+}
 
 func tomlString(value string) string {
 	value = strings.ReplaceAll(value, `\`, `\\`)
 	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 }
 
-// setTOMLFolder sets `folder = "..."` in [section], adding the key or the section when missing.
-func setTOMLFolder(text, section, value string) string {
+// setTOMLString sets `key = "..."` in [section], adding the key or the section when missing.
+func setTOMLString(text, section, key, value string) string {
 	lines := strings.Split(text, "\n")
-	line := "folder = " + tomlString(value)
+	line := key + " = " + tomlString(value)
+	present := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(key) + `\s*=`)
 	in, sectionAt := false, -1
 	for i, l := range lines {
 		trimmed := strings.TrimSpace(l)
@@ -414,7 +465,7 @@ func setTOMLFolder(text, section, value string) string {
 			}
 			continue
 		}
-		if in && folderKey.MatchString(l) {
+		if in && present.MatchString(l) {
 			lines[i] = line
 			return strings.Join(lines, "\n")
 		}
