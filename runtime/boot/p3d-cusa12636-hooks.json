@@ -470,6 +470,59 @@
       "function": "p3d_hook_sprite_quad",
       "expect": "call 0x204780",
       "reason": "sprite part draw: the quad (rsi = normalized texture rectangle, rbx = part record, texel rectangle at +0x28; xmm0..2 = x, y, scale); while the main menu draws QUIT, the part it crops gets the crop's texture rectangle and position (pkg/runtime/games/p3d/p3d_main_menu.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x20b830",
+      "function": "p3d_mount_base_archives",
+      "expect": "push rbp",
+      "reason": "other game: boot binds ps4.cpk and data.cpk (0x20b930 each); the host then binds the other disc's two archives below them and marks its songs in the song table (0x646f80) as add-ons (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1a9700",
+      "function": "p3d_song_available",
+      "expect": "push rbp",
+      "reason": "other game: is song edi available (unlock table 0x64fb00); yes for the other disc's songs when it is bound (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc4d90",
+      "function": "p3d_song_title_part",
+      "expect": "push rbp",
+      "reason": "other game: song edi's picture in the music title sheet; the other disc's songs get a marked part number (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x458f0",
+      "function": "p3d_sprite_record",
+      "expect": "push rbp",
+      "reason": "other game: part record of a sprite sheet (rdi, esi); a marked title part is read from the other game's title sheet (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0x140b28",
+      "function": "p3d_hook_init_resources",
+      "expect": "call 0xd8a50",
+      "reason": "other game: init task, rbx = resource list with the game's init archive requested; also requests the other game's title sheet (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0x1893b3",
+      "function": "p3d_hook_telop_dancer",
+      "expect": "call 0x203a40",
+      "reason": "other game: in-song caption with the dancer's name (rcx = path, [r13+0x218] = song); read from the other game's folder (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "address": "0x1893eb",
+      "function": "p3d_hook_telop_artist",
+      "expect": "call 0x203a40",
+      "reason": "other game: in-song caption with the artist (rcx = path, [r13+0x218] = song); read from the other game's folder (pkg/runtime/games/p3d/p3d_other_game.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1a04d0",
+      "function": "p3d_song_addon",
+      "expect": "push rbp",
+      "reason": "other game: add-on number of song edi; 0 (none) for the other disc's songs, which the game would stop on (pkg/runtime/games/p3d/p3d_other_game.c)"
     }
   ]
 }

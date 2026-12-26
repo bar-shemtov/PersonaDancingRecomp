@@ -77,7 +77,7 @@ static int same(const Ps4Settings *a, const Ps4Settings *b) {
            a->render_height == b->render_height && a->fullscreen == b->fullscreen &&
            a->window_height == b->window_height && same_input(&a->input, &b->input) &&
            a->game_mouse == b->game_mouse && !strcmp(a->dlc_folder, b->dlc_folder) &&
-           !strcmp(a->save_folder, b->save_folder) && a->scaling_filter == b->scaling_filter &&
+           !strcmp(a->save_folder, b->save_folder) && !strcmp(a->other_game_folder, b->other_game_folder) && a->scaling_filter == b->scaling_filter &&
            a->sharpness == b->sharpness && a->anisotropy == b->anisotropy && a->anti_aliasing == b->anti_aliasing &&
            a->pause_button == b->pause_button && a->touch_controls == b->touch_controls &&
            a->button_icons == b->button_icons;
@@ -929,6 +929,48 @@ static void save_checks(const char *dir) {
           out);
 }
 
+/* --- [otherGame] folder: parse, format, PS4_OTHER_GAME_DIR (ps4_config_other_game_folder) --- */
+static void other_game_checks(const char *dir) {
+    Ps4Settings s, d, back;
+    Ps4Config cfg;
+    char err[256], out[1024], path[1024], expect[1200], cwd[1024], text[8192];
+    ps4_config_defaults(&d);
+    check("other game folder defaults to none", d.other_game_folder[0] == '\0', d.other_game_folder);
+    s = d;
+    int rc = ps4_config_parse("[otherGame]\nname = \"x\"\n", &s, err, sizeof(err));
+    check("unknown [otherGame] key rejected", rc == -1 && strstr(err, "unknown key 'otherGame.name'") && same(&s, &d), err);
+    snprintf(s.other_game_folder, sizeof(s.other_game_folder), "%s", "games/\"P5D\"");
+    back = d;
+    rc = ps4_config_format(&s, text, sizeof(text)) > 0 ? ps4_config_parse(text, &back, err, sizeof(err)) : -2;
+    check("format writes [otherGame] and round-trips", rc == 0 && strstr(text, "[otherGame]\n") && same(&back, &s), err);
+
+    snprintf(path, sizeof(path), "%s/other-game/config.toml", dir);
+    env_clear();
+    env_put("HOME", "/Users/tester");
+    ps4_config_load(&cfg, path, fake_getenv);
+    check("no file: no other game", ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out)) == 0, "set");
+    write_text_file(path, "[otherGame]\nfolder = \"p5d\"\n");
+    ps4_config_load(&cfg, path, fake_getenv);
+    snprintf(expect, sizeof(expect), "%s/other-game/p5d", dir);
+    rc = ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out));
+    check("relative other game folder resolves against the config file's folder", rc == 1 && !strcmp(out, expect), out);
+    env_put("PS4_OTHER_GAME_DIR", "");
+    rc = ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out));
+    check("empty PS4_OTHER_GAME_DIR is ignored", rc == 1 && !strcmp(out, expect), out);
+    env_clear();
+    env_put("PS4_OTHER_GAME_DIR", "rel/p5d");
+    rc = ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out));
+    if (!getcwd(cwd, sizeof(cwd))) cwd[0] = '\0';
+    snprintf(expect, sizeof(expect), "%s/rel/p5d", cwd);
+    check("PS4_OTHER_GAME_DIR overrides the file and resolves against the working directory",
+          rc == 1 && !strcmp(out, expect), out);
+    env_clear();
+    env_put("PS4_OTHER_GAME_DIR", "~/p5d");
+    rc = ps4_config_other_game_folder(&cfg, fake_getenv, out, sizeof(out));
+    check("~ in the other game folder without HOME cannot be resolved", rc == -1, out);
+    env_clear();
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s <empty scratch directory>\n", argv[0]);
@@ -940,6 +982,7 @@ int main(int argc, char **argv) {
     file_checks(argv[1]);
     dlc_checks(argv[1]);
     save_checks(argv[1]);
+    other_game_checks(argv[1]);
     path_checks();
     printf("SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

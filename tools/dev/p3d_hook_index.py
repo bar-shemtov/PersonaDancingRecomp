@@ -39,6 +39,10 @@ GROUPS = (
     ("Display and frame timing",
      "Render size selection and the main loop's frame time.",
      lambda f, r: f in ("ps4_hook_p3d_render_size", "ps4_hook_p3d_frame_dt")),
+    ("Songs of the other game",
+     "Mounts the other game's archives and adds its songs, title pictures and captions "
+     "(pkg/runtime/games/p3d/p3d_other_game.c).",
+     lambda f, r: r.startswith("other game:")),
     ("Main menu QUIT item",
      "A seventh main menu row drawn from crops of the game's own pictures and letters.",
      lambda f, r: f.startswith(("p3d_main_menu_", "p3d_hook_sprite_")) or (

@@ -120,6 +120,18 @@ def configured_save_folder(app_dir: Path) -> tuple[Path, str]:
     return folder, "config.toml [saves] folder"
 
 
+def configured_other_game_folder(app_dir: Path) -> tuple[Path, str] | None:
+    """The other game's folder when PS4_OTHER_GAME_DIR is unset (mirrors ps4_config_other_game_folder)."""
+    config = configured_config_path(app_dir)
+    value = config_folder_setting(config, "otherGame") or ""
+    if not value:
+        return None
+    folder = Path(os.path.expanduser(value))
+    if not folder.is_absolute():
+        folder = config.parent / folder
+    return folder, "config.toml [otherGame] folder"
+
+
 def git(*args: str) -> str:
     result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -221,6 +233,10 @@ def main() -> int:
     if os.environ.get("PS4_SAVEDATA_DIR"):
         saves_dir = (Path.cwd() / os.path.expanduser(os.environ["PS4_SAVEDATA_DIR"])).resolve()
 
+    other_dir = None
+    if os.environ.get("PS4_OTHER_GAME_DIR"):
+        other_dir = (Path.cwd() / os.path.expanduser(os.environ["PS4_OTHER_GAME_DIR"])).resolve()
+
     binary = item["binary"]
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     head = git("rev-parse", "--short", "HEAD")
@@ -269,6 +285,9 @@ def main() -> int:
     else:
         save_dir, save_source = configured_save_folder(app_dir)
         print(f"Saves:    {save_dir} ({save_source}; existing saves are not moved)")
+    other = (other_dir, "PS4_OTHER_GAME_DIR") if other_dir else configured_other_game_folder(app_dir)
+    if other:
+        print(f"Songs of: {other[0]} ({other[1]}){'' if other[0].is_dir() else ' (missing: no songs added)'}")
     if args.dry_run:
         return 0
 
@@ -278,6 +297,8 @@ def main() -> int:
         environment["PS4_ADDCONT_DIR"] = str(addcont_dir)
     if saves_dir is not None:
         environment["PS4_SAVEDATA_DIR"] = str(saves_dir)
+    if other_dir is not None:
+        environment["PS4_OTHER_GAME_DIR"] = str(other_dir)
     lock = acquire_game_lock()
     launch = binary
     if sys.platform == "darwin" and os.environ.get("PS4_KEEP_PROCESS_NAME") != "1":
