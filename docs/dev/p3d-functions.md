@@ -118,7 +118,8 @@ Implementation: `games/p3d/p3d_other_game.c`, fixture `tests/runtime/p3d_other_g
 P3D (CUSA12636) and P5D (CUSA12380) are one engine. Their song tables, menus and shared
 assets are the same; files that exist on one disc only are named by song or character id
 (1xx = P3, 2xx = P5). Mounting P5D's archives behind P3D's is therefore enough for the data.
-The hooks deal with what the code assumes about the other title's songs.
+The hooks deal with what the code assumes about the other title's songs. P5D has the same
+hooks with P3D as the other game; `kGames` in the source has both sets of addresses.
 
 | Guest window | Role | What the hook does |
 | --- | --- | --- |

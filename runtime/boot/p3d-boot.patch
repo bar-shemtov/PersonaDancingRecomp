@@ -6551,10 +6551,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..da02a5c
+index 0000000..5a5eec8
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1063 @@
+@@ -0,0 +1,1064 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -7190,9 +7190,10 @@ index 0000000..da02a5c
 +    append(buf, buf_size, &used,
 +           "\n"
 +           "[otherGame]\n"
-+           "# Your game folder (the one with eboot.bin) of Persona 5: Dancing in Starlight. Its songs and\n"
-+           "# dancers are added to Persona 3: Dancing in Moonlight at the next launch. \"\" = none. Relative\n"
-+           "# paths are relative to this file. PS4_OTHER_GAME_DIR overrides this for one run.\n"
++           "# Your game folder (the one with eboot.bin) of the other game: Persona 5: Dancing in Starlight for\n"
++           "# Persona 3: Dancing in Moonlight and the reverse. Its songs and dancers are added at the next\n"
++           "# launch. \"\" = none. Relative paths are relative to this file. PS4_OTHER_GAME_DIR overrides\n"
++           "# this for one run.\n"
 +           "folder = ");
 +    append_string(buf, buf_size, &used, s->other_game_folder);
 +    append(buf, buf_size, &used, "\n");
@@ -7620,7 +7621,7 @@ index 0000000..da02a5c
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..3918a15
+index 0000000..09ecbe9
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
 @@ -0,0 +1,218 @@
@@ -7678,7 +7679,7 @@ index 0000000..3918a15
 +//             "" = ~/Library/Application Support/PS4Recomp/saves. Paths resolve as [dlc] folder does.
 +//             Existing saves are never moved, copied or deleted. See ps4_config_save_folder().
 +//   [otherGame] folder = "..."   PS4_OTHER_GAME_DIR=<folder>   next launch
-+//             The game folder of the other Persona Dancing game (P3D: P5D's); its songs are added to this
++//             The game folder of the other Persona Dancing game (P5D's for P3D and the reverse); its songs are added to this
 +//             game's song list. "" = none. Paths resolve as [dlc] folder does. See
 +//             ps4_config_other_game_folder().
 +//   [input]   controller = "auto" | "keyboard" | "device", controllerName = "...",
@@ -12254,11 +12255,11 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..8154695
+index 0000000..8542855
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,282 @@
-+// P3D: the other game's songs (games/p3d/p3d_other_game.h).
+@@ -0,0 +1,300 @@
++// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
 +// and 200 + n, flag 0x40 or 0x80), and characters, stages, note charts and cameras are numbered the same
@@ -12286,6 +12287,7 @@ index 0000000..8154695
 +
 +#include "p3d_config_menu.h"
 +#include "ps4_config.h"
++#include "ps4_game.h"
 +#include "ps4_sfo.h"
 +#include "ps4_vfs.h"
 +#include "recomp_runtime.h"
@@ -12297,27 +12299,42 @@ index 0000000..8154695
 +void orig_p3d_sprite_record(GuestContext *ctx);
 +
 +#define MOUNT_POINT "/other0"
-+#define ARCHIVE_BIND 0x20b930ULL     // (path) -> bind id, 0 on failure
-+#define BIND_PRIORITY 0x3ab020ULL    // (bind id, priority); the game's own binds keep 0
-+#define SONG_GROUPS 0x646f80ULL      // [5 languages][4 groups] of {u64 table, u32 count, u32}
 +#define SONG_LANGUAGES 5
 +#define SONG_SIZE 0x38ULL
 +#define SONG_FLAGS 0x8ULL
 +#define SONG_ADDON 0x2u
-+
-+#define OTHER_TITLE "CUSA12380"
-+#define OTHER_GROUP 2                // songs 200 + n
-+#define OTHER_FLAG 0x80u
-+#define OTHER_BASE_SONGS 25u         // on the disc; the later ones are DLC with their own checks
-+
-+#define RESOURCE_FILE 0x203a40ULL    // (list, group, name, path, flags): requests a file
-+#define RESOURCE_MEMBER 0x203b00ULL  // (list, group, name, archive name, index, 0): a file in an archive
-+#define RESOURCE_FIND 0xd8a80ULL     // (name) -> loaded data, 0 while missing
-+#define GROUP_ARCHIVE 0xf8u          // the groups the game uses for its own init archive (0x140a78)
++#define OTHER_BASE_SONGS 25u         // on each disc; the later ones are DLC with their own checks
++#define GROUP_ARCHIVE 0xf8u          // the groups the game uses for its own init archive (P3D 0x140a78)
 +#define GROUP_PICTURES 0xf5u
-+#define TITLE_SHEET_INDEX 1u         // init_p5.bin: common, music_title_p5d, ...
 +#define TITLE_PART_MARK 0x2000u      // above any part number of a title sheet (65 parts)
 +
++// One entry per base game: where its executable has things, and what the other game is.
++typedef struct OtherGame {
++    const char *base;           // the running game's title ID
++    const char *title;          // the other game's
++    uint32_t group;             // its songs are 100 * group + n
++    uint32_t flag;              // their title flag in the song table
++    const char *init_archive;   // its init archive, after the language prefix
++    uint32_t title_sheet_index; // of its music_title sheet in that archive
++    char own_digit;             // "telop/P3" or "telop/P5": the running game's
++    char digit;                 // and the other game's
++    uint64_t archive_bind;      // (path) -> bind id, 0 on failure
++    uint64_t bind_priority;     // (bind id, priority); the game's own binds keep 0
++    uint64_t song_groups;       // [5 languages][4 groups] of {u64 table, u32 count, u32}
++    uint64_t resource_file;     // (list, group, name, path, flags): requests a file
++    uint64_t resource_member;   // (list, group, name, archive name, index, 0): a file in an archive
++    uint64_t resource_find;     // (name) -> loaded data, 0 while missing
++    uint64_t language;          // u32: 0 English, 1 French, 2 Italian, 3 German, 4 Spanish
++} OtherGame;
++
++static const OtherGame kGames[] = {
++    {"CUSA12636", "CUSA12380", 2, 0x80, "init_P5.bin", 1, '3', '5',
++     0x20b930, 0x3ab020, 0x646f80, 0x203a40, 0x203b00, 0xd8a80, 0x906620},
++    {"CUSA12380", "CUSA12636", 1, 0x40, "init_P3.bin", 2, '5', '3',
++     0x20e420, 0x3adb10, 0x64af90, 0x206530, 0x2065f0, 0xdbbc0, 0x90a6a0},
++};
++
++static const OtherGame *g_other = &kGames[0]; // chosen when the archives are bound
 +static int g_songs_enabled;
 +static uint64_t g_names;       // guest page with the strings below
 +static uint64_t g_title_sheet; // the other game's title sheet once loaded
@@ -12342,8 +12359,8 @@ index 0000000..8154695
 +        ps4_sfo_get_string(&sfo, "TITLE_ID", title, sizeof title);
 +        ps4_sfo_free(&sfo);
 +    }
-+    if (strcmp(title, OTHER_TITLE)) {
-+        fprintf(stderr, "[other-game] %s is not %s (title '%s'); ignored\n", folder, OTHER_TITLE, title);
++    if (strcmp(title, g_other->title)) {
++        fprintf(stderr, "[other-game] %s is not %s (title '%s'); ignored\n", folder, g_other->title, title);
 +        return 0;
 +    }
 +    static const char *const archives[] = {"ps4.cpk", "data.cpk"};
@@ -12367,13 +12384,13 @@ index 0000000..8154695
 +    memcpy((void *)(ctx->mem_base + text), path, size);
 +    const uint64_t frame = ctx->rsp;
 +    ctx->rdi = text;
-+    recomp_call_guest(ctx, ARCHIVE_BIND);
++    recomp_call_guest(ctx, g_other->archive_bind);
 +    if (ctx->rsp != frame) fail("bind left the stack unbalanced", ctx->rsp);
 +    const uint32_t id = (uint32_t)ctx->rax;
 +    if (id) {
 +        ctx->rdi = id;
 +        ctx->rsi = 0xffffffffULL; // -1
-+        recomp_call_guest(ctx, BIND_PRIORITY);
++        recomp_call_guest(ctx, g_other->bind_priority);
 +        if (ctx->rsp != frame) fail("bind priority left the stack unbalanced", ctx->rsp);
 +    }
 +    ctx->rsp = rsp;
@@ -12382,13 +12399,13 @@ index 0000000..8154695
 +
 +static void enable_songs(GuestContext *ctx) {
 +    for (int language = 0; language < SONG_LANGUAGES; language++) {
-+        const uint64_t group = SONG_GROUPS + 64ULL * (uint64_t)language + 16ULL * OTHER_GROUP;
++        const uint64_t group = g_other->song_groups + 64ULL * (uint64_t)language + 16ULL * g_other->group;
 +        const uint64_t table = MEM_U64(group);
 +        const uint32_t count = MEM_U32(group + 8);
 +        if (count <= OTHER_BASE_SONGS || table + count * SONG_SIZE > ctx->mem_size) fail("unexpected song table", table);
 +        for (uint32_t n = 1; n <= OTHER_BASE_SONGS; n++) {
 +            const uint64_t flags = table + n * SONG_SIZE + SONG_FLAGS;
-+            if (!(MEM_U32(flags) & OTHER_FLAG)) fail("song table entry of another game", flags);
++            if (!(MEM_U32(flags) & g_other->flag)) fail("song table entry of another game", flags);
 +            MEM_U32(flags) |= SONG_ADDON;
 +        }
 +    }
@@ -12398,6 +12415,8 @@ index 0000000..8154695
 +void p3d_mount_base_archives(GuestContext *ctx) {
 +    const uint64_t rbx = ctx->rbx, rbp = ctx->rbp, r12 = ctx->r12, r13 = ctx->r13, r14 = ctx->r14, r15 = ctx->r15;
 +    orig_p3d_mount_base_archives(ctx);
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].base)) g_other = &kGames[i];
 +    if (!mount_other_game()) return;
 +    const uint32_t media = bind_archive(ctx, MOUNT_POINT "/data/ps4.cpk");
 +    const uint32_t data = bind_archive(ctx, MOUNT_POINT "/data/data.cpk");
@@ -12408,11 +12427,11 @@ index 0000000..8154695
 +        return;
 +    }
 +    enable_songs(ctx);
-+    fprintf(stderr, "[other-game] %s: archives bound (%u, %u), %u songs added\n", OTHER_TITLE, media, data, OTHER_BASE_SONGS);
++    fprintf(stderr, "[other-game] %s: archives bound (%u, %u), %u songs added\n", g_other->title, media, data, OTHER_BASE_SONGS);
 +}
 +
 +static int other_base_song(uint32_t song) {
-+    return g_songs_enabled && song > 100u * OTHER_GROUP && song <= 100u * OTHER_GROUP + OTHER_BASE_SONGS;
++    return g_songs_enabled && song > 100u * g_other->group && song <= 100u * g_other->group + OTHER_BASE_SONGS;
 +}
 +
 +// P3D_DEV_SONGS=201,219 (development, for probes): only these songs are listed.
@@ -12453,20 +12472,20 @@ index 0000000..8154695
 +        g_names = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d other game names");
 +        if (!g_names || g_names + 4096 > ctx->mem_size) fail("no guest memory for names", g_names);
 +    }
-+    static const char *const prefix[] = {"", "F_", "I_", "G_", "S_"}; // language 0x906620, as at 0x140a2a
-+    const uint32_t language = MEM_U32(P3D_CONFIG_LANGUAGE);
++    static const char *const prefix[] = {"", "F_", "I_", "G_", "S_"}; // as at P3D 0x140a2a
++    const uint32_t language = MEM_U32(g_other->language);
 +    char *names = (char *)(ctx->mem_base + g_names);
-+    strcpy(names + NAME_ARCHIVE, "COMMON_ARC_P5");
-+    strcpy(names + NAME_TITLES, "MUSIC_TITLE_P5");
-+    snprintf(names + NAME_PATH, 64, "mainmenu/%sinit_P5.bin", prefix[language < 5 ? language : 0]);
++    strcpy(names + NAME_ARCHIVE, "COMMON_ARC_OTHER");
++    strcpy(names + NAME_TITLES, "MUSIC_TITLE_OTHER");
++    snprintf(names + NAME_PATH, 64, "mainmenu/%s%s", prefix[language < 5 ? language : 0], g_other->init_archive);
 +    const uint64_t rsp = ctx->rsp;
 +    if (rsp & 15) fail("unaligned stack in the init task", rsp);
 +    ctx->rdi = ctx->rbx, ctx->rsi = GROUP_ARCHIVE, ctx->rdx = g_names + NAME_ARCHIVE, ctx->rcx = g_names + NAME_PATH;
 +    ctx->r8 = 0;
-+    recomp_call_guest(ctx, RESOURCE_FILE);
++    recomp_call_guest(ctx, g_other->resource_file);
 +    ctx->rdi = ctx->rbx, ctx->rsi = GROUP_PICTURES, ctx->rdx = g_names + NAME_TITLES, ctx->rcx = g_names + NAME_ARCHIVE;
-+    ctx->r8 = TITLE_SHEET_INDEX, ctx->r9 = 0;
-+    recomp_call_guest(ctx, RESOURCE_MEMBER);
++    ctx->r8 = g_other->title_sheet_index, ctx->r9 = 0;
++    recomp_call_guest(ctx, g_other->resource_member);
 +    if (ctx->rsp != rsp) fail("resource request left the stack unbalanced", ctx->rsp);
 +}
 +
@@ -12489,7 +12508,7 @@ index 0000000..8154695
 +        const uint64_t rsp = ctx->rsp;
 +        ctx->rsp = (rsp - 8) & ~15ULL;
 +        ctx->rdi = g_names + NAME_TITLES;
-+        recomp_call_guest(ctx, RESOURCE_FIND);
++        recomp_call_guest(ctx, g_other->resource_find);
 +        ctx->rsp = rsp;
 +        g_title_sheet = ctx->rax;
 +        if (!g_title_sheet) {
@@ -12498,7 +12517,7 @@ index 0000000..8154695
 +            return;
 +        }
 +    }
-+    ctx->rax = TITLE_PART_MARK | (song - 100u * OTHER_GROUP); // the other sheet numbers its own songs from 1
++    ctx->rax = TITLE_PART_MARK | (song - 100u * g_other->group); // the other sheet numbers its own songs from 1
 +    p3d_guest_return(ctx);
 +}
 +
@@ -12520,17 +12539,17 @@ index 0000000..8154695
 +    ctx->rsi = (uint32_t)ctx->rsi & ~TITLE_PART_MARK;
 +}
 +
-+// rcx = the path "dance/ui/telop/P3/..." in the caller's frame.
++// rcx = the path "dance/ui/telop/P3/..." (P5 in P5D) in the caller's frame.
 +static void telop_from_other_game(GuestContext *ctx) {
-+    static const char folder[] = "dance/ui/telop/P3/";
-+    if (ctx->rcx + sizeof folder > ctx->mem_size) fail("caption path outside guest memory", ctx->rcx);
++    static const char folder[] = "dance/ui/telop/P";
++    if (ctx->rcx + sizeof folder + 1 > ctx->mem_size) fail("caption path outside guest memory", ctx->rcx);
 +    char *path = (char *)(ctx->mem_base + ctx->rcx);
-+    if (strncmp(path, folder, sizeof folder - 1)) fail("unexpected caption path", ctx->rcx);
-+    path[16] = '5';
++    if (strncmp(path, folder, sizeof folder - 1) || path[16] != g_other->own_digit) fail("unexpected caption path", ctx->rcx);
++    path[16] = g_other->digit;
 +}
 +
-+// Before 0x1893b3 `call 0x203a40`: [r13+0x218] = song. The names of dancers 201..208 and 210 are only in
-+// the other game's folder.
++// Before 0x1893b3 `call 0x203a40`: [r13+0x218] = song. Each game's folder
++// has the names of its own dancers.
 +void p3d_hook_telop_dancer(GuestContext *ctx) {
 +    const uint32_t song = MEM_U32(ctx->r13 + 0x218);
 +    if (other_base_song(song)) telop_from_other_game(ctx);
@@ -12542,11 +12561,11 @@ index 0000000..8154695
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.h b/pkg/runtime/games/p3d/p3d_other_game.h
 new file mode 100644
-index 0000000..a87a957
+index 0000000..c714991
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.h
 @@ -0,0 +1,21 @@
-+// P3D (CUSA12636 01.00): playing the other game's songs. The two discs are one code tree with the same
++// P3D (CUSA12636 01.00) and P5D (CUSA12380 01.00): playing the other game's songs. Addresses are P3D's. The two discs are one code tree with the same
 +// tables; this mounts the other disc's archives and lets its songs into the game's own lists.
 +#pragma once
 +

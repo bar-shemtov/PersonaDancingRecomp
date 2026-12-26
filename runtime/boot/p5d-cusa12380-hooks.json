@@ -353,6 +353,65 @@
       "function": "p3d_hook_boot_intro",
       "expect": "cmp byte ptr [rip+0x6fa9ff], 0x0",
       "reason": "boot sequence (task update 0x21d9a0, state 2): P5D counterpart of the P3D hook at 0x21da62 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x45c0d",
+      "function": "p3d_hook_sprite_part",
+      "expect": "mov r12d, esi",
+      "reason": "sprite draw, rbx = sheet, esi = part (0x45bd0): P5D counterpart of the P3D hook at 0x45c0d (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x20e320",
+      "function": "p3d_mount_base_archives",
+      "expect": "push rbp",
+      "reason": "other game: boot binds ps4.cpk and data.cpk (0x20b930 each): P5D counterpart of the P3D hook at 0x20b830 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1ac1f0",
+      "function": "p3d_song_available",
+      "expect": "push rbp",
+      "reason": "other game: is song edi available (unlock table 0x64fb00): P5D counterpart of the P3D hook at 0x1a9700 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc7ed0",
+      "function": "p3d_song_title_part",
+      "expect": "push rbp",
+      "reason": "other game: song edi's picture in the music title sheet: P5D counterpart of the P3D hook at 0xc4d90 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x458f0",
+      "function": "p3d_sprite_record",
+      "expect": "push rbp",
+      "reason": "other game: part record of a sprite sheet (rdi, esi): P5D counterpart of the P3D hook at 0x458f0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x143de8",
+      "function": "p3d_hook_init_resources",
+      "expect": "call 0xdbb90",
+      "reason": "other game: init task, rbx = resource list with the game's init archive requested: P5D counterpart of the P3D hook at 0x140b28 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x18c441",
+      "function": "p3d_hook_telop_dancer",
+      "expect": "call 0x206530",
+      "reason": "other game: in-song caption with the dancer's name (rcx = path, [r13+0x218] = song): P5D counterpart of the P3D hook at 0x1893b3 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x18c479",
+      "function": "p3d_hook_telop_artist",
+      "expect": "call 0x206530",
+      "reason": "other game: in-song caption with the artist (rcx = path, [r13+0x218] = song): P5D counterpart of the P3D hook at 0x1893eb (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1a2fc0",
+      "function": "p3d_song_addon",
+      "expect": "push rbp",
+      "reason": "other game: add-on number of song edi: P5D counterpart of the P3D hook at 0x1a04d0 (tools/dev/port_hooks.py)"
     }
   ]
 }
