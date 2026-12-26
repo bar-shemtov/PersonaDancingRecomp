@@ -54,6 +54,7 @@ static int on_menu_change(const Ps4GpuMenuSettings *s, char *error, size_t error
     MENU_TAKE(pause_button)
     MENU_TAKE(touch_controls)
     MENU_TAKE(button_icons)
+    MENU_TAKE(menu_look)
 #undef MENU_TAKE
     const int rc = ps4_config_save(cfg);
     if (rc != 0) snprintf(error, error_size, "%s", cfg->error);
@@ -206,8 +207,10 @@ void ps4_settings_menu_attach(void *layer) {
     host.settings.pause_button = e.pause_button;
     host.settings.touch_controls = e.touch_controls;
     host.settings.button_icons = e.button_icons;
+    host.settings.menu_look = e.menu_look;
     host.window_max_height = linux_host_window_max_height();
     host.ps4_pro_at_launch = cfg->launch.is_ps4_pro;
+    host.menu_look_at_launch = cfg->launch.menu_look;
     host.render_size_known = ps4_render_size_status(&host.game_render_width, &host.game_render_height,
                                                     &host.render_width, &host.render_height);
     host.metal_hud_live = 0; // Apple's Metal HUD does not exist here

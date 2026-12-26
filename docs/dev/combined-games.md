@@ -28,12 +28,45 @@ missing or an add-on.
 | Titles and captions | `p3d_hook_init_resources`, `p3d_song_title_part`, `p3d_sprite_record`, `p3d_hook_telop_*` | Song titles are pictures: loads the other game's sheet next to the own one |
 | Outfits | `p3d_item_owned`, `p3d_hook_outfits_*`, `p3d_saved_costume`, `p3d_saved_hair` | Gives the other game's dancers all costumes, hair and accessories |
 | Add-ons | `add_addon_slots`, `modules/libSceAppContent` | Fills the other title's empty add-on slots and scans the second add-on folder. A number the base game has is skipped |
+| Menus | `games/p3d/p3d_title.c`, `[display] menuLook` | Shows either title's menus in either game; the main menu's dancers come from both casts. See [Menus of either game](#menus-of-either-game) |
 | Folder choice | macOS and Linux launchers (Extras), `ps4_ios_setup.m` | The user picks the folders; the same game twice is refused |
 
 The paths are below `pkg/runtime/` of the [translator overlay](translator-overlay.md). One source serves both games: `kGames`
 in `p3d_other_game.c` has one entry per base game with its addresses, and the profiles in `runtime/boot/`
 place the hooks. The guest side of each hook is in the
 [function guide](p3d-functions.md#songs-of-the-other-game).
+
+### Menus of either game
+
+The two executables are more than one numbering: they are one source tree (`E:\P3DP5D\xrd757`) built twice, and
+each contains **both** versions of nearly every menu. Both discs also hold both sets of menu files. Only about 90
+functions differ.
+
+- `cc3a0` (P5D `cf4e0`) returns a constant, 0 for Persona 3 and 1 for Persona 5, and the shared code branches on
+  it. It is replaced by an answer **per caller**, from the return address: the functions in `LOOK_RANGES` get the
+  title of the chosen menus, all others the running game. `RULE_RANGES` lists the callers inside those functions
+  that decide which songs and dancers there are, their order, or what gets unlocked; they get the running game
+  too. Without that the song list would drop the game's own songs.
+- The main menu's open, task and return functions and the help window's create function call one version directly.
+  They are replaced. The other version is code that the program never reaches, so the translator would skip
+  it: hooks of kind `entry` ask for it.
+- Each title draws its menu background and screen wipe in its own task, and creates only its own at boot. The
+  other one is created there too, and the title screen's is hidden when the other main menu opens.
+- `init_P3.bin` or `init_P5.bin`, the pictures all menus share, is requested for both. Each game's menus open the
+  song title sheet by its own name, but the picture numbers come from the running game. With the other look the
+  running game's sheet is therefore loaded a second time under the other's name, and the other sheet gets a
+  name of ours.
+- SOCIAL (`1160e0`, P5D `119220`) follows the look as a whole: both executables have both versions, both event
+  tables (P3D `63aea0` and `63bfa0`) and both reward tables. The events' save flags are 0x1c00 to 0x1cb7 for
+  Persona 3 and 0x1cc0 to 0x1d77 for Persona 5, so they never meet. `commuRewardTable.c` and the conditions in
+  `128790` get the title of the character asked about, whoever asks. The Progress page counts both titles' events.
+- The 3D stage behind the main menu is only on its own disc, so the other look needs the other game's folder.
+  Without it `p3d_title_look` answers with the running game.
+- The next dancer of the main menu comes from `140d50` (P5D `144010`), a list of each dancer's friends. With the
+  other game's folder the casts take turns.
+
+The title screen, the message windows and the song itself still look like the running game. The last two
+are compiled for one title only.
 
 ### What stays separate
 
@@ -59,7 +92,7 @@ place the hooks. The guest side of each hook is in the
 3. Get the P5D addresses with `tools/dev/port_hooks.py` and read them in the P5D listing: matching
    instructions are a proposal, not proof. The menus of the two games differ, so test both.
 4. Refresh the patch and index ([overlay workflow](translator-overlay.md)) and run the fixtures
-   `p3d_other_game_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
+   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
 5. Look at it in both games with [`drive_game.py`](testing.md#controlling-the-game):
 
    ```sh
@@ -88,13 +121,10 @@ Missing for one game with everything (ideas, not decisions; record the choice in
 
 | Feature | What is known | First question |
 | --- | --- | --- |
-| Social scenes of both casts | The scripts and rooms are on each game's disc. `cc3a0` selects menus, saves and social content at 969 call sites | Can `cc3a0` answer for the other game during one scene, and which of the 969 sites must not change? |
+| Social scenes of both casts | The scripts and rooms are on each game's disc. `cc3a0` selects menus, saves and social content at 969 call sites, and [answers per caller](#menus-of-either-game) | The message windows are compiled for one title only: do its scripts run in the other's? |
 | Rewards, unlocks and records | Kept in each save; the other game's songs are simply unlocked | One save with both parts, or the base game's save plus a second file owned by the port? |
 | Song list | The other game's songs come last | One list with a filter for P3, P5 and add-ons |
-| Look of the menus | Each base game has its own menus, wipes and sounds; P5D's port pages still look like P3D's | Follow the base game, or let the user choose? |
+| Look of songs | The notes, gauges and messages of a song are compiled for one title only | How to bring the other executable's code for them into a build? |
 | Collection, tutorial and trophies | Not looked at | Which of them read the title directly? |
 | One start | One launcher, two games to build | Start either game, or one base game only? |
 | P4D | Not started. Another program and platform generation | Is its content in formats this engine reads? |
-
-A sensible first step is a list of the `cc3a0` call sites by purpose, and then one social scene of the other
-game in P3D as a test of the idea.

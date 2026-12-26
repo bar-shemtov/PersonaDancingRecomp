@@ -598,6 +598,75 @@
       "function": "p3d_hook_note_clock",
       "expect": "vmovss dword ptr [rbx+0x228], xmm0",
       "reason": "frame time: P5D counterpart of the P3D hook at 0x189b1f (same instructions)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xcf4e0",
+      "function": "p3d_title",
+      "expect": "mov eax, 0x1",
+      "reason": "menu look: whose look or rules the caller follows, 0 Persona 3 or 1 Persona 5; the menus follow [display] menuLook (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x143e70",
+      "function": "p3d_main_menu_open",
+      "expect": "jmp 0x1443b0",
+      "reason": "menu look: opens the main menu (edi = item); Persona 3's when it is chosen (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x143e80",
+      "function": "p3d_main_menu_task",
+      "expect": "jmp 0x147960",
+      "reason": "menu look: the main menu's task, 0 when there is none (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x144010",
+      "function": "p3d_menu_next_dancer",
+      "expect": "push rbp",
+      "reason": "menu look: the main menu's next dancer (edi = the one before); both casts take turns (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x141680",
+      "function": "p3d_help_window_create",
+      "expect": "push rbp",
+      "reason": "menu look: private data of a help window (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "address": "0x211de2",
+      "function": "p3d_hook_menu_background",
+      "expect": "call 0x141cf0",
+      "reason": "menu look: boot, after the menu background's task is created; also creates the other title's (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x156cf0",
+      "function": "p3d_other_main_menu_open",
+      "expect": "push rbp",
+      "reason": "menu look: Persona 3's main menu, which this program contains but never opens (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x158ab0",
+      "function": "p3d_other_main_menu_task",
+      "expect": "lea rdi, ptr [rip+0x2ea115]",
+      "reason": "menu look: its task (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x158ac0",
+      "function": "p3d_other_main_menu_return",
+      "expect": "push rbp",
+      "reason": "menu look: returns to it (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x1412f0",
+      "function": "p3d_other_help_window_create",
+      "expect": "push rbp",
+      "reason": "menu look: private data of Persona 3's help window (pkg/runtime/games/p3d/p3d_title.c)"
     }
   ]
 }

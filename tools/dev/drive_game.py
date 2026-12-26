@@ -44,8 +44,9 @@ def report(log: str, commands: list[str]) -> tuple[list[str], list[int], bool]:
     return shown, fps, not failed
 
 
-def settings(height: int, cap: int) -> str:
-    return f"[system]\nskipIntro = true\n\n[display]\nframeRateCap = {cap}\nrenderHeight = {height}\n"
+def settings(height: int, cap: int, menus: str) -> str:
+    return (f"[system]\nskipIntro = true\n\n[display]\nframeRateCap = {cap}\nrenderHeight = {height}\n"
+            f"menuLook = \"{menus}\"\n")
 
 
 def main() -> int:
@@ -61,6 +62,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=45, help="run time including the start (default 45)")
     parser.add_argument("--height", type=int, default=720, help="render height (default 720)")
     parser.add_argument("--cap", type=int, default=60, help="frame rate cap (default 60)")
+    parser.add_argument("--menus", choices=("auto", "p3", "p5"), default="auto", help="whose menus (default: the game's own)")
     parser.add_argument("--shots", type=float, metavar="SECONDS",
                         help="macOS: a picture of the window this often, after the first answer")
     parser.add_argument("commands", nargs="+", metavar="COMMAND")
@@ -74,7 +76,7 @@ def main() -> int:
 
     work = args.output.with_name(args.output.name + "-input")
     work.mkdir(parents=True, exist_ok=True)
-    (work / "config.toml").write_text(settings(args.height, args.cap))
+    (work / "config.toml").write_text(settings(args.height, args.cap, args.menus))
     (work / "commands").write_text("".join(command + "\n" for command in args.commands))
     env = {key: value for key, value in os.environ.items() if not key.startswith("PS4_")}
     env |= dict(item.split("=", 1) for item in args.env)

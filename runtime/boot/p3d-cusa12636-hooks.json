@@ -303,6 +303,12 @@
       "reason": "config help draw: r13 = menu, edi = RGBA. Suppress stale game help on port rows only (pkg/runtime/games/p3d/p3d_config_menu.c)"
     },
     {
+      "address": "0x1393bc",
+      "function": "p3d_config_help_color",
+      "expect": "xor esi, esi",
+      "reason": "config menu: help text colour in Persona 5's drawing of the menu, counterpart of the hook at 0x13a5bf"
+    },
+    {
       "address": "0x137be1",
       "function": "p3d_config_switch_change",
       "expect": "cmp eax, 0x19",
@@ -334,6 +340,12 @@
       "function": "p3d_config_switch_row",
       "expect": "cmp eax, 0x1b",
       "reason": "config menu row draw (0x13ade0, called per visible item by the list draw 0x13a0e0): per-id drawing switch (eax = id - 3, table 0x43c200); a port row answers with its proxy id (pkg/runtime/games/p3d/p3d_config_menu.c, docs/decisions/0011-game-integration-layer.md)"
+    },
+    {
+      "address": "0x1399de",
+      "function": "p3d_config_switch_row",
+      "expect": "cmp eax, 0x1b",
+      "reason": "config menu: row kind in Persona 5's drawing of the menu, counterpart of the hook at 0x13ae7b"
     },
     {
       "address": "0x13b3b6",
@@ -709,6 +721,75 @@
       "function": "p3d_hook_note_clock",
       "expect": "vmovss dword ptr [rbx+0x228], xmm0",
       "reason": "frame time: the notes' time in the sequencer (0x1899a0), rounded to 60 steps per second; continuous above 60 Hz (docs/decisions/0006-high-frame-rate.md, pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xcc3a0",
+      "function": "p3d_title",
+      "expect": "xor eax, eax",
+      "reason": "menu look: whose look or rules the caller follows, 0 Persona 3 or 1 Persona 5; the menus follow [display] menuLook (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x140bb0",
+      "function": "p3d_main_menu_open",
+      "expect": "jmp 0x153a30",
+      "reason": "menu look: opens the main menu (edi = item); Persona 5's when it is chosen (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x140bc0",
+      "function": "p3d_main_menu_task",
+      "expect": "jmp 0x1557f0",
+      "reason": "menu look: the main menu's task, 0 when there is none (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x140d50",
+      "function": "p3d_menu_next_dancer",
+      "expect": "push rbp",
+      "reason": "menu look: the main menu's next dancer (edi = the one before); both casts take turns (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x13e1b0",
+      "function": "p3d_help_window_create",
+      "expect": "push rbp",
+      "reason": "menu look: private data of a help window (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "address": "0x20f2f2",
+      "function": "p3d_hook_menu_background",
+      "expect": "call 0x13ebb0",
+      "reason": "menu look: boot, after the menu background's task is created; also creates the other title's (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x1410f0",
+      "function": "p3d_other_main_menu_open",
+      "expect": "push rbp",
+      "reason": "menu look: Persona 5's main menu, which this program contains but never opens (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x1446a0",
+      "function": "p3d_other_main_menu_task",
+      "expect": "lea rdi, ptr [rip+0x2f9ef9]",
+      "reason": "menu look: its task (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x1446b0",
+      "function": "p3d_other_main_menu_return",
+      "expect": "push rbp",
+      "reason": "menu look: returns to it (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "entry",
+      "address": "0x13e540",
+      "function": "p3d_other_help_window_create",
+      "expect": "push rbp",
+      "reason": "menu look: private data of Persona 5's help window (pkg/runtime/games/p3d/p3d_title.c)"
     }
   ]
 }

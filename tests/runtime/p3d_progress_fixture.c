@@ -5,6 +5,9 @@
 #include "p3d_progress.c"
 #include "ps4_game.c"
 
+static int other_ready;
+int p3d_other_game_ready(void) { return other_ready; }
+
 #define STORE 0x20000ull
 #define RECORDS 0x30000ull
 #define ITEMS 0x40000ull
@@ -22,8 +25,9 @@ static void act(GuestContext *ctx, int action) {
 }
 
 static void event(GuestContext *ctx, const Addresses *at, uint32_t i, uint32_t open) {
-    MEM_U32(at->events + EVENT_SIZE * (uint64_t)i) = open;
-    MEM_U32(at->events + EVENT_SIZE * (uint64_t)i + 4) = open + 0x100;
+    const uint64_t record = at->events + EVENT_SIZE * (uint64_t)(at->first_event + i);
+    MEM_U32(record) = open;
+    MEM_U32(record + 4) = open + 0x100;
 }
 
 static void check_game(const char *title, uint32_t group, uint32_t partner_flags) {
@@ -96,6 +100,16 @@ static void check_game(const char *title, uint32_t group, uint32_t partner_flags
     for (uint32_t k = 1; k <= 4; k++) flag_set(ctx, 0x1007 + k, 1);
     act(ctx, P3D_PROGRESS_SOCIAL_RESET);
     assert(!g_progress.unlocked.have && set_flags(ctx) == 1 && flag(ctx, 0x100b)); // three belong to the character
+
+    // With the other game's files its characters count too.
+    const uint32_t other = at->first_event ? 0 : ALL_EVENTS - 1;
+    MEM_U32(at->events + EVENT_SIZE * (uint64_t)other) = 0x1200;
+    act(ctx, P3D_PROGRESS_SOCIAL);
+    assert(g_progress.unlocked.all == 2);
+    other_ready = 1;
+    act(ctx, P3D_PROGRESS_SOCIAL);
+    assert(g_progress.unlocked.all == 3 && flag(ctx, 0x1200));
+    other_ready = 0;
     free(ctx->mem_base);
 }
 

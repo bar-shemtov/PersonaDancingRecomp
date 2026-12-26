@@ -81,7 +81,7 @@ static int same(const Ps4Settings *a, const Ps4Settings *b) {
            !strcmp(a->other_dlc_folder, b->other_dlc_folder) && a->scaling_filter == b->scaling_filter &&
            a->sharpness == b->sharpness && a->anisotropy == b->anisotropy && a->anti_aliasing == b->anti_aliasing &&
            a->pause_button == b->pause_button && a->touch_controls == b->touch_controls &&
-           a->button_icons == b->button_icons;
+           a->button_icons == b->button_icons && a->menu_look == b->menu_look;
 }
 
 static int src(const Ps4Settings *s, int device, int action, int slot) {
@@ -232,6 +232,12 @@ static void parse_checks(void) {
           ps4_config_parse("[display]\nbuttonIcons = \"xbox\"\n", &s, err, sizeof(err)) == 0 &&
               s.button_icons == PS4_BUTTON_ICONS_XBOX,
           err);
+    s = d;
+    check("menuLook defaults to automatic and parses \"p3\"",
+          d.menu_look == PS4_MENU_LOOK_AUTO &&
+              ps4_config_parse("[display]\nmenuLook = \"p3\"\n", &s, err, sizeof(err)) == 0 &&
+              s.menu_look == PS4_MENU_LOOK_P3,
+          err);
     static const int aniso_ok[] = {0, 2, 4, 8, 16};
     int aniso_all = 1;
     for (size_t i = 0; i < sizeof(aniso_ok) / sizeof(aniso_ok[0]); i++) {
@@ -282,6 +288,7 @@ static void parse_checks(void) {
         {"duplicate pauseButton", "[display]\npauseButton = \"on\"\npauseButton = \"off\"\n", "line 3: duplicate key"},
         {"touchControls yes", "[display]\ntouchControls = \"yes\"\n", "touchControls must be \"auto\", \"on\" or \"off\", got 'yes'"},
         {"buttonIcons on", "[display]\nbuttonIcons = \"on\"\n", "buttonIcons must be \"auto\", \"ds4\" or \"xbox\", got 'on'"},
+        {"menuLook of another game", "[display]\nmenuLook = \"p4\"\n", "menuLook must be \"auto\", \"p3\" or \"p5\", got 'p4'"},
         {"buttonIcons in [system]", "[system]\nbuttonIcons = \"ds4\"\n", "unknown key 'system.buttonIcons'"},
         {"fullscreen in [system]", "[system]\nfullscreen = true\n", "unknown key 'system.fullscreen'"},
         {"missing equals", "[display]\nmetalHud\n", "expected key = value"},
@@ -313,6 +320,7 @@ static void parse_checks(void) {
     all.pause_button = PS4_PAUSE_BUTTON_ON;
     all.touch_controls = PS4_TOUCH_CONTROLS_OFF;
     all.button_icons = PS4_BUTTON_ICONS_DS4;
+    all.menu_look = PS4_MENU_LOOK_P5;
     s = d;
     rc = ps4_config_format(&all, text, sizeof(text)) > 0 ? ps4_config_parse(text, &s, err, sizeof(err)) : -2;
     check("format/parse round trip", rc == 0 && same(&s, &all) && strstr(text, "renderHeight = 1440\n"), err);

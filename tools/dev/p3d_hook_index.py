@@ -46,6 +46,10 @@ GROUPS = (
      "Mounts the other game's archives and adds its songs, title pictures and captions "
      "(pkg/runtime/games/p3d/p3d_other_game.c).",
      lambda f, r: r.startswith("other game:")),
+    ("Menus of either game",
+     "Shows Persona 3's or Persona 5's menus in either game (pkg/runtime/games/p3d/p3d_title.c). Kind `entry` "
+     "asks the translator for a function the program contains but never reaches.",
+     lambda f, r: r.startswith("menu look:")),
     ("Main menu QUIT item",
      "A seventh main menu row drawn from crops of the game's own pictures and letters.",
      lambda f, r: f.startswith(("p3d_main_menu_", "p3d_hook_sprite_")) or (
@@ -124,7 +128,7 @@ def load_profile(path):
         if not isinstance(fn, str) or not C_IDENT.match(fn):
             raise HookIndexError(f"hook {i} at {addr}: function {fn!r} is not a C identifier")
         kind = h.get("kind", "")
-        if kind not in ("", "replace"):
+        if kind not in ("", "replace", "entry"):
             raise HookIndexError(f"hook {i} at {addr}: unknown kind {kind!r}")
         reason = h.get("reason", "")
         if not isinstance(reason, str) or not reason.strip():
@@ -308,8 +312,11 @@ def render(profile_path, patch_path, exe, hooks, defs, calls):
                 "| Guest VA | Kind | Host function | Registers | Purpose (profile reason) |",
                 "| --- | --- | --- | --- | --- |"]
         for h in sorted(items, key=lambda h: h["va"]):
-            fname, line, pline = defs[h["function"]][0]
-            fn = f"[`{h['function']}`]({link(patch_path, pline)})<br>`{fname}:{line}`"
+            if h["kind"] == "entry":
+                fn = f"`{h['function']}` (the game's)"
+            else:
+                fname, line, pline = defs[h["function"]][0]
+                fn = f"[`{h['function']}`]({link(patch_path, pline)})<br>`{fname}:{line}`"
             fixtures = calls.get(h["function"]) or []
             if fixtures:
                 path, n = fixtures[0]
@@ -332,6 +339,8 @@ def build(profile_path=PROFILE, patch_path=PATCH, tests_dir=TESTS):
     problems = []
     for h in hooks:
         found = defs.get(h["function"], [])
+        if h["kind"] == "entry": # the game's own function: no host code
+            continue
         if len(found) != 1:
             where = ", ".join(f"{f}:{l}" for f, l, _ in found) or "none"
             problems.append(f"0x{h['va']:x} {h['function']}: {len(found)} overlay definitions ({where})")
