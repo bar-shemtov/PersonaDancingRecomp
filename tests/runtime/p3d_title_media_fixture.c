@@ -13,6 +13,9 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address);
 static int look, files, japanese, playing, loaded = 1, created, destroyed, requested;
 
 int p3d_title_menu_look(void) { return look; }
+uint64_t recomp_graft_base;
+static int event_title;
+void p3d_graft_event(GuestContext *ctx, int title) { assert(ctx); event_title = title; }
 int p3d_other_game_ready(void) { return files; }
 uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) { return NAMES; }
 
@@ -93,6 +96,7 @@ static void check_game(const char *title, int number) {
         const int other = i == 1;
         MEM_U32(0x4008) = 0x30000u | ((i ? 8 - number : number) == 3 ? 107 : 207); // part 3 of the event
         p3d_hook_event_script(ctx);
+        assert(event_title == g_event_title && event_title);
         loaded = i != 2;
         ctx->rax = 0xb00;
         p3d_hook_protagonist(ctx);

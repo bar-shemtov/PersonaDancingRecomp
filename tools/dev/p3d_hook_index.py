@@ -56,6 +56,10 @@ GROUPS = (
     ("SOCIAL with both casts",
      "Square changes to the other title's board (pkg/runtime/games/p3d/p3d_social.c).",
      lambda f, r: r.startswith("SOCIAL: every frame")),
+    ("Song display and message windows",
+     "Runs the version of the song's or event's title, copied from the other game's executable "
+     "(pkg/runtime/games/p3d/p3d_graft.c, pkg/graft).",
+     lambda f, r: r.startswith("title display:")),
     ("SOCIAL's protagonists",
      "Shows the event's protagonist beside a choice (pkg/runtime/games/p3d/p3d_title_media.c).",
      lambda f, r: r.startswith("SOCIAL:")),

@@ -103,10 +103,22 @@ def prepare_game(game: Path, destination: Path, hooks: Path | None = None) -> tu
     return elf, record
 
 
+def prepare_other_game(folder: Path, destination: Path, hooks: Path) -> list[str]:
+    """Translator arguments that copy the other game's own functions into this one (pkg/graft): its song
+    display and message windows, for its songs and events. hooks is this game's hook file."""
+    elf, prepared = prepare_game(folder, destination)
+    this = next(p for p in game_profiles.PROFILES
+                if p.executable_sha256() == json.loads(hooks.read_text())["executable_sha256"])
+    if prepared["game"] == this.key:
+        raise ValueError(f"{folder} is {this.name} too: --other-game takes the other game's folder")
+    return ["-graft", str(game_profiles.graft(game_profiles.for_key(prepared["game"]), this)),
+            "-graft-elf", str(elf), "-graft-hooks", prepared["hooks"]]
+
+
 def translate(output: Path, opt: str, hooks: Path, environment: dict,
-              elf: Path = ELF, app_dir: Path = APP_DIR) -> list[str]:
+              elf: Path = ELF, app_dir: Path = APP_DIR, other: list[str] | None = None) -> list[str]:
     """Tests and builds the patched translator, then generates the C sources, the runtime copy and
-    build.ninja in output (no compilation). Returns the generation command."""
+    build.ninja in output (no compilation). other: prepare_other_game's result. Returns the generation command."""
     if not elf.is_file() or not app_dir.is_dir():
         raise ValueError(f"no prepared executable at {elf} or no game folder at {app_dir}: pass your "
                          "extracted game folder with --game (docs/dev/building.md)")
@@ -115,12 +127,12 @@ def translate(output: Path, opt: str, hooks: Path, environment: dict,
     execute(["go", "test", "-mod=vendor", "./pkg/disasm", "-run",
              "Test(CopiedIndexBeforeGuard|ChangedSourceDoesNotBound|PartialByteCopy|CopiedTableBaseBeforeLoad)", "-count=1"],
             SOURCE, output / "go-tests.log", environment)
-    execute(["go", "vet", "-mod=vendor", "./pkg/disasm", "./pkg/lifter", "./pkg/cli"],
+    execute(["go", "vet", "-mod=vendor", "./pkg/disasm", "./pkg/lifter", "./pkg/graft", "./pkg/cli"],
             SOURCE, output / "go-vet.log", environment)
     execute(["go", "build", "-mod=vendor", "-o", str(TRANSLATOR), "./cmd/ps4-recomp"],
             SOURCE, output / "translator-build.log", environment)
     command = [str(TRANSLATOR), "-elf", str(elf), "-out", str(output), "-app-dir", str(app_dir),
-               "-compile=false", "-opt", opt, "-hooks", str(hooks.resolve())]
+               "-compile=false", "-opt", opt, "-hooks", str(hooks.resolve()), *(other or [])]
     execute(command, SOURCE, output / "generation.log", environment)
     return command
 
@@ -157,6 +169,8 @@ def main() -> int:
     parser.add_argument("--game", type=Path,
                         help="your extracted, decrypted game folder (eboot.bin and sce_sys/param.sfo); default: "
                              "the intake layout under local/p3d/intake-1 (tools/ps4_intake.py)")
+    parser.add_argument("--other-game", type=Path,
+                        help="folder of the other game: its songs and SOCIAL events then keep their own display")
     parser.add_argument("--opt", choices=("0", "1", "2"), default="2",
                         help="optimization of the generated game code (and of the runtime unless --runtime-opt); "
                              "default 2 (playable speed), 0 for debugging")
@@ -185,7 +199,8 @@ def main() -> int:
             app_dir = args.game.resolve()
             elf, prepared = prepare_game(app_dir, output / "input", args.hooks)
             hooks = Path(prepared["hooks"])
-        command = translate(output, args.opt, hooks, environment, elf, app_dir)
+        other = prepare_other_game(args.other_game, output / "input/other", hooks) if args.other_game else None
+        command = translate(output, args.opt, hooks, environment, elf, app_dir, other)
         ninja = output / "build.ninja"
         ninja.write_text(tune_ninja(ninja.read_text(), args.opt, args.runtime_opt))
         if args.gpu_backend == "shadps4":

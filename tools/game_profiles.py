@@ -36,6 +36,11 @@ PROFILES = (
 )
 
 
+def graft(source: GameProfile, target: GameProfile) -> Path:
+    """Which functions of source's executable a build of target can copy (tools/dev/graft_profile.py)."""
+    return ROOT / f"runtime/boot/graft-{source.key}-into-{target.key}.json"
+
+
 def for_title(title_id: str | None) -> GameProfile:
     for profile in PROFILES:
         if profile.title_id == title_id:
