@@ -14,7 +14,7 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 | Provenance | Value |
 | --- | --- |
 | Executable SHA-256 (profile) | `b3946a655dee4f8584c7621e038f667d85545bede4b1a825923ab4e5e4a684b4` |
-| Profile SHA-256 | `40db3079afa713aa5b6cbd8b960b98b0c97b69e1cd1400f73947d19b68b8b5ae` |
+| Profile SHA-256 | `b5adc84819bc16d129048a30a3873b8ab2fb61a5c2303c4b6ab381afecc374c2` |
 | Overlay patch SHA-256 | `ae11321063697ee939c0ab97643d540504ee30a74c62bfc858420fdaab1acb0c` |
 | Hooks | 159 (4 entry, 112 instruction, 43 replace) |
 
@@ -23,7 +23,7 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 - [Display and frame timing](#display-and-frame-timing) (18)
 - [Development control](#development-control) (3)
 - [Songs of the other game](#songs-of-the-other-game) (18)
-- [Menus of either game](#menus-of-either-game) (13)
+- [Menus of either game](#menus-of-either-game) (16)
 - [Progress of each title](#progress-of-each-title) (10)
 - [SOCIAL with both casts](#social-with-both-casts) (1)
 - [Song display and message windows](#song-display-and-message-windows) (10)
@@ -34,7 +34,6 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 - [Pad, song play and touch scratch](#pad-song-play-and-touch-scratch) (5)
 - [Music select](#music-select) (19)
 - [Menus, windows and button legend](#menus-windows-and-button-legend) (12)
-- [Unclassified](#unclassified) (3)
 - [Address index](#address-index)
 
 ## Display and frame timing
@@ -106,12 +105,15 @@ Shows Persona 3's or Persona 5's menus in either game (pkg/runtime/games/p3d/p3d
 | `0xcc3a0` | replace | [`p3d_title`](../../runtime/boot/p3d-boot.patch#L15158)<br>`pkg/runtime/games/p3d/p3d_title.c:175`<br>fixture: [p3d_title_fixture.c:37](../../tests/runtime/p3d_title_fixture.c#L37) | — | menu look: whose look or rules the caller follows, 0 Persona 3 or 1 Persona 5; the menus follow [display] menuLook (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x13e1b0` | replace | [`p3d_help_window_create`](../../runtime/boot/p3d-boot.patch#L15265)<br>`pkg/runtime/games/p3d/p3d_title.c:282`<br>fixture: [p3d_title_fixture.c:78](../../tests/runtime/p3d_title_fixture.c#L78) (+1) | — | menu look: private data of a help window (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x13e540` | entry | `p3d_other_help_window_create` (the game's) | — | menu look: private data of Persona 5's help window (pkg/runtime/games/p3d/p3d_title.c) |
+| `0x13edfb` | instruction | [`p3d_title_legend_load`](../../runtime/boot/p3d-boot.patch#L15273)<br>`pkg/runtime/games/p3d/p3d_title.c:290`<br>fixture: [p3d_title_fixture.c:132](../../tests/runtime/p3d_title_fixture.c#L132) | — | menu look: button legend (keyHelp.c): the pictures of both looks, as a song's pause menu can have the other one (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x140bb0` | replace | [`p3d_main_menu_open`](../../runtime/boot/p3d-boot.patch#L15224)<br>`pkg/runtime/games/p3d/p3d_title.c:241`<br>fixture: [p3d_title_fixture.c:78](../../tests/runtime/p3d_title_fixture.c#L78) (+2) | `edi = item` | menu look: opens the main menu (edi = item); Persona 5's when it is chosen (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x140bc0` | replace | [`p3d_main_menu_task`](../../runtime/boot/p3d-boot.patch#L15233)<br>`pkg/runtime/games/p3d/p3d_title.c:250`<br>fixture: [p3d_title_fixture.c:78](../../tests/runtime/p3d_title_fixture.c#L78) | — | menu look: the main menu's task, 0 when there is none (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x140d50` | replace | [`p3d_menu_next_dancer`](../../runtime/boot/p3d-boot.patch#L15245)<br>`pkg/runtime/games/p3d/p3d_title.c:262`<br>fixture: [p3d_title_fixture.c:168](../../tests/runtime/p3d_title_fixture.c#L168) (+4) | `edi = the one before` | menu look: the main menu's next dancer (edi = the one before); both casts take turns (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x1410f0` | entry | `p3d_other_main_menu_open` (the game's) | — | menu look: Persona 5's main menu, which this program contains but never opens (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x1446a0` | entry | `p3d_other_main_menu_task` (the game's) | — | menu look: its task (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x1446b0` | entry | `p3d_other_main_menu_return` (the game's) | — | menu look: returns to it (pkg/runtime/games/p3d/p3d_title.c) |
+| `0x167bd0` | instruction | [`p3d_title_pause_open`](../../runtime/boot/p3d-boot.patch#L15282)<br>`pkg/runtime/games/p3d/p3d_title.c:299`<br>fixture: [p3d_title_fixture.c:118](../../tests/runtime/p3d_title_fixture.c#L118) (+2) | — | menu look: pause menu (pauseMenu.c): opens; the one of a song takes the look of the song (pkg/runtime/games/p3d/p3d_title.c) |
+| `0x1689c0` | replace | [`p3d_pause_menu_close`](../../runtime/boot/p3d-boot.patch#L15294)<br>`pkg/runtime/games/p3d/p3d_title.c:311`<br>fixture: [p3d_title_fixture.c:128](../../tests/runtime/p3d_title_fixture.c#L128) | — | menu look: pause menu: its task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c) |
 | `0x1cd41a` | instruction | [`p3d_hook_menu_music`](../../runtime/boot/p3d-boot.patch#L15451)<br>`pkg/runtime/games/p3d/p3d_title_media.c:92`<br>fixture: [p3d_title_media_fixture.c:64](../../tests/runtime/p3d_title_media_fixture.c#L64) (+1) | `rsi = paths` | menu look: the menu music's files are loaded (rdi, rsi = paths); the chosen menus' ones (pkg/runtime/games/p3d/p3d_title_media.c) |
 | `0x1cd511` | instruction | [`p3d_hook_menu_sounds`](../../runtime/boot/p3d-boot.patch#L15472)<br>`pkg/runtime/games/p3d/p3d_title_media.c:113`<br>fixture: [p3d_title_media_fixture.c:64](../../tests/runtime/p3d_title_media_fixture.c#L64) (+2) | — | menu look: the common sounds were requested; also the chosen menus' ones (pkg/runtime/games/p3d/p3d_title_media.c) |
 | `0x1f6283` | instruction | [`p3d_hook_menu_sound_play`](../../runtime/boot/p3d-boot.patch#L15492)<br>`pkg/runtime/games/p3d/p3d_title_media.c:133`<br>fixture: [p3d_title_media_fixture.c:65](../../tests/runtime/p3d_title_media_fixture.c#L65) (+3) | `ebx = group`<br>`rdi = its player's name` | menu look: a common sound starts (ebx = group, rdi = its player's name); the menus' clicks come from the chosen menus' sounds (pkg/runtime/games/p3d/p3d_title_media.c) |
@@ -291,16 +293,6 @@ Pointer and touch input for shared menus, dialogs, screens and the bottom-right 
 | `0x217196` | instruction | [`ps4_hook_p3d_staffroll_skip`](../../runtime/boot/p3d-boot.patch#L31844)<br>`pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c:2134`<br>fixture: [game_mouse_fixture.c:2452](../../tests/runtime/game_mouse_fixture.c#L2452) (+3) | `r15 = work` | mouse: COLLECTION -> CREDIT staff roll (staff/ed_sr.c, r15 = work): OPTIONS-pressed test that ends the roll (nothing is drawn for it and Cross / Circle do nothing); a click, tap or right click answers it |
 | `0x218cd4` | instruction | [`ps4_hook_p3d_title_press`](../../runtime/boot/p3d-boot.patch#L31316)<br>`pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c:1606` | — | mouse: title screen 'PRESS ANY BUTTON' test (0x1f1ef0 mask 0xc3f0); a click on the game image starts |
 
-## Unclassified
-
-Add a group for these in tools/dev/p3d_hook_index.py.
-
-| Guest VA | Kind | Host function | Registers | Purpose (profile reason) |
-| --- | --- | --- | --- | --- |
-| `0x13edfb` | instruction | [`p3d_title_legend_load`](../../runtime/boot/p3d-boot.patch#L15273)<br>`pkg/runtime/games/p3d/p3d_title.c:290`<br>fixture: [p3d_title_fixture.c:132](../../tests/runtime/p3d_title_fixture.c#L132) | — | button legend (keyHelp.c): the pictures of both looks, as a song's pause menu can have the other one (pkg/runtime/games/p3d/p3d_title.c) |
-| `0x167bd0` | instruction | [`p3d_title_pause_open`](../../runtime/boot/p3d-boot.patch#L15282)<br>`pkg/runtime/games/p3d/p3d_title.c:299`<br>fixture: [p3d_title_fixture.c:118](../../tests/runtime/p3d_title_fixture.c#L118) (+2) | — | pause menu (pauseMenu.c): opens; the one of a song takes the look of the song (pkg/runtime/games/p3d/p3d_title.c) |
-| `0x1689c0` | replace | [`p3d_pause_menu_close`](../../runtime/boot/p3d-boot.patch#L15294)<br>`pkg/runtime/games/p3d/p3d_title.c:311`<br>fixture: [p3d_title_fixture.c:128](../../tests/runtime/p3d_title_fixture.c#L128) | — | pause menu: its task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c) |
-
 ## Address index
 
 | Guest VA | Host function | Subsystem |
@@ -366,7 +358,7 @@ Add a group for these in tools/dev/p3d_hook_index.py.
 | `0x13b3b6` | `p3d_config_switch_refresh` | Config menu integration (PORT tab) |
 | `0x13e1b0` | `p3d_help_window_create` | Menus of either game |
 | `0x13e540` | `p3d_other_help_window_create` | Menus of either game |
-| `0x13edfb` | `p3d_title_legend_load` | Unclassified |
+| `0x13edfb` | `p3d_title_legend_load` | Menus of either game |
 | `0x13fb54` | `ps4_hook_p3d_keyhelp_end` | Menus, windows and button legend |
 | `0x13fb80` | `ps4_hook_p3d_keyhelp_entry` | Menus, windows and button legend |
 | `0x140b28` | `p3d_hook_init_resources` | Songs of the other game |
@@ -396,8 +388,8 @@ Add a group for these in tools/dev/p3d_hook_index.py.
 | `0x158788` | `p3d_hook_main_menu_choice_bottom` | Main menu QUIT item |
 | `0x158b70` | `p3d_main_menu_letters` | Main menu QUIT item |
 | `0x160f91` | `ps4_hook_p3d_notify_press` | Menus, windows and button legend |
-| `0x167bd0` | `p3d_title_pause_open` | Unclassified |
-| `0x1689c0` | `p3d_pause_menu_close` | Unclassified |
+| `0x167bd0` | `p3d_title_pause_open` | Menus of either game |
+| `0x1689c0` | `p3d_pause_menu_close` | Menus of either game |
 | `0x1841aa` | `ps4_hook_p3d_custom_ok` | Menus, windows and button legend |
 | `0x188cd0` | `p3d_song_load` | Song display and message windows |
 | `0x1893b3` | `p3d_hook_telop_dancer` | Songs of the other game |
