@@ -134,8 +134,13 @@ cast, the heaviest scenes), and one of each game with partners from the menu.
 | Played by hand | The user played a while | Not reported |
 | iPhone | Starts; the other game's songs not tested | No build |
 
-No song of the other game has been checked through to its result screen by the agent that wrote this. Outfits
-and the combined add-ons have fixtures, but no recorded check in the game.
+Progress of each title (2026-12-27, P3D as base, blank save): the song list starts with the four starters of each
+title. Song 208 cleared through its result screen opened new events for Persona 5's characters; its combos, perfects,
+rank and outfit went to the second set and Persona 3's stayed 0. After a restart SOCIAL showed them and the next save
+kept them. P5D as base starts with the same songs; no song was played through there.
+
+The picture beside SOCIAL's choices was seen in both directions, and the other title's menu music file was
+loaded; its sound was not compared. The combined add-ons have a fixture, but no recorded check in the game.
 
 ## Towards one game
 
