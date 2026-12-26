@@ -1,24 +1,23 @@
 # Persona Dancing Recomp
 
-A native PC and mobile port of **Persona 3: Dancing in Moonlight** (PS4) for macOS, iOS,
-iPadOS and Linux.
+Native ports of **Persona 3: Dancing in Moonlight** and **Persona 5: Dancing in Starlight** (PS4)
+for macOS, iOS, iPadOS and Linux. With both games, each can also play the other's songs.
 
-The game's PS4 code is translated ahead of time into C and compiled for each platform as a
+The games' PS4 code is translated ahead of time into C and compiled for each platform as a
 native program. There is no emulator and no JIT. A host runtime replaces the PS4 system
-libraries, and shadPS4's video core draws the game through Vulkan: natively on Linux, and
+libraries, and shadPS4's video core draws them through Vulkan: natively on Linux, and
 on Metal through the KosmicKrisp driver on Apple devices.
 
-You need your own copy of the game. This repository contains no game code or assets.
+You need your own copy of each game you want to play. This repository contains no game code or assets.
 
 ## Status
 
-| Platform | State |
+| | State |
 | --- | --- |
-| macOS, Apple silicon | Playable: story, songs, DLC, saves, controllers, up to 4K and 240 Hz |
-| iPhone and iPad | Playable from a personal sideloaded build, with touch controls |
+| macOS, Apple silicon | Both games playable: songs, SOCIAL, DLC, saves and controllers, up to 4K, and 120 fps during songs |
+| iPhone and iPad | P3D playable from a personal sideloaded build, with touch controls and P5D's songs. P5D as its own app is untested |
 | iPhone Duo | Playable open and closed, with a two-screen portrait layout and an editable pad |
-| Linux x86-64 | New and experimental: reaches the story with scripted input; songs untested |
-| Persona 5: Dancing in Starlight | Plays on macOS and Linux; several songs completed by hand |
+| Linux x86-64 | New: P5D played by hand; P3D has had less testing |
 | Both games together | Each game can play the other's 25 songs with its dancers, outfits and DLC, if you have both; [how to add it](docs/user/settings-and-controls.md#songs-of-the-other-game) |
 
 Only the US releases, version 01.00, are supported: P3D (CUSA12636) and P5D (CUSA12380). Code the port does
