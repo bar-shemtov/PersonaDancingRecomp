@@ -8,6 +8,7 @@ Skip intro skips the logos and opening movie on the next launch.
 | --- | --- |
 | Display | Resolution, scaling, frame rate and display options for this device |
 | System and saves | PS4 Pro mode, Skip intro and save settings |
+| Progress | Unlock songs, ALL NIGHT, partners, outfits and SOCIAL events in the current save |
 | DLC | Add-on folder and list of detected add-ons |
 | Custom controls | Active controller, button and keyboard bindings |
 
@@ -17,6 +18,24 @@ another input. Triangle or Backspace unbinds it. Check the conflict prompt befor
 moving an input from another action. On iPhone and iPad, choose the action in
 **Controller & Buttons**. Keyboard bindings appear with a keyboard connected.
 Mobile groups save imports and DLC under **Saves & DLC**.
+
+## Unlocking songs, outfits and SOCIAL
+
+**CONFIG → PORT → Progress** changes the save you are playing. It is made for testing; back up the save first if
+you care about its progress.
+
+| Row | Effect |
+| --- | --- |
+| Open all songs | A switch. Your records stay as they are, and turning it off locks the songs again |
+| ALL NIGHT difficulty | A switch for the fourth difficulty of every song. The game also opens it once you have played the last song |
+| Unlock all partners | Cannot be undone in this save |
+| Unlock all outfits | Costumes, hair and accessories of the game you started. Cannot be undone in this save |
+| Unlock all events | Every SOCIAL event, marked as new |
+| Mark all events as seen | Finishes SOCIAL without its rewards. The CUSTOMIZE modifiers it gives are unlocked |
+| Start SOCIAL over | Locks every event. The game unlocks those you have earned again |
+
+The switches change at once. Press one of the other rows twice to run it. The page opens once the main menu has been shown. The game writes the changes at its next save, for example
+when you go from the song list back to the main menu.
 
 ## Settings file
 
@@ -31,7 +50,7 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | Section | Keys |
 | --- | --- |
 | `[system]` | `isPS4Pro` (Neo mode), `skipIntro` (both next launch) |
-| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox) |
+| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs, 240 has not been tested on a 240 Hz screen), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
 | `[otherGame]` | `folder`: your folder of the other game, `dlcFolder`: its DLC; [both are added to this game](#songs-of-the-other-game) (next launch) |
 | `[input]` | `controller` (auto, keyboard, device), `controllerName`, `mouse`; `[input.keyboard]` and `[input.pad]` bindings by action |

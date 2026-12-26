@@ -11225,10 +11225,10 @@ index c04ba6e..218581b 100644
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
-index 0000000..505ff9a
+index 0000000..01db9de
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.c
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,345 @@
 +// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
 +// (docs/decisions/0011-game-integration-layer.md).
 +//
@@ -11291,6 +11291,7 @@ index 0000000..505ff9a
 +    // Keep the actions last. The mouse layer counts back from the end because game rows can be hidden.
 +    {P3D_ROW_ACTION, 0, 0x15, "Display  >", PS4GPU_MENU_PAGE_DISPLAY},
 +    {P3D_ROW_ACTION, 0, 0x15, "System and saves  >", PS4GPU_MENU_PAGE_SYSTEM},
++    {P3D_ROW_ACTION, 0, 0x15, "Progress  >", PS4GPU_MENU_PAGE_PROGRESS},
 +    {P3D_ROW_ACTION, 0, 0x15, "DLC  >", PS4GPU_MENU_PAGE_DLC},
 +    {P3D_ROW_ACTION, 0, 0x15, "Custom controls  >", PS4GPU_MENU_PAGE_CONTROLS},
 +#endif
@@ -11575,7 +11576,7 @@ index 0000000..505ff9a
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.h b/pkg/runtime/games/p3d/p3d_config_menu.h
 new file mode 100644
-index 0000000..ac79840
+index 0000000..c3443b9
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.h
 @@ -0,0 +1,32 @@
@@ -11601,7 +11602,7 @@ index 0000000..ac79840
 +
 +enum { P3D_ROW_SPLIT = 0, P3D_ROW_FLAG = 1, P3D_ROW_VALUE = 2, P3D_ROW_TAB = 3, P3D_ROW_HEADER = 4, P3D_ROW_ACTION = 5 };
 +
-+#define P3D_CONFIG_ACTIONS 4
++#define P3D_CONFIG_ACTIONS 5
 +#define P3D_CONFIG_ROWS 28
 +#define P3D_CONFIG_LANGUAGE 0x906620ULL // u32; 1..4 select the first four tables, others the English one
 +
@@ -11613,12 +11614,13 @@ index 0000000..ac79840
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..98ed248
+index 0000000..8668c73
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,372 @@
 +// Development control of P3D and P5D (games/p3d/p3d_dev_control.h). Off without its variables.
 +#include "p3d_dev_control.h"
++#include "p3d_progress.h"
 +
 +#include <pthread.h>
 +#include <stdio.h>
@@ -11626,6 +11628,9 @@ index 0000000..98ed248
 +#include <string.h>
 +
 +#include "ps4_game_mouse.h"
++#if PS4_GPU_BACKEND_SHADPS4
++#include "ps4gpu.h"
++#endif
 +
 +#define SHOWN_US 200000ull   // a screen counts as shown for this long after its last frame
 +#define STEADY_UPDATES 12    // and as steady after this many pad updates
@@ -11651,6 +11656,10 @@ index 0000000..98ed248
 +static const char *const kDifficulties[] = {"easy", "normal", "hard", "allnight"};
 +#define CROSS 0x80u
 +#define CIRCLE 0x10u
++#define UP 0x04u
++#define DOWN 0x08u
++#define UNKNOWN_STEPS 120 // game updates: 2 s
++#define OPTIONS 0x4000u
 +
 +typedef struct Screen {
 +    const char *name; // the hooks' own strings
@@ -11671,7 +11680,7 @@ index 0000000..98ed248
 +
 +// The running command.
 +static struct {
-+    int active, updates, steady, pressed, gap;
++    int active, updates, steady, pressed, gap, choice, line, route, unknown;
 +    uint64_t since_us;
 +    uint32_t hold;  // buttons held now, for `updates` more updates
 +} g_run;
@@ -11840,7 +11849,8 @@ index 0000000..98ed248
 +// is nothing to do.
 +static uint32_t route_step(int item, uint64_t now) {
 +    static const char *const kBack[] = {"song list", "costume and partner menu", "game settings menu", "game mode menu",
-+                                        "start / return", "config menu"};
++                                        "start / return", "config menu", "social event list", "social character list",
++                                        "collection menu", "system menu"};
 +    const Screen *menu = shown("main menu", now);
 +    if (menu && menu->count > 0) {
 +        if (menu->cursor == item) return CROSS;
@@ -11848,9 +11858,22 @@ index 0000000..98ed248
 +        return 0;
 +    }
 +    if (shown("title screen", now) || shown("notice window", now)) return CROSS;
++    // A new save starts with an event: OPTIONS, then the second item from the bottom, End event. The
++    // window does not report its cursor.
++    static const uint32_t kEndEvent[] = {UP, UP, CROSS};
++    const Screen *choice = shown("choice window", now);
++    if (!choice || choice->count != 5) g_run.choice = 0;
++    if (choice && choice->count == 5) return kEndEvent[g_run.choice++ % 3];
++    // Then "Begin the tutorial?": No.
++    if (shown("yes/no choice", now)) return g_run.route++ % 2 ? CROSS : DOWN;
++    // Its first lines, on black, do not take OPTIONS.
++    if (shown("message window", now)) return g_run.line++ % 2 ? OPTIONS : CROSS;
 +    for (size_t i = 0; i < sizeof kBack / sizeof kBack[0]; i++)
 +        if (shown(kBack[i], now)) return CIRCLE;
-+    return 0;
++    // Help windows of a new save and films are not reported: Cross after two seconds of nothing known.
++    if (++g_run.unknown < UNKNOWN_STEPS) return 0;
++    g_run.unknown = 0;
++    return CROSS;
 +}
 +
 +static void run_command(uint64_t now) {
@@ -11903,6 +11926,23 @@ index 0000000..98ed248
 +        if (there) g_run.steady++;
 +        if (g_run.steady >= PRESS_GAP) finish(NULL);
 +        else if (ms > 3000) log_state(now), finish(menus ? "the cursor did not get there" : "no menu with a cursor");
++    } else if (!strcmp(text, "progress")) {
++        static const char *const kActions[P3D_PROGRESS_COUNT] = {"songs", "allnight", "partners", "outfits", "social", "seen", "reset"};
++        int action = -1;
++        for (int i = 0; i < P3D_PROGRESS_COUNT; i++)
++            if (!strcmp(argument, kActions[i])) action = i;
++        if (action < 0) finish("songs, allnight, partners, outfits, social, seen or reset?");
++        else if (p3d_progress_request(action)) finish(NULL); // else once a save is loaded
++#if PS4_GPU_BACKEND_SHADPS4
++    } else if (!strcmp(text, "settings")) {
++        static const char *const kPages[PS4GPU_MENU_PAGE_COUNT] = {"display", "system", "progress", "controls", "dlc"};
++        int page = -1;
++        for (int i = 0; i < PS4GPU_MENU_PAGE_COUNT; i++)
++            if (!strcmp(argument, kPages[i])) page = i;
++        if (page < 0) ps4gpu_menu_set_open(0);
++        else ps4gpu_menu_open_page(page);
++        finish(page < 0 && strcmp(argument, "close") ? "display, system, progress, controls, dlc or close?" : NULL);
++#endif
 +    } else if (!strcmp(text, "play")) {
 +        if (start) {
 +            const char *problem = play_arguments(argument, &g_start);
@@ -11999,10 +12039,10 @@ index 0000000..883d6e9
 +int p3d_dev_song_hidden(uint32_t song);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
 new file mode 100644
-index 0000000..1721481
+index 0000000..eb195e4
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_start.c
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,171 @@
 +// Direct start of a song for the development control (p3d_dev_control.h, `play`).
 +//
 +// The music select task starts a song like this: it fills a parameter block, creates the dance
@@ -12019,6 +12059,7 @@ index 0000000..1721481
 +
 +#include "p3d_dev_control.h"
 +#include "p3d_config_menu.h"
++#include "p3d_progress.h"
 +#include "ps4_game.h"
 +#include "recomp_runtime.h"
 +
@@ -12115,6 +12156,7 @@ index 0000000..1721481
 +
 +// Replaces 0x140bd0 (creates the main menu; also when the game comes back to it).
 +void p3d_main_menu_create(GuestContext *ctx) {
++    p3d_progress_save_ready();
 +    if (!p3d_dev_skip_menu()) {
 +        orig_p3d_main_menu_create(ctx);
 +        return;
@@ -12838,10 +12880,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..714cca7
+index 0000000..6dde0ed
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,438 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -12867,6 +12909,7 @@ index 0000000..714cca7
 +//   are filled at boot; the add-ons themselves come from [otherGame] dlcFolder.
 +// - The captions at the start of a song (dancer and artist) are only in the other game's folder.
 +#include "p3d_other_game.h"
++#include "p3d_progress.h"
 +
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -13117,6 +13160,11 @@ index 0000000..714cca7
 +        p3d_guest_return(ctx);
 +        return;
 +    }
++    if (p3d_progress_song_open(ctx, song)) {
++        ctx->rax = 1;
++        p3d_guest_return(ctx);
++        return;
++    }
 +    orig_p3d_song_available(ctx);
 +}
 +
@@ -13311,6 +13359,336 @@ index 0000000..c1a4c3d
 +// Called by p3d_hook_sprite_part (0x45c0d; rbx = sheet, esi = part): points a marked title part at the
 +// other game's title sheet.
 +void p3d_other_game_sprite_part(GuestContext *ctx);
+diff --git a/pkg/runtime/games/p3d/p3d_progress.c b/pkg/runtime/games/p3d/p3d_progress.c
+new file mode 100644
+index 0000000..284a2eb
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_progress.c
+@@ -0,0 +1,288 @@
++// Progress tools (p3d_progress.h).
++//
++// The game keeps its progress in one store of flags (bit `id & 31` of word `id >> 5`), which is part of the
++// save. What is used here, the same in both games (docs/dev/game-ids.md, "Progress"):
++//
++// - Outfit parts: 0x300 + the item's number over all categories (0xcf310 sets it, 0xcf380 asks).
++// - Partners: 0x1658 (Persona 3) or 0x17b8 (Persona 5) + 8 * song + the partner's place among the song's
++//   partners (0x19ff50 asks, 0x1a0280 sets).
++// - SOCIAL events: 8 for each character in a table of {unlocked, new, ...}. Seen is unlocked and not new
++//   (0x129ff0). The three flags after the last "unlocked" are the character's own.
++// - The ALL NIGHT difficulty: 0x160f, for all songs at once.
++// - Songs have no flag of their own: 0x1a9700 looks at the records of the songs before. The port's switch
++//   is a flag the game does not use, so it belongs to the save as well.
++#include "p3d_progress.h"
++
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++#if PS4_GPU_BACKEND_SHADPS4
++#include "ps4gpu.h"
++#endif
++
++#define FLAG_ALL_SONGS 0x1bf0u // the port's; the game has no flag from 0x1a00 to 0x1bff
++#define FLAG_ALL_NIGHT 0x160fu // the fourth difficulty is in the song list (0xfb950, 0x1aabb0)
++#define FLAG_ITEMS 0x300u
++#define SONG_COUNT 87u         // songs with unlock conditions, both titles
++#define SONG_RULE_SIZE 0x20u
++#define SONG_RULE_NONE 0x9u    // of its flags: 1 no song, 8 an add-on
++#define RECORD_SIZE 0x38u
++#define EVENTS 8u              // for each character
++#define EVENT_SIZE 0x20u
++#define CHARACTER_FLAGS 3u     // after the last event's "unlocked"
++
++typedef struct {
++    const char *title_id;
++    uint32_t group;          // its songs are 100 * group + n
++    uint32_t partner_flags;  // + 8 * n
++    uint64_t song_rules;     // SONG_COUNT of {song, flags, ...}
++    uint64_t song_groups;    // [language][4 groups] of {u64 records, u32 count, u32}
++    uint64_t items;          // [6 categories] of {u64 table, u32 count, u32}
++    uint64_t events;         // its own title's
++    uint32_t event_count;
++} Addresses;
++
++static const Addresses kGames[] = {
++    {"CUSA12636", 1, 0x1658, 0x64fb00, 0x646f80, 0x599c00, 0x63aea0, 17 * EVENTS},
++    {"CUSA12380", 2, 0x17b8, 0x653b10, 0x64af90, 0x59dc00, 0x63ffb0, 13 * EVENTS},
++};
++// First number of each item category over all categories (0xc6ef0 adds the sizes at P3D 0x426a80), and the end.
++static const uint32_t kItemStart[] = {0, 0, 0x1ea, 0xf00, 0xfe7, 0x10ed, 0x1241};
++
++typedef struct { int have, all; } Count;
++typedef struct {
++    int songs_open, all_night;
++    Count partners, outfits, unlocked, seen;
++} Progress;
++
++static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
++static int g_ready;              // a save is in memory
++static uint32_t g_wanted;        // actions asked for, a bit each
++static int g_watched;            // frames the counts are still wanted for
++static Progress g_progress;
++
++static const Addresses *addresses(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [progress] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++// The word of a flag, or 0 while the store does not exist.
++static uint64_t flag_word(GuestContext *ctx, uint32_t id) {
++    const uint64_t store = MEM_U64(ps4_game->flag_count - 8);
++    const uint32_t count = MEM_U32(ps4_game->flag_count);
++    if (!store) return 0;
++    if (id >= count || store + count / 8 + 4 > ctx->mem_size) {
++        fprintf(stderr, "FATAL: [progress] flag 0x%x outside the store (0x%llx, %u flags)\n", id, (unsigned long long)store, count);
++        abort();
++    }
++    return store + 4 * (uint64_t)(id >> 5);
++}
++
++static int flag(GuestContext *ctx, uint32_t id) {
++    const uint64_t word = flag_word(ctx, id);
++    return word && (MEM_U32(word) >> (id & 31) & 1);
++}
++
++static void flag_set(GuestContext *ctx, uint32_t id, int on) {
++    const uint64_t word = flag_word(ctx, id);
++    if (!word) return;
++    const uint32_t bit = 1u << (id & 31);
++    MEM_U32(word) = on ? MEM_U32(word) | bit : MEM_U32(word) & ~bit;
++}
++
++// The next three walk over all flags of their kind. set: 1 sets them; the count is of those set after it.
++static Count partners(GuestContext *ctx, const Addresses *at, int set) {
++    Count c = {0, 0};
++    const uint64_t group = at->song_groups + 16 * at->group;
++    const uint64_t table = MEM_U64(group);
++    for (uint32_t n = 1; n < MEM_U32(group + 8); n++) {
++        const uint64_t record = table + RECORD_SIZE * (uint64_t)n;
++        if (MEM_U32(record + 8) & 6) continue; // finales and add-ons: all partners from the start
++        // Bit 0 is "nobody".
++        const int count = __builtin_popcount(MEM_U32(record + 0x30) & ~1u);
++        for (int i = 0; i < count && i < 8; i++) {
++            const uint32_t id = at->partner_flags + 8 * n + (uint32_t)i;
++            if (set) flag_set(ctx, id, 1);
++            c.have += flag(ctx, id);
++            c.all++;
++        }
++    }
++    return c;
++}
++
++static Count outfits(GuestContext *ctx, const Addresses *at, int set) {
++    Count c = {0, 0};
++    for (uint32_t category = 1; category <= 5; category++) {
++        const uint64_t table = MEM_U64(at->items + 16 * category);
++        uint32_t count = MEM_U32(at->items + 16 * category + 8);
++        if (count > kItemStart[category + 1] - kItemStart[category]) count = kItemStart[category + 1] - kItemStart[category];
++        for (uint32_t i = 0; i < count; i++) {
++            const uint64_t item = table + 0x3c * (uint64_t)i;
++            // Unused numbers, add-ons (owned with the add-on) and outfits only the other title's dancers wear.
++            if (MEM_U32(item + 8) & 5 || !(MEM_U8(item) & at->group)) continue;
++            const uint32_t id = FLAG_ITEMS + kItemStart[category] + i;
++            if (set) flag_set(ctx, id, 1);
++            c.have += flag(ctx, id);
++            c.all++;
++        }
++    }
++    return c;
++}
++
++enum { EVENTS_COUNT, EVENTS_UNLOCK, EVENTS_SEEN, EVENTS_RESET };
++
++static void events(GuestContext *ctx, const Addresses *at, int what, Count *unlocked, Count *seen) {
++    *unlocked = *seen = (Count){0, 0};
++    for (uint32_t i = 0; i < at->event_count; i++) {
++        const uint64_t event = at->events + EVENT_SIZE * (uint64_t)i;
++        const uint32_t open = MEM_U32(event), fresh = MEM_U32(event + 4);
++        if (!open) continue;
++        if (what == EVENTS_UNLOCK && !flag(ctx, open)) flag_set(ctx, open, 1), flag_set(ctx, fresh, 1);
++        if (what == EVENTS_SEEN) flag_set(ctx, open, 1), flag_set(ctx, fresh, 0);
++        if (what == EVENTS_RESET) {
++            flag_set(ctx, open, 0), flag_set(ctx, fresh, 0);
++            for (uint32_t k = 1; i % EVENTS == EVENTS - 1 && k <= CHARACTER_FLAGS; k++) flag_set(ctx, open + k, 0);
++        }
++        unlocked->all++, seen->all++;
++        unlocked->have += flag(ctx, open);
++        seen->have += flag(ctx, open) && !flag(ctx, fresh);
++    }
++}
++
++static void run(GuestContext *ctx, const Addresses *at, int action) {
++    char message[128];
++    const size_t size = sizeof message;
++    Count a, b;
++    switch (action) {
++    case P3D_PROGRESS_SONGS:
++        flag_set(ctx, FLAG_ALL_SONGS, !flag(ctx, FLAG_ALL_SONGS));
++        snprintf(message, size, "All songs: %s.", flag(ctx, FLAG_ALL_SONGS) ? "on" : "off");
++        break;
++    case P3D_PROGRESS_ALL_NIGHT:
++        flag_set(ctx, FLAG_ALL_NIGHT, !flag(ctx, FLAG_ALL_NIGHT));
++        snprintf(message, size, "ALL NIGHT: %s.", flag(ctx, FLAG_ALL_NIGHT) ? "on" : "off");
++        break;
++    case P3D_PROGRESS_PARTNERS:
++        a = partners(ctx, at, 1);
++        snprintf(message, size, "%d partners unlocked.", a.have);
++        break;
++    case P3D_PROGRESS_OUTFITS:
++        a = outfits(ctx, at, 1);
++        snprintf(message, size, "%d outfits and accessories unlocked.", a.have);
++        break;
++    case P3D_PROGRESS_SOCIAL:
++        events(ctx, at, EVENTS_UNLOCK, &a, &b);
++        snprintf(message, size, "%d SOCIAL events unlocked.", a.have);
++        break;
++    case P3D_PROGRESS_SOCIAL_SEEN:
++        events(ctx, at, EVENTS_SEEN, &a, &b);
++        snprintf(message, size, "%d SOCIAL events marked as seen.", b.have);
++        break;
++    case P3D_PROGRESS_SOCIAL_RESET:
++        events(ctx, at, EVENTS_RESET, &a, &b);
++        snprintf(message, size, "SOCIAL starts over.");
++        break;
++    default:
++        fprintf(stderr, "FATAL: [progress] unknown action %d\n", action);
++        abort();
++    }
++    fprintf(stderr, "[progress] %s\n", message);
++}
++
++int p3d_progress_request(int action) {
++    pthread_mutex_lock(&g_lock);
++    const int ready = g_ready;
++    if (ready && action >= 0 && action < P3D_PROGRESS_COUNT) g_wanted |= 1u << action;
++    pthread_mutex_unlock(&g_lock);
++    return ready;
++}
++
++int p3d_progress_song_open(GuestContext *ctx, uint32_t song) {
++    const Addresses *at = addresses();
++    if (song / 100 != at->group || !flag(ctx, FLAG_ALL_SONGS)) return 0;
++    for (uint32_t i = 0; i < SONG_COUNT; i++) {
++        const uint64_t rule = at->song_rules + SONG_RULE_SIZE * (uint64_t)i;
++        if (MEM_U32(rule) == song) return !(MEM_U32(rule + 4) & SONG_RULE_NONE);
++    }
++    return 0;
++}
++
++#if PS4_GPU_BACKEND_SHADPS4
++static void count_text(char *out, size_t size, Count c) { snprintf(out, size, "%d / %d", c.have, c.all); }
++
++// The menu's page; present thread, every frame while it is shown.
++static void menu_view(Ps4GpuProgressView *view) {
++    static const struct { const char *section, *label, *note; } kRows[P3D_PROGRESS_COUNT] = {
++        {"Songs", "Open all songs", "Can be turned off. Records stay as they are."},
++        {"Songs", "ALL NIGHT difficulty", "Can be turned off. Opens after the last song too."},
++        {"Songs", "Unlock all partners", "Cannot be undone in this save."},
++        {"Outfits", "Unlock all outfits", "Also hair and accessories. Cannot be undone."},
++        {"SOCIAL", "Unlock all events", "Marked as new. Undo only by starting over."},
++        {"SOCIAL", "Mark all events as seen", "Finishes SOCIAL without its rewards."},
++        {"SOCIAL", "Start SOCIAL over", "Locks all events but those already earned."},
++    };
++    pthread_mutex_lock(&g_lock);
++    const Progress p = g_progress;
++    const int ready = g_ready;
++    g_watched = 30;
++    pthread_mutex_unlock(&g_lock);
++    view->ready = ready;
++    if (!ready) return;
++    view->count = P3D_PROGRESS_COUNT;
++    for (int i = 0; i < P3D_PROGRESS_COUNT; i++) {
++        view->items[i].section = kRows[i].section;
++        view->items[i].label = kRows[i].label;
++        view->items[i].note = kRows[i].note;
++        view->items[i].on = -1;
++    }
++    view->items[P3D_PROGRESS_SONGS].on = p.songs_open;
++    view->items[P3D_PROGRESS_ALL_NIGHT].on = p.all_night;
++    count_text(view->items[P3D_PROGRESS_PARTNERS].value, sizeof view->items[0].value, p.partners);
++    count_text(view->items[P3D_PROGRESS_OUTFITS].value, sizeof view->items[0].value, p.outfits);
++    count_text(view->items[P3D_PROGRESS_SOCIAL].value, sizeof view->items[0].value, p.unlocked);
++    count_text(view->items[P3D_PROGRESS_SOCIAL_SEEN].value, sizeof view->items[0].value, p.seen);
++}
++
++static void menu_run(int item) { p3d_progress_request(item); }
++#endif
++
++void p3d_progress_save_ready(void) {
++    pthread_mutex_lock(&g_lock);
++    const int first = !g_ready;
++    g_ready = 1;
++    pthread_mutex_unlock(&g_lock);
++#if PS4_GPU_BACKEND_SHADPS4
++    if (first) ps4gpu_menu_set_progress(menu_view, menu_run);
++#else
++    (void)first;
++#endif
++}
++
++void p3d_progress_frame(GuestContext *ctx) {
++    static unsigned frame;
++    pthread_mutex_lock(&g_lock);
++    const uint32_t wanted = g_wanted;
++    const int count = wanted || (g_watched > 0 && ++frame % 15 == 0);
++    if (g_watched > 0) g_watched--;
++    g_wanted = 0;
++    pthread_mutex_unlock(&g_lock);
++    if (!count) return;
++    const Addresses *at = addresses();
++    for (int i = 0; i < P3D_PROGRESS_COUNT; i++)
++        if (wanted >> i & 1) run(ctx, at, i);
++    Progress p;
++    p.songs_open = flag(ctx, FLAG_ALL_SONGS);
++    p.all_night = flag(ctx, FLAG_ALL_NIGHT);
++    p.partners = partners(ctx, at, 0);
++    p.outfits = outfits(ctx, at, 0);
++    events(ctx, at, EVENTS_COUNT, &p.unlocked, &p.seen);
++    pthread_mutex_lock(&g_lock);
++    g_progress = p;
++    pthread_mutex_unlock(&g_lock);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_progress.h b/pkg/runtime/games/p3d/p3d_progress.h
+new file mode 100644
+index 0000000..a609049
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_progress.h
+@@ -0,0 +1,30 @@
++// Progress tools: unlock songs, partners, outfits and SOCIAL events in the loaded save (P3D and P5D).
++// The settings menu's PROGRESS page and the development control ask; the game thread does it.
++#ifndef P3D_PROGRESS_H
++#define P3D_PROGRESS_H
++
++#include <stdint.h>
++
++#include "recomp_context.h"
++
++enum {
++    P3D_PROGRESS_SONGS,        // switches: every song of the base game can be played
++    P3D_PROGRESS_ALL_NIGHT,    // switches: the ALL NIGHT difficulty
++    P3D_PROGRESS_PARTNERS,
++    P3D_PROGRESS_OUTFITS,
++    P3D_PROGRESS_SOCIAL,       // every event is unlocked, the new ones marked as new
++    P3D_PROGRESS_SOCIAL_SEEN,  // every event is unlocked and seen
++    P3D_PROGRESS_SOCIAL_RESET, // no event is unlocked; the game gives those earned already again
++    P3D_PROGRESS_COUNT
++};
++
++// Any thread: done at the next frame of the game. Returns 0 while no save is loaded.
++int p3d_progress_request(int action);
++// The main menu is created: the save (or a new one) is in memory from now on.
++void p3d_progress_save_ready(void);
++// Game thread, once per frame of the main loop.
++void p3d_progress_frame(GuestContext *ctx);
++// 1 when the switch for all songs is on and `song` is one of the base game's own.
++int p3d_progress_song_open(GuestContext *ctx, uint32_t song);
++
++#endif
 diff --git a/pkg/runtime/kernel/aio/ps4_aio.c b/pkg/runtime/kernel/aio/ps4_aio.c
 index c30c8fe..b12e655 100644
 --- a/pkg/runtime/kernel/aio/ps4_aio.c
@@ -32178,10 +32556,10 @@ index c3b2677..bb270d7 100644
  }
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
 new file mode 100644
-index 0000000..c35d949
+index 0000000..2b4d0d7
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,221 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (see ps4_frame_time.h).
 +#include "ps4_frame_time.h"
@@ -32194,6 +32572,7 @@ index 0000000..c35d949
 +#include <time.h>
 +
 +#include "ps4_game.h"
++#include "p3d_progress.h"
 +
 +#if PS4_GPU_BACKEND_SHADPS4
 +#include "ps4gpu.h"
@@ -32223,6 +32602,7 @@ index 0000000..c35d949
 +                (unsigned long long)ctx->rip, (unsigned long long)ctx->r14, (unsigned long long)TIMING_GLOBAL);
 +        abort();
 +    }
++    p3d_progress_frame(ctx);
 +    if (g_trace < 0) {
 +        const char *t = getenv("PS4_FRAME_TIME_TRACE");
 +        g_trace = t && !strcmp(t, "1");

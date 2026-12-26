@@ -416,6 +416,12 @@ char g_dlc_edit[1024] = "";
 Ps4GpuControlsView g_controls_view;
 bool g_controls_valid = false;
 Ps4GpuMenuActions g_actions;
+void (*g_progress_view)(Ps4GpuProgressView*) = nullptr; // the game's (set under g_mutex)
+void (*g_progress_run)(int) = nullptr;
+Ps4GpuProgressView g_progress;
+int g_progress_armed = -1;       // the action that waits for its second press
+double g_progress_armed_at = 0.0;
+constexpr double kProgressConfirm = 4.0; // s
 
 // ---- Over the game image while the menu is closed: the pause button and hold progress ----
 
@@ -555,7 +561,7 @@ namespace ui {
 using namespace ps4gpu_draw;
 
 constexpr int PageCount = PS4GPU_MENU_PAGE_COUNT;
-constexpr const char* PageNames[PageCount] = {"DISPLAY", "SYSTEM", "CONTROLS", "DLC"};
+constexpr const char* PageNames[PageCount] = {"DISPLAY", "SYSTEM", "PROGRESS", "CONTROLS", "DLC"};
 
 // Layout units (docs/dev/ui-design.md): the drawable is a canvas at least 1280 units wide or 720 high.
 constexpr float kHeaderH = 76.f, kBarH = 56.f, kRowH = 54.f, kSectionH = 44.f, kBindHeaderH = 40.f;
@@ -1083,6 +1089,60 @@ void BuildDlc(HostCopy& host, std::vector<Row>& rows) {
     }
 }
 
+void BuildProgress(std::vector<Row>& rows) {
+    void (*view)(Ps4GpuProgressView*);
+    void (*run)(int);
+    {
+        std::scoped_lock lk{g_mutex};
+        view = g_progress_view;
+        run = g_progress_run;
+    }
+    g_progress = Ps4GpuProgressView{};
+    if (view && run) {
+        view(&g_progress);
+    }
+    if (!g_progress.ready) {
+        rows.push_back(Section("Save"));
+        rows.push_back(Info("No save is loaded", "", "Go to the game's main menu first."));
+        return;
+    }
+    if (g_progress_armed >= 0 && g_ui_time - g_progress_armed_at > kProgressConfirm) {
+        g_progress_armed = -1;
+    }
+    const char* section = "";
+    for (int i = 0; i < g_progress.count && i < PS4GPU_MENU_MAX_PROGRESS; ++i) {
+        const auto& item = g_progress.items[i];
+        if (std::strcmp(section, item.section) != 0) {
+            section = item.section;
+            rows.push_back(Section(section));
+        }
+        const auto apply = [run, i] {
+            std::fprintf(stderr, "[ps4gpu] progress item %d\n", i);
+            run(i);
+        };
+        if (item.on >= 0) {
+            Row r = Toggle(item.label, item.on != 0, [apply](int) { apply(); }, 0);
+            r.note = item.note;
+            rows.push_back(std::move(r));
+            continue;
+        }
+        const bool armed = g_progress_armed == i;
+        Row r = Action(item.label, [apply, armed, i] {
+            g_progress_armed = armed ? -1 : i;
+            g_progress_armed_at = g_ui_time;
+            if (armed) {
+                apply();
+            }
+        });
+        r.value = armed ? "Press again" : item.value;
+        r.note = item.note;
+        r.warning = armed;
+        rows.push_back(std::move(r));
+    }
+    rows.push_back(Section("Saving"));
+    rows.push_back(Info("Changes are kept when the game saves", "", "SYSTEM, then Save in the game, or the next autosave."));
+}
+
 void BuildRows(HostCopy& host, Ps4GpuMenuSettings& next, int page, std::vector<Row>& rows) {
     switch (page) {
     case PS4GPU_MENU_PAGE_DISPLAY:
@@ -1093,6 +1153,9 @@ void BuildRows(HostCopy& host, Ps4GpuMenuSettings& next, int page, std::vector<R
         break;
     case PS4GPU_MENU_PAGE_CONTROLS:
         BuildControls(host, next, rows);
+        break;
+    case PS4GPU_MENU_PAGE_PROGRESS:
+        BuildProgress(rows);
         break;
     default:
         BuildDlc(host, rows);
@@ -2847,6 +2910,12 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.actions_user = host->actions_user;
     g_host.no_typed_folders = host->no_typed_folders;
     g_host.input_changed = host->input_changed;
+}
+
+extern "C" void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView*), void (*run)(int)) {
+    std::scoped_lock lk{g_mutex};
+    g_progress_view = view;
+    g_progress_run = run;
 }
 
 extern "C" void ps4gpu_menu_set_open(int open) {

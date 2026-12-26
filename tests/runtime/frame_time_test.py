@@ -17,7 +17,7 @@ def main():
         subprocess.run(["clang", "-std=gnu11", optimization, "-g", "-Wall", "-Wextra", "-Werror",
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
                         "-DPS4_GPU_BACKEND_SHADPS4=1", "-I", str(runtime / "modules/libSceVideoOut"),
-                        "-I", str(runtime / "core"), "-I", str(root / "runtime/gpu/ps4gpu"),
+                        "-I", str(runtime / "core"), "-I", str(runtime / "games/p3d"), "-I", str(root / "runtime/gpu/ps4gpu"),
                         str(runtime / "modules/libSceVideoOut/ps4_frame_time.c"),
                         str(root / "tests/runtime/frame_time_fixture.c"), "-lm", "-o", str(binary)], check=True)
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)

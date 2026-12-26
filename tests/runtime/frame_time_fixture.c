@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+void p3d_progress_frame(GuestContext *ctx) { (void)ctx; }
+
 enum { TIMING = 0x100, CLOCK = 0x200, MEMORY = 0x1000 };
 static const Ps4Game g_game = {.title_id = "TEST", .timing_global = TIMING};
 const Ps4Game *ps4_game = &g_game;

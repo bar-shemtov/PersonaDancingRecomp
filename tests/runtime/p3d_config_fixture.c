@@ -58,7 +58,7 @@ int main(void) {
     p3d_config_confirm(ctx);
     assert(page == -1 && ctx->rsi == 2 && ctx->rdx == 11);
     int actions = 0;
-    const int want[] = {PS4GPU_MENU_PAGE_DISPLAY, PS4GPU_MENU_PAGE_SYSTEM, PS4GPU_MENU_PAGE_DLC,
+    const int want[] = {PS4GPU_MENU_PAGE_DISPLAY, PS4GPU_MENU_PAGE_SYSTEM, PS4GPU_MENU_PAGE_PROGRESS, PS4GPU_MENU_PAGE_DLC,
                         PS4GPU_MENU_PAGE_CONTROLS};
     P3dConfigRow *skip = NULL;
     for (int i = P3D_CONFIG_ROWS; i < TOTAL_ROWS; i++) {
@@ -66,7 +66,7 @@ int main(void) {
         assert(STATE_BASE + (r->id + 1) * STATE_SIZE <= size);
         if (r->kind == P3D_ROW_FLAG && !strcmp((char *)ctx->mem_base + r->label, "Skip intro")) skip = table + i;
         if (r->kind != P3D_ROW_ACTION) continue;
-        assert(!r->variable && actions < 4);
+        assert(!r->variable && actions < 5);
         ctx->r14 = g_page + i * sizeof(*r);
         ctx->rax = r->id - 3;
         p3d_config_switch_input(ctx);
@@ -81,7 +81,7 @@ int main(void) {
         p3d_config_confirm(ctx);
         assert(page == want[actions++]);
     }
-    assert(actions == 4 && skip);
+    assert(actions == 5 && skip);
     ctx->rdi = 1;
     p3d_flag_get(ctx);
     assert(forwarded == 2);
