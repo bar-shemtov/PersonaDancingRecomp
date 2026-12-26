@@ -38,7 +38,8 @@ graphics library) is inside the AppImage.
 2. Run it. If it reports that FUSE is missing, install `fuse3` (or `libfuse2` on older systems), or
    start it with `--appimage-extract-and-run`.
 3. In **Game**, choose the extracted game folder. Once the checks pass, continue.
-4. In **Extras**, optionally choose a DLC folder and a save folder.
+4. In **Extras**, optionally choose a DLC folder and a save folder, and the other game's folder and its DLC to
+   [add its songs, dancers and outfits](settings-and-controls.md#songs-of-the-other-game).
 5. **Build the Game**. If the compiler is missing, the launcher says so; install it as above and
    choose Check Again.
 6. **Play**.

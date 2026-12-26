@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_ps4gpu as gpu  # noqa: E402  (pins and git helpers)
 import full_boot_build as full  # noqa: E402
+import game_profiles  # noqa: E402
 import ios_build  # noqa: E402  (FreeType pin)
 
 ROOT = full.ROOT
@@ -45,8 +46,14 @@ LAUNCHER = ROOT / "apps/macos-launcher"
 BUILDER = ROOT / "tools/recomp_builder"
 IOS_GPU_STAGE = ROOT / "build/ps4gpu-ios/stage"
 IOS_CACHE = ROOT / "build/ios/iphoneos"
-PROFILE = {"title_id": "CUSA12636", "name": "P3D", "hooks": "hooks.json", "optimization": "2",
-           "ios_app_name": "P3DRecomp", "ios_bundle_id": "com.personadancing.recomp.p3d"}
+# Fields of each bundled profile beside the ones tools/game_profiles.py knows; other_game is the game
+# whose songs the launcher offers to add.
+PROFILES = {
+    "p3d": {"name": "P3D", "other_game": "Persona 5 Dancing",
+            "ios_app_name": "P3DRecomp", "ios_bundle_id": "com.personadancing.recomp.p3d"},
+    "p5d": {"name": "P5D", "other_game": "Persona 3 Dancing",
+            "ios_app_name": "P5DRecomp", "ios_bundle_id": "com.personadancing.recomp.p5d"},
+}
 
 
 def run(command, cwd=ROOT, env=None, log=None, capture=False):
@@ -345,13 +352,15 @@ def main() -> int:
         print("warning: iPhoneOS libraries are not staged; the app is packaged without iOS support "
               "(tools/build_ps4gpu.py build-ios stages them)", file=sys.stderr)
 
-    hooks = json.loads(full.DEFAULT_HOOKS.read_text())
-    profile_dir = resources / "profiles" / PROFILE["name"].lower()  # no title id in file names
-    copy(full.DEFAULT_HOOKS, profile_dir / "hooks.json")
-    profile = dict(PROFILE, prepared_elf_sha256=hooks["executable_sha256"],
-                   supported_note=f"This app supports {PROFILE['title_id']} version 01.00 (prepared executable SHA-256 "
-                                  f"{hooks['executable_sha256'][:16]}...).")
-    (profile_dir / "profile.json").write_text(json.dumps(profile, indent=2) + "\n")
+    for game_profile in game_profiles.PROFILES:
+        hooks = json.loads(game_profile.hooks.read_text())
+        profile_dir = resources / "profiles" / game_profile.key  # no title id in file names
+        copy(game_profile.hooks, profile_dir / "hooks.json")
+        profile = dict(PROFILES[game_profile.key], title_id=game_profile.title_id, hooks="hooks.json", optimization="2",
+                       prepared_elf_sha256=hooks["executable_sha256"],
+                       supported_note=f"This app supports {game_profile.title_id} version 01.00 (prepared executable "
+                                      f"SHA-256 {hooks['executable_sha256'][:16]}...).")
+        (profile_dir / "profile.json").write_text(json.dumps(profile, indent=2) + "\n")
     project_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     missing_licenses = licenses(resources / "licenses", project_revision)
     if missing_licenses and args.release:

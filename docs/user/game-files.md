@@ -6,7 +6,8 @@ cannot use.
 
 ## What the app needs
 
-- Persona 3: Dancing in Moonlight for PS4 that you own: title id **CUSA12636**, version **01.00**.
+- A PS4 game that you own, version **01.00**: Persona 3: Dancing in Moonlight (title id **CUSA12636**) or
+  Persona 5: Dancing in Starlight (**CUSA12380**). With both, each can play the other's songs.
   Other regions, versions or games are refused by name.
 - A **decrypted, extracted** copy of the installed game: a folder, not a `.pkg` file. At the top of that
   folder are `eboot.bin` (the game's executable), the `sce_sys` folder with `param.sfo` in it, and

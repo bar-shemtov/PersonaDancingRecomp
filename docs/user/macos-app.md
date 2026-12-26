@@ -34,7 +34,9 @@ If no release is listed yet, the app can be built from source
    says that its build tool was blocked, see [quarantine and App Translocation](#quarantine-and-app-translocation).
 3. In **Game**, choose the extracted game folder. Once the checks pass, click **Continue**.
 4. In **Extras**, optionally choose a DLC folder (one subfolder per add-on) and a save folder.
-   Leave either blank to keep the game's setting.
+   With both games, also choose the other game's folder and its DLC to
+   [add its songs, dancers and outfits](settings-and-controls.md#songs-of-the-other-game).
+   Leave a folder blank to keep its setting.
 5. Click **Build Game**. Use **Show Details** to see the log. Cancel keeps any earlier build.
 6. Click Play. The launcher quits once the game is running and has opened its window (or after 20 s
    without the game ending); the game's output goes on into `logs/game.log`. If the game ends right

@@ -33,25 +33,31 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | `[system]` | `isPS4Pro` (Neo mode), `skipIntro` (both next launch) |
 | `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
-| `[otherGame]` | `folder`: your folder of the other game; [its songs are added to this one](#songs-of-the-other-game) (next launch) |
+| `[otherGame]` | `folder`: your folder of the other game, `dlcFolder`: its DLC; [both are added to this game](#songs-of-the-other-game) (next launch) |
 | `[input]` | `controller` (auto, keyboard, device), `controllerName`, `mouse`; `[input.keyboard]` and `[input.pad]` bindings by action |
 
 A malformed file is reported and ignored (and never overwritten). Per-run overrides include
-`PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR`, `PS4_SAVEDATA_DIR` and `PS4_OTHER_GAME_DIR`.
+`PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR`, `PS4_SAVEDATA_DIR`, `PS4_OTHER_GAME_DIR` and `PS4_OTHER_ADDCONT_DIR`.
 
 ## Songs of the other game
 
 With your own decrypted copies of both games, P3D can play the 25 songs from P5D's disc with their
-dancers, stages, partners and movies, and P5D the 25 from P3D's. Close the game and put the other
-game's folder (the one with `eboot.bin`) in its `config.toml`. For P3D that is P5D's folder:
+dancers, stages, partners and movies, and P5D the 25 from P3D's. In the launcher, choose the other
+game's folder (the one with `eboot.bin`) and the folder with its DLC on the **Extras** page. Or close the
+game and write them in its `config.toml`. For P3D those are P5D's folders:
 
 ```toml
 [otherGame]
 folder = "/path/to/CUSA12380"
+dlcFolder = "/path/to/P5D add-ons"
 ```
 
-The songs follow the game's own in the song list, all unlocked. The other folder is only read. Remove the
-line to hide the songs again.
+The songs follow the game's own in the song list, all unlocked. The other game's dancers have all their
+costumes, wigs and accessories. The outfits you pick for them are saved for each dancer, apart from those
+of the game's own dancers. The DLC of both games is listed once: most of it is the same in both.
+
+The other folders are only read. Remove the lines to hide the songs again; the outfits and results stay in
+the save.
 
 ## Shortcuts
 
