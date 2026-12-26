@@ -987,20 +987,20 @@
       "address": "0x167bd0",
       "function": "p3d_title_pause_open",
       "expect": "push rbp",
-      "reason": "pause menu (pauseMenu.c): opens; the one of a song takes the look of the song (pkg/runtime/games/p3d/p3d_title.c)"
+      "reason": "menu look: pause menu (pauseMenu.c): opens; the one of a song takes the look of the song (pkg/runtime/games/p3d/p3d_title.c)"
     },
     {
       "kind": "replace",
       "address": "0x1689c0",
       "function": "p3d_pause_menu_close",
       "expect": "push rbp",
-      "reason": "pause menu: its task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c)"
+      "reason": "menu look: pause menu: its task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c)"
     },
     {
       "address": "0x13edfb",
       "function": "p3d_title_legend_load",
       "expect": "call 0x203a40",
-      "reason": "button legend (keyHelp.c): the pictures of both looks, as a song's pause menu can have the other one (pkg/runtime/games/p3d/p3d_title.c)"
+      "reason": "menu look: button legend (keyHelp.c): the pictures of both looks, as a song's pause menu can have the other one (pkg/runtime/games/p3d/p3d_title.c)"
     }
   ]
 }
