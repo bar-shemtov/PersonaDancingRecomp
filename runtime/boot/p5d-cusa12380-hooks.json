@@ -789,6 +789,76 @@
       "function": "p3d_hook_collection_characters",
       "expect": "call 0xcf4e0",
       "reason": "both titles' progress: COLLECTION has listed the own dancers (r14 -> list, r15d = the entry to select); the other title's follow (pkg/runtime/games/p3d/p3d_records.c)"
+    },
+    {
+      "address": "0x48c50",
+      "kind": "replace",
+      "function": "p3d_message_load",
+      "expect": "push rbp",
+      "reason": "title display: boot: the task that loads the message windows' pictures; then the other title's (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x48f70",
+      "kind": "replace",
+      "function": "p3d_message_window",
+      "expect": "push rbp",
+      "reason": "title display: the message window; that of the event's title (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x4e710",
+      "kind": "replace",
+      "function": "p3d_message_back",
+      "expect": "push rbp",
+      "reason": "title display: message window: what is drawn below a text (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x4ecd0",
+      "kind": "replace",
+      "function": "p3d_message_front",
+      "expect": "push rbp",
+      "reason": "title display: message window: what is drawn above a text (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x18bf90",
+      "kind": "replace",
+      "function": "p3d_song_load",
+      "expect": "push rbp",
+      "reason": "title display: song display: the task that loads it, [data+0x218] = song; that of the song's title (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x18ded0",
+      "kind": "replace",
+      "function": "p3d_song_combo_effect",
+      "expect": "push rbp",
+      "reason": "title display: song display: combo, its effect (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x18e0c0",
+      "kind": "replace",
+      "function": "p3d_song_combo_number",
+      "expect": "push rbp",
+      "reason": "title display: song display: combo, the number (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x18efb0",
+      "kind": "replace",
+      "function": "p3d_song_combo_word",
+      "expect": "push rbp",
+      "reason": "title display: song display: combo, the word (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x194b00",
+      "kind": "replace",
+      "function": "p3d_song_draw_back",
+      "expect": "push rbp",
+      "reason": "title display: song display: first drawing function (pkg/runtime/games/p3d/p3d_graft.c)"
+    },
+    {
+      "address": "0x1959a0",
+      "kind": "replace",
+      "function": "p3d_song_draw_front",
+      "expect": "push rbp",
+      "reason": "title display: song display: second drawing function (pkg/runtime/games/p3d/p3d_graft.c)"
     }
   ]
 }

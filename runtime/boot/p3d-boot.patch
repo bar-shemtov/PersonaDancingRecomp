@@ -9,7 +9,7 @@ License: GPL-2.0 (PS4Recomp's LICENSE; most patched files carry no "or later" gr
   GPL-2.0-only and so compatible with it.
 
 diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
-index 10fb45a..9b4ff36 100644
+index 10fb45a..b4584f0 100644
 --- a/pkg/cli/cli.go
 +++ b/pkg/cli/cli.go
 @@ -3,6 +3,8 @@ package cli
@@ -21,17 +21,28 @@ index 10fb45a..9b4ff36 100644
  	"errors"
  	"flag"
  	"fmt"
-@@ -38,6 +40,9 @@ type Config struct {
+@@ -20,6 +22,7 @@ import (
+ 	"ps4-recomp/pkg/disasm"
+ 	"ps4-recomp/pkg/elfloader"
+ 	"ps4-recomp/pkg/emitter"
++	"ps4-recomp/pkg/graft"
+ 	"ps4-recomp/pkg/lifter"
+ )
+ 
+@@ -38,6 +41,12 @@ type Config struct {
  	AppDir        string
  	CopyResources bool
  	Asan          bool
 +	HooksPath     string
 +	CheckHooks    string
 +	LinuxCPU      string
++	GraftPath     string
++	GraftELF      string
++	GraftHooks    string
  }
  
  const banner = `
-@@ -53,6 +58,7 @@ Usage:
+@@ -53,6 +62,7 @@ Usage:
  Options:
    -o, -out <dir>          Output directory for generated C code and binaries (default: "build")
    -e, -elf <file>         Path to input PS4 ELF binary
@@ -39,16 +50,18 @@ index 10fb45a..9b4ff36 100644
    -c, -compile            Compile generated C code to native ARM64 binary with clang (default: true)
    -j, -jobs <num>         Number of parallel clang workers (default: NumCPU)
    -O, -opt <level>        Clang optimization level (0, 1, 2, 3, s, z) (default: "2")
-@@ -64,6 +70,8 @@ Options:
+@@ -64,6 +74,10 @@ Options:
        -app-dir <dir>      Host directory mapping to /app0 for game assets (auto-detected if omitted)
        -copy-resources     Copy all game assets/resources into macOS .app bundle Resources/ (default: false)
        -asan               Compile with AddressSanitizer and LeakSanitizer (default: false)
 +      -check-hooks <file> Verify profile sites without inserting host UI calls (Linux CPU only)
++      -graft <file>       Functions to copy from a second executable (JSON; checked against both SHA-256)
++      -graft-elf <file>   That executable, and with -graft-hooks <file> its instruction hooks
 +      -hooks <file>       Executable-profile instruction hooks (JSON; checked against the ELF SHA-256)
    -h, -help               Show this help message
  `
  
-@@ -71,6 +79,7 @@ func normalizeArgs(args []string) ([]string, []string) {
+@@ -71,6 +85,7 @@ func normalizeArgs(args []string) ([]string, []string) {
  	var flags []string
  	var positional []string
  	valueFlags := map[string]bool{
@@ -56,16 +69,19 @@ index 10fb45a..9b4ff36 100644
  		"-o": true, "-out": true, "--out": true,
  		"-e": true, "-elf": true, "--elf": true,
  		"-t": true, "-timeout": true, "--timeout": true,
-@@ -78,6 +87,8 @@ func normalizeArgs(args []string) ([]string, []string) {
+@@ -78,6 +93,11 @@ func normalizeArgs(args []string) ([]string, []string) {
  		"-O": true, "-opt": true, "--opt": true,
  		"-k": true, "-chunk-size": true, "--chunk-size": true,
  		"-app-dir": true, "--app-dir": true,
 +		"-check-hooks": true, "--check-hooks": true,
 +		"-hooks": true, "--hooks": true,
++		"-graft": true, "--graft": true,
++		"-graft-elf": true, "--graft-elf": true,
++		"-graft-hooks": true, "--graft-hooks": true,
  	}
  
  	for i := 0; i < len(args); i++ {
-@@ -117,6 +128,7 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -117,6 +137,7 @@ func ParseArgs(args []string) (*Config, error) {
  	fs.StringVar(&cfg.ElfPath, "e", "", "Path to input PS4 ELF binary (short)")
  	fs.StringVar(&cfg.OutDir, "out", cfg.OutDir, "Output directory for recompiled C code and binaries")
  	fs.StringVar(&cfg.OutDir, "o", cfg.OutDir, "Output directory (short)")
@@ -73,19 +89,28 @@ index 10fb45a..9b4ff36 100644
  	fs.BoolVar(&cfg.Compile, "compile", cfg.Compile, "Compile generated C code to native ARM64 binary with clang")
  	fs.BoolVar(&cfg.Compile, "c", cfg.Compile, "Compile generated C code (short)")
  	fs.BoolVar(&cfg.Run, "run", cfg.Run, "Run the compiled binary after successful compilation")
-@@ -135,6 +147,8 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -135,6 +156,11 @@ func ParseArgs(args []string) (*Config, error) {
  	fs.BoolVar(&cfg.CopyResources, "copy-resources", false, "Copy all game assets/resources into macOS .app bundle Resources/")
  	fs.BoolVar(&cfg.CopyResources, "bundle-resources", false, "Copy all game assets/resources into macOS .app bundle Resources/ (alias)")
  	fs.BoolVar(&cfg.Asan, "asan", false, "Compile with AddressSanitizer and LeakSanitizer")
 +	fs.StringVar(&cfg.CheckHooks, "check-hooks", "", "Verify profile sites only (Linux CPU)")
 +	fs.StringVar(&cfg.HooksPath, "hooks", "", "Executable-profile instruction hooks (JSON)")
++	fs.StringVar(&cfg.GraftPath, "graft", "", "Functions to copy from a second executable (JSON)")
++	fs.StringVar(&cfg.GraftELF, "graft-elf", "", "The second executable")
++	fs.StringVar(&cfg.GraftHooks, "graft-hooks", "", "Its instruction hooks (JSON)")
  	fs.BoolVar(&cfg.Verbose, "verbose", cfg.Verbose, "Verbose logging")
  	fs.BoolVar(&cfg.Verbose, "v", cfg.Verbose, "Verbose logging (short)")
  	fs.BoolVar(&help, "help", false, "Show help message")
-@@ -169,6 +183,22 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -169,6 +195,28 @@ func ParseArgs(args []string) (*Config, error) {
  		return nil, fmt.Errorf("no input PS4 ELF binary specified\n%s", usageText)
  	}
  
++	if (cfg.GraftPath != "") != (cfg.GraftELF != "") || (cfg.GraftPath != "") != (cfg.GraftHooks != "") {
++		return nil, fmt.Errorf("-graft, -graft-elf and -graft-hooks belong together")
++	}
++	if cfg.GraftPath != "" && cfg.HooksPath == "" {
++		return nil, fmt.Errorf("-graft requires -hooks: only the host calls the copied functions")
++	}
 +	if cfg.CheckHooks != "" && cfg.LinuxCPU == "" {
 +		return nil, fmt.Errorf("-check-hooks requires -linux-cpu")
 +	}
@@ -105,7 +130,28 @@ index 10fb45a..9b4ff36 100644
  	// Auto-detect AppDir (directory containing game files/assets if omitted)
  	if cfg.AppDir == "" && cfg.ElfPath != "" {
  		elfDir := filepath.Dir(cfg.ElfPath)
-@@ -268,7 +298,26 @@ func Execute(args []string) error {
+@@ -261,6 +309,20 @@ func Execute(args []string) error {
+ 		return fmt.Errorf("failed resolving module relocations: %w", err)
+ 	}
+ 	hle := emitter.NewHLEReport(loaded, moduleInfos)
++	var grafted *graft.Graft
++	if cfg.GraftPath != "" {
++		elfBytes, err := os.ReadFile(cfg.ElfPath)
++		if err != nil {
++			return fmt.Errorf("graft: %w", err)
++		}
++		sum := sha256.Sum256(elfBytes)
++		grafted, err = graft.Apply(loaded, hex.EncodeToString(sum[:]), cfg.GraftPath, cfg.GraftELF, cfg.GraftHooks)
++		if err != nil {
++			return fmt.Errorf("graft %s: %w", cfg.GraftPath, err)
++		}
++		fmt.Printf("             Copied functions of %s to 0x%x: %d entries, %d references changed, %d hooks\n",
++			filepath.Base(cfg.GraftELF), grafted.Base, len(grafted.Entries), grafted.Changed, len(grafted.Hooks))
++	}
+ 	fmt.Print(hle.ImportSummary())
+ 
+ 	d, err := disasm.NewDisassembler(loaded)
+@@ -268,7 +330,32 @@ func Execute(args []string) error {
  		return fmt.Errorf("failed to initialize disassembler: %w", err)
  	}
  
@@ -129,14 +175,23 @@ index 10fb45a..9b4ff36 100644
 +
  	entries := disasm.SeedEntryPoints(loaded, cfg.AllSymbols)
 +	entries = append(entries, emitter.HostEntries(hooks)...)
++	if grafted != nil {
++		entries = append(entries, grafted.Entries...)
++		for at, h := range grafted.Hooks {
++			hooks[at] = h
++		}
++	}
  	lastReport := time.Now()
  	funcs, err := d.DiscoverReachable(entries, func(nFn, nInst int) {
  		if time.Since(lastReport) >= 2*time.Second {
-@@ -376,11 +425,28 @@ func Execute(args []string) error {
+@@ -376,11 +463,31 @@ func Execute(args []string) error {
  	em.ChunkSize = cfg.ChunkSize
  	em.Funcs = funcs
  	em.HLE = hle
 +	em.Hooks = hooks
++	if grafted != nil {
++		em.GraftBase = grafted.Base
++	}
 +	em.VerifyHooksOnly = cfg.CheckHooks != ""
  
  	cFiles, err := em.EmitAll(cfg.OutDir)
@@ -161,7 +216,7 @@ index 10fb45a..9b4ff36 100644
  	hlePath := filepath.Join(cfg.OutDir, "hle_report.txt")
  	if err := hle.WriteFile(hlePath); err != nil {
  		return fmt.Errorf("failed to write HLE report: %w", err)
-@@ -388,6 +454,9 @@ func Execute(args []string) error {
+@@ -388,6 +495,9 @@ func Execute(args []string) error {
  	fmt.Print(hle.SyscallSummary())
  	fmt.Printf("             Wrote %s\n", hlePath)
  
@@ -171,7 +226,7 @@ index 10fb45a..9b4ff36 100644
  	if cfg.AppDir != "" {
  		srcAssets := filepath.Join(cfg.AppDir, "assets")
  		dstAssets := filepath.Join(cfg.OutDir, "assets")
-@@ -517,7 +586,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+@@ -517,7 +627,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	if runtime.GOOS == "darwin" {
  		ldflags = append(ldflags, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -181,7 +236,7 @@ index 10fb45a..9b4ff36 100644
  	} else {
  		ldflags = append(ldflags, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -707,7 +777,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
+@@ -707,7 +818,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
  	}
  	if runtime.GOOS == "darwin" {
  		linkArgs = append(linkArgs, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -191,7 +246,7 @@ index 10fb45a..9b4ff36 100644
  	} else {
  		linkArgs = append(linkArgs, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -1184,4 +1255,3 @@ func findMinimp3() string {
+@@ -1184,4 +1296,3 @@ func findMinimp3() string {
  	}
  	return ""
  }
@@ -2738,10 +2793,10 @@ index fe23366..3525d3c 100644
  }
 -
 diff --git a/pkg/emitter/c_emitter.go b/pkg/emitter/c_emitter.go
-index 9d7028b..555e7ed 100644
+index 9d7028b..07b26db 100644
 --- a/pkg/emitter/c_emitter.go
 +++ b/pkg/emitter/c_emitter.go
-@@ -44,10 +44,13 @@ type CEmitter struct {
+@@ -44,10 +44,14 @@ type CEmitter struct {
  	ChunkSize int
  	// Funcs is an optional compact index of reachable functions. When set,
  	// emission re-disassembles each address instead of requiring d.Functions.
@@ -2753,13 +2808,14 @@ index 9d7028b..555e7ed 100644
 +	HLE   *HLEReport
 +	// Hooks are executable-profile instruction hooks (hooks.go), keyed by guest address.
 +	Hooks           map[uint64]*InstructionHook
-+	VerifyHooksOnly bool // Verify original guest instructions without inserting host calls.
++	GraftBase       uint64 // where a second executable's functions were copied (package graft), or 0
++	VerifyHooksOnly bool   // Verify original guest instructions without inserting host calls.
 +	linesBuf        []string
 +	knownFuncSet    map[uint64]bool
  }
  
  // NewCEmitter creates a new C emitter.
-@@ -517,7 +520,29 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+@@ -517,7 +521,29 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
  		return nil
  	}
  
@@ -2790,7 +2846,7 @@ index 9d7028b..555e7ed 100644
  		return err
  	}
  
-@@ -592,6 +617,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+@@ -592,6 +618,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
  		}
  		for _, inst := range block.Insts {
  			nextPC := inst.Address + uint64(inst.Inst.Len)
@@ -2810,7 +2866,7 @@ index 9d7028b..555e7ed 100644
  			lines, err := e.lifter.LiftInstructionToBuf(inst, nextPC, fn, e.linesBuf[:0])
  			if err != nil {
  				if _, err := fmt.Fprintf(w, "    /* 0x%x: %s [UNSUPPORTED: %v] */\n", inst.Address, inst.Inst.String(), err); err != nil {
-@@ -923,10 +961,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
+@@ -923,10 +962,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
  
  	content := fmt.Sprintf(`#include "recomp_runtime.h"
  #include "ps4_vfs.h"
@@ -2827,7 +2883,7 @@ index 9d7028b..555e7ed 100644
      setvbuf(stdout, NULL, _IONBF, 0);
      setvbuf(stderr, NULL, _IONBF, 0);
      printf("[ps4-recomp] Initializing runtime...\n");
-@@ -966,6 +1009,16 @@ int main(int argc, char **argv) {
+@@ -966,6 +1010,16 @@ int main(int argc, char **argv) {
      recomp_free_runtime(ctx);
      return 0;
  }
@@ -2844,6 +2900,18 @@ index 9d7028b..555e7ed 100644
  `, vfsInitArg, e.elf.ProcParamAddr, entryName, e.formatInitArray(), entryAddr, entryName, entryAddr, entryAddr)
  
  	return writeFileIfChanged(path, []byte(content))
+@@ -1106,6 +1160,11 @@ func (e *CEmitter) EmitGuestModules(path string) (err error) {
+ 	if _, err := w.WriteString("void recomp_register_guest_modules(void) {\n"); err != nil {
+ 		return err
+ 	}
++	if e.GraftBase != 0 {
++		if _, err := fmt.Fprintf(w, "    extern uint64_t recomp_graft_base;\n    recomp_graft_base = 0x%xULL;\n", e.GraftBase); err != nil {
++			return err
++		}
++	}
+ 	for _, line := range synthRegs {
+ 		if _, err := w.WriteString(line); err != nil {
+ 			return err
 diff --git a/pkg/emitter/hooks.go b/pkg/emitter/hooks.go
 new file mode 100644
 index 0000000..39af530
@@ -3272,6 +3340,409 @@ index 5f0c8a2..2b6419d 100644
  	"sceNpAuthCreateRequest",
  	"sceNpAuthCreateAsyncRequest",
  	"sceNpAuthDeleteRequest",
+diff --git a/pkg/graft/graft.go b/pkg/graft/graft.go
+new file mode 100644
+index 0000000..5b41e72
+--- /dev/null
++++ b/pkg/graft/graft.go
+@@ -0,0 +1,285 @@
++// Package graft adds functions of a second executable to the one being translated.
++//
++// P3D and P5D are one program compiled twice; a few dozen functions exist in one executable only (the song's
++// display and the message windows). A graft copies the other executable's version of them behind the loaded
++// modules, together with its read-only data. It moves as a unit, so everything inside it (branches, jump tables,
++// constants) stays valid. References that leave it are changed to the same function or variable of the
++// executable being translated; the profile lists them, and one that is not listed is an error.
++package graft
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"debug/elf"
++	"encoding/binary"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"os"
++	"slices"
++	"strconv"
++	"strings"
++
++	"ps4-recomp/pkg/elfloader"
++	"ps4-recomp/pkg/emitter"
++
++	"golang.org/x/arch/x86/x86asm"
++)
++
++// Profile names the two executables and what to copy. All addresses are 0x-prefixed hex; From's unless noted.
++type Profile struct {
++	Description string `json:"description,omitempty"`
++	From        string `json:"from_executable_sha256"`
++	Into        string `json:"into_executable_sha256"`
++	// Code are the functions to copy, as [start, end) ranges.
++	Code [][2]string `json:"code"`
++	// ReadOnly and Own are data the copied code keeps using in the copy: constants, and its own zero-initialized
++	// variables.
++	ReadOnly [2]string  `json:"read_only"`
++	Own      *[2]string `json:"own_variables,omitempty"`
++	// Entries are the functions the host calls; the rest is reached from them.
++	Entries []string `json:"entries"`
++	// Hooks are the host functions of From's instruction hooks that the copy keeps.
++	Hooks []string `json:"hooks,omitempty"`
++	// Shared maps functions and variables of From to those of Into.
++	Shared map[string]string `json:"shared"`
++}
++
++// Graft is a copy added to an executable. Base plus an address of From is its address there.
++type Graft struct {
++	Base    uint64
++	Entries []uint64
++	Hooks   map[uint64]*emitter.InstructionHook
++	Changed int // references changed to Into's functions and variables
++}
++
++func address(s string) (uint64, error) {
++	v, err := strconv.ParseUint(strings.TrimPrefix(s, "0x"), 16, 64)
++	if err != nil || !strings.HasPrefix(s, "0x") {
++		return 0, fmt.Errorf("address %q is not 0x-prefixed hex", s)
++	}
++	return v, nil
++}
++
++func addressRange(r [2]string, limit uint64) (elfloader.AddrRange, error) {
++	start, err := address(r[0])
++	if err != nil {
++		return elfloader.AddrRange{}, err
++	}
++	end, err := address(r[1])
++	if err != nil {
++		return elfloader.AddrRange{}, err
++	}
++	if start >= end || end > limit {
++		return elfloader.AddrRange{}, fmt.Errorf("range %s-%s is empty or outside the executable", r[0], r[1])
++	}
++	return elfloader.AddrRange{Start: start, End: end}, nil
++}
++
++func in(ranges []elfloader.AddrRange, at uint64) bool {
++	return slices.ContainsFunc(ranges, func(r elfloader.AddrRange) bool { return at >= r.Start && at < r.End })
++}
++
++// Apply copies the functions that the profile names from the executable at elfPath (a plain ELF) into main, whose
++// file has the hash intoSHA. hooksPath is that executable's own hook profile.
++func Apply(main *elfloader.LoadedELF, intoSHA, profilePath, elfPath, hooksPath string) (*Graft, error) {
++	text, err := os.ReadFile(profilePath)
++	if err != nil {
++		return nil, err
++	}
++	var p Profile
++	dec := json.NewDecoder(bytes.NewReader(text))
++	dec.DisallowUnknownFields()
++	if err := dec.Decode(&p); err != nil {
++		return nil, fmt.Errorf("malformed profile: %w", err)
++	}
++	if !strings.EqualFold(p.Into, intoSHA) {
++		return nil, fmt.Errorf("the profile is for executable %s, input is %s", p.Into, intoSHA)
++	}
++	file, err := os.ReadFile(elfPath)
++	if err != nil {
++		return nil, err
++	}
++	sum := sha256.Sum256(file)
++	if from := hex.EncodeToString(sum[:]); !strings.EqualFold(p.From, from) {
++		return nil, fmt.Errorf("the profile copies from executable %s, %s is %s", p.From, elfPath, from)
++	}
++	other, err := elfloader.LoadELFBytes(file)
++	if err != nil {
++		return nil, err
++	}
++	hooks, err := emitter.LoadInstructionHooks(hooksPath, p.From)
++	if err != nil {
++		return nil, err
++	}
++	return p.apply(main, other, hooks)
++}
++
++func (p *Profile) apply(main, other *elfloader.LoadedELF, hooks map[uint64]*emitter.InstructionHook) (*Graft, error) {
++	limit := other.MaxVAddr
++	var code, data []elfloader.AddrRange
++	for _, c := range p.Code {
++		r, err := addressRange(c, limit)
++		if err != nil {
++			return nil, fmt.Errorf("code: %w", err)
++		}
++		code = append(code, r)
++	}
++	slices.SortFunc(code, func(a, b elfloader.AddrRange) int { return int(int64(a.Start) - int64(b.Start)) })
++	readOnly, err := addressRange(p.ReadOnly, limit)
++	if err != nil {
++		return nil, fmt.Errorf("read-only data: %w", err)
++	}
++	data = append(data, readOnly)
++	if p.Own != nil {
++		own, err := addressRange(*p.Own, limit)
++		if err != nil {
++			return nil, fmt.Errorf("own variables: %w", err)
++		}
++		if slices.ContainsFunc(other.MemoryImage[own.Start:own.End], func(b byte) bool { return b != 0 }) {
++			return nil, fmt.Errorf("own variables at %s have initial values", (*p.Own)[0])
++		}
++		data = append(data, own)
++	}
++	shared := make(map[uint64]uint64, len(p.Shared))
++	for from, into := range p.Shared {
++		f, err := address(from)
++		if err != nil {
++			return nil, err
++		}
++		t, err := address(into)
++		if err != nil {
++			return nil, err
++		}
++		if t >= main.OrigMaxVAddr {
++			return nil, fmt.Errorf("shared %s: %s is outside the executable", from, into)
++		}
++		shared[f] = t
++	}
++
++	g := &Graft{Base: (main.MaxVAddr + 0xFFFF) &^ 0xFFFF, Hooks: make(map[uint64]*emitter.InstructionHook)}
++	kept := map[uint64]*emitter.InstructionHook{}
++	for at, h := range hooks {
++		if h.Kind == "" && in(code, at) && slices.Contains(p.Hooks, h.Function) {
++			kept[at] = h
++		}
++	}
++	for _, name := range p.Hooks {
++		found := false
++		for _, h := range kept {
++			found = found || h.Function == name
++		}
++		if !found {
++			return nil, fmt.Errorf("hook %s: the other executable has none in the copied functions", name)
++		}
++	}
++
++	size := readOnly.End
++	for _, r := range append(slices.Clone(code), data...) {
++		size = max(size, r.End)
++	}
++	size = (size + 0xFFF) &^ 0xFFF
++	image := make([]byte, g.Base+size)
++	copy(image[g.Base+readOnly.Start:], other.MemoryImage[readOnly.Start:readOnly.End])
++	for _, r := range code {
++		copy(image[g.Base+r.Start:g.Base+r.End], other.MemoryImage[r.Start:r.End])
++		for pc := r.Start; pc < r.End; {
++			inst, err := x86asm.Decode(other.MemoryImage[pc:], 64)
++			if err != nil || inst.Len == 0 {
++				return nil, fmt.Errorf("no instruction at 0x%x", pc)
++			}
++			next := pc + uint64(inst.Len)
++			if next > r.End {
++				return nil, fmt.Errorf("the function range ends inside the instruction at 0x%x", pc)
++			}
++			hook := kept[pc]
++			if hook != nil {
++				if got := x86asm.IntelSyntax(inst, pc, nil); got != hook.Expect {
++					return nil, fmt.Errorf("hook %s at 0x%x: expected %q, found %q", hook.Function, pc, hook.Expect, got)
++				}
++			}
++			if inst.PCRel == 0 {
++				for _, a := range inst.Args {
++					if m, ok := a.(x86asm.Mem); ok && m.Base == x86asm.RIP {
++						return nil, fmt.Errorf("relative operand of unknown place at 0x%x", pc)
++					}
++				}
++			} else if err := g.retarget(image, other.MemoryImage, inst, pc, code, data, shared); err != nil {
++				return nil, err
++			}
++			if hook != nil {
++				moved, err := x86asm.Decode(image[g.Base+pc:], 64)
++				if err != nil {
++					return nil, err
++				}
++				copied := *hook
++				copied.Address = g.Base + pc
++				copied.Expect = x86asm.IntelSyntax(moved, copied.Address, nil)
++				g.Hooks[copied.Address] = &copied
++			}
++			pc = next
++		}
++	}
++
++	add := &elfloader.LoadedELF{FileName: "graft", MemoryImage: image, MinVAddr: g.Base, MaxVAddr: g.Base + size,
++		SymbolByAddr: map[uint64]elfloader.Symbol{}, SymbolByName: map[string]elfloader.Symbol{},
++		Segments: []*elfloader.Segment{{Vaddr: g.Base, Memsz: size, Filesz: size, Flags: elf.PF_R | elf.PF_W | elf.PF_X}}}
++	for _, r := range code {
++		moved := elfloader.AddrRange{Start: g.Base + r.Start, End: g.Base + r.End}
++		add.ExecRanges = append(add.ExecRanges, moved)
++		add.UnwindRanges = append(add.UnwindRanges, moved)
++	}
++	for _, b := range other.FuncBounds {
++		if in(code, b.Start) {
++			add.FuncBounds = append(add.FuncBounds, elfloader.AddrRange{Start: g.Base + b.Start, End: g.Base + b.End})
++		}
++	}
++	for _, e := range p.Entries {
++		at, err := address(e)
++		if err != nil {
++			return nil, err
++		}
++		if !in(code, at) || !other.IsFuncEntry(at) {
++			return nil, fmt.Errorf("entry %s is not a copied function", e)
++		}
++		g.Entries = append(g.Entries, g.Base+at)
++	}
++	if err := elfloader.MergeImages(main, add); err != nil {
++		return nil, err
++	}
++	return g, nil
++}
++
++// retarget changes the relative operand of the instruction at pc when its target stays outside the copy.
++func (g *Graft) retarget(image, from []byte, inst x86asm.Inst, pc uint64, code, data []elfloader.AddrRange, shared map[uint64]uint64) error {
++	at := pc + uint64(inst.PCRelOff)
++	next := pc + uint64(inst.Len)
++	var target uint64
++	switch inst.PCRel {
++	case 1:
++		target = next + uint64(int64(int8(from[at])))
++	case 4:
++		target = next + uint64(int64(int32(binary.LittleEndian.Uint32(from[at:]))))
++	default:
++		return fmt.Errorf("relative operand of %d bytes at 0x%x", inst.PCRel, pc)
++	}
++	if in(code, target) {
++		return nil
++	}
++	if into, ok := shared[target]; ok {
++		if inst.PCRel != 4 {
++			return fmt.Errorf("the short branch at 0x%x leaves the copied functions", pc)
++		}
++		distance := int64(into) - int64(g.Base+next)
++		if distance != int64(int32(distance)) {
++			return fmt.Errorf("0x%x is too far from the copy", into)
++		}
++		binary.LittleEndian.PutUint32(image[g.Base+at:], uint32(int32(distance)))
++		g.Changed++
++		return nil
++	}
++	if in(data, target) {
++		return nil
++	}
++	return fmt.Errorf("the instruction at 0x%x refers to 0x%x, which the profile does not list", pc, target)
++}
+diff --git a/pkg/graft/graft_test.go b/pkg/graft/graft_test.go
+new file mode 100644
+index 0000000..3281995
+--- /dev/null
++++ b/pkg/graft/graft_test.go
+@@ -0,0 +1,106 @@
++package graft
++
++import (
++	"debug/elf"
++	"encoding/binary"
++	"strings"
++	"testing"
++
++	"ps4-recomp/pkg/elfloader"
++	"ps4-recomp/pkg/emitter"
++)
++
++func image(text []byte, size uint64, functions ...elfloader.AddrRange) *elfloader.LoadedELF {
++	l := &elfloader.LoadedELF{MemoryImage: make([]byte, size), MaxVAddr: size, OrigMaxVAddr: size, FuncBounds: functions,
++		SymbolByAddr: map[uint64]elfloader.Symbol{}, SymbolByName: map[string]elfloader.Symbol{},
++		ExecRanges: []elfloader.AddrRange{{Start: 0, End: 0x1000}},
++		Segments:   []*elfloader.Segment{{Memsz: size, Flags: elf.PF_R | elf.PF_X}}}
++	copy(l.MemoryImage[0x100:], text)
++	return l
++}
++
++// 0x100: call 0x200; 0x105: mov rax, [rip->0x3000]; 0x10c: lea rcx, [rip->0x2000]; 0x113: mov edx, [rip->0x4000];
++// 0x119: jmp 0x11b; 0x11b: ret
++func fixture() (*Profile, *elfloader.LoadedELF, *elfloader.LoadedELF) {
++	code := []byte{0xe8, 0, 0, 0, 0, 0x48, 0x8b, 0x05, 0, 0, 0, 0, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x8b, 0x15, 0, 0, 0, 0, 0xeb, 0, 0xc3}
++	put := func(at int, next, target uint32) { binary.LittleEndian.PutUint32(code[at:], target-next) }
++	put(1, 0x105, 0x200)
++	put(8, 0x10c, 0x3000)
++	put(15, 0x113, 0x2000)
++	put(21, 0x119, 0x4000)
++	other := image(code, 0x5000, elfloader.AddrRange{Start: 0x100, End: 0x11c})
++	other.MemoryImage[0x2000] = 0x5a
++	profile := &Profile{Code: [][2]string{{"0x100", "0x11c"}}, ReadOnly: [2]string{"0x2000", "0x2100"},
++		Own: &[2]string{"0x4000", "0x4010"}, Entries: []string{"0x100"}, Hooks: []string{"kept"},
++		Shared: map[string]string{"0x200": "0x300", "0x3000": "0x3800"}}
++	return profile, image(nil, 0x5000), other
++}
++
++func hooks() map[uint64]*emitter.InstructionHook {
++	return map[uint64]*emitter.InstructionHook{
++		0x100: {Address: 0x100, Function: "kept", Expect: "call 0x200"},
++		0x11b: {Address: 0x11b, Function: "left", Expect: "ret"}}
++}
++
++func TestCopy(t *testing.T) {
++	p, main, other := fixture()
++	g, err := p.apply(main, other, hooks())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if g.Base != 0x10000 || g.Changed != 2 || len(g.Entries) != 1 || g.Entries[0] != 0x10100 {
++		t.Fatalf("graft %+v", g)
++	}
++	target := func(at, next uint64) uint64 {
++		return next + uint64(int64(int32(binary.LittleEndian.Uint32(main.MemoryImage[at:]))))
++	}
++	for _, c := range [][3]uint64{{0x10101, 0x10105, 0x300}, {0x10108, 0x1010c, 0x3800}, // the executable's own
++		{0x1010f, 0x10113, 0x12000}, {0x10115, 0x10119, 0x14000}} { // the copy's
++		if got := target(c[0], c[1]); got != c[2] {
++			t.Errorf("reference at 0x%x: 0x%x, want 0x%x", c[0], got, c[2])
++		}
++	}
++	if main.MemoryImage[0x12000] != 0x5a || !main.InExecutable(0x10100) || main.InExecutable(0x12000) || !main.IsFuncEntry(0x10100) {
++		t.Error("the copy's data, code range or function is missing")
++	}
++	hook := g.Hooks[0x10100]
++	if len(g.Hooks) != 1 || hook == nil || hook.Function != "kept" || hook.Expect != "call 0x300" {
++		t.Errorf("hooks %+v", g.Hooks)
++	}
++}
++
++func TestRefusals(t *testing.T) {
++	for _, c := range []struct {
++		name, want string
++		change     func(p *Profile, other *elfloader.LoadedELF, h map[uint64]*emitter.InstructionHook)
++	}{
++		{"unlisted function", "refers to 0x200", func(p *Profile, _ *elfloader.LoadedELF, _ map[uint64]*emitter.InstructionHook) {
++			delete(p.Shared, "0x200")
++		}},
++		{"unlisted variable", "refers to 0x4000", func(p *Profile, _ *elfloader.LoadedELF, _ map[uint64]*emitter.InstructionHook) {
++			p.Own = nil
++		}},
++		{"initialized variable", "initial values", func(_ *Profile, o *elfloader.LoadedELF, _ map[uint64]*emitter.InstructionHook) {
++			o.MemoryImage[0x4001] = 1
++		}},
++		{"cut instruction", "ends inside", func(p *Profile, _ *elfloader.LoadedELF, _ map[uint64]*emitter.InstructionHook) {
++			p.Code[0][1] = "0x103"
++		}},
++		{"changed instruction", "expected", func(_ *Profile, _ *elfloader.LoadedELF, h map[uint64]*emitter.InstructionHook) {
++			h[0x100].Expect = "ret"
++		}},
++		{"missing hook", "has none", func(p *Profile, _ *elfloader.LoadedELF, _ map[uint64]*emitter.InstructionHook) {
++			p.Hooks = append(p.Hooks, "absent")
++		}},
++		{"entry inside a function", "not a copied function", func(p *Profile, _ *elfloader.LoadedELF, _ map[uint64]*emitter.InstructionHook) {
++			p.Entries[0] = "0x105"
++		}},
++	} {
++		p, main, other := fixture()
++		h := hooks()
++		c.change(p, other, h)
++		if _, err := p.apply(main, other, h); err == nil || !strings.Contains(err.Error(), c.want) {
++			t.Errorf("%s: %v, want %q", c.name, err, c.want)
++		}
++	}
++}
 diff --git a/pkg/lifter/alu.go b/pkg/lifter/alu.go
 index a45bc32..108e8d7 100644
 --- a/pkg/lifter/alu.go
@@ -12291,6 +12762,206 @@ index 0000000..4d4e8b4
 +            MEM_U32(p + 0x1c), MEM_U16(p + 0x20), MEM_U16(p + 0x22), MEM_U32(p + 0x1d0), MEM_U32(p + 0x1d4),
 +            MEM_U32(p + 0x1d8), MEM_U32(p + 0x1dc), MEM_U32(p + 0x1e0), MEM_U32(p + 0x1e4));
 +}
+diff --git a/pkg/runtime/games/p3d/p3d_graft.c b/pkg/runtime/games/p3d/p3d_graft.c
+new file mode 100644
+index 0000000..9f669bd
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_graft.c
+@@ -0,0 +1,159 @@
++// The song's display and the message windows of the song's or event's own title (games/p3d/p3d_graft.h).
++//
++// Nearly everything of the two games is in both executables. The song's display (notes, score, combo, FEVER) and
++// SOCIAL's message windows are not: each executable has its own only. A build that was given both games copies
++// the other one's machine code into the program (pkg/graft, runtime/boot/graft-*.json) and translates it like
++// the rest. The copy calls the running game's functions and uses its variables, so the only thing left to do
++// is to choose a version where the shared code enters one of the two. That is done here.
++//
++// Both versions ask for their pictures by name, and the names differ or, for a song, are loaded for one song only.
++#include "p3d_graft.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_config_menu.h"
++#include "p3d_other_game.h"
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++
++uint64_t recomp_graft_base;
++
++enum { MESSAGE_LOAD, MESSAGE_WINDOW, MESSAGE_BACK, MESSAGE_FRONT, SONG_LOAD, SONG_COMBO_EFFECT, SONG_COMBO_NUMBER,
++       SONG_COMBO_WORD, SONG_DRAW_BACK, SONG_DRAW_FRONT, ENTRIES };
++
++typedef struct {
++    const char *title_id;
++    int title;                // 3 or 5
++    uint64_t copied[ENTRIES]; // the other executable's addresses
++    uint64_t copied_end;
++    uint64_t task_data;       // (task) -> its data
++    uint64_t text_colors;     // -> -> the colors that texts name by number: pointer, count
++    uint64_t message_colors[2]; // Persona 3's and 5's
++    uint64_t window_kinds;    // -> -> the kinds of window: pointer, count
++} Game;
++
++// A kind of message window: its function and the size of its own data.
++typedef struct { uint64_t function, size; } Kind;
++enum { KIND_TEXT, KIND_CHOICE, KINDS };
++static const Kind kKinds[2][KINDS] = {{{0x4bc70, 0x70}, {0x4a590, 0xc0}},  // Persona 3's
++                                      {{0x4da70, 0x88}, {0x4a7c0, 0x88}}}; // 5's
++
++static const Game kGames[] = {
++    {"CUSA12636", 3,
++     {0x48c50, 0x48f70, 0x4e710, 0x4ecd0, 0x18bf90, 0x18ded0, 0x18e0c0, 0x18efb0, 0x194b00, 0x1959a0}, 0x1a0380,
++     0x1f2b20, 0x7d3d20, {0x5d4b60, 0x5d4ba0}, 0x7d3d78},
++    {"CUSA12380", 5,
++     {0x48c50, 0x48f50, 0x4c730, 0x4cdd0, 0x188cd0, 0x18b3a0, 0x18b5d0, 0x18cb90, 0x192b30, 0x1936f0}, 0x19d890,
++     0x1f5610, 0x7d7d20, {0x5d8b60, 0x5d8ba0}, 0x7d7d78},
++};
++#define MESSAGE_COLORS 14u
++#define SONG 0x218 // in the song display's data
++
++static const Game *game(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [graft] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++static int g_song, g_event;      // titles
++static int g_messages_of_other;  // the other title's windows are being loaded
++
++static int available(void) { return recomp_graft_base != 0 && p3d_other_game_ready(); }
++
++int p3d_graft_title(uint64_t address) {
++    if (!recomp_graft_base || address < recomp_graft_base) return 0;
++    const Game *g = game();
++    return address < recomp_graft_base + g->copied_end ? 8 - g->title : 0;
++}
++
++int p3d_graft_song_title(void) { return available() ? g_song : 0; }
++
++typedef void Original(GuestContext *ctx);
++
++// Both versions get the call as it is: registers, stack and return address.
++static void enter(GuestContext *ctx, int title, int entry, Original *own) {
++    const Game *g = game();
++    if (title && title != g->title && available()) recomp_dispatch(ctx, recomp_graft_base + g->copied[entry]);
++    else own(ctx);
++}
++
++#define REPLACEMENT(name, title, entry) \
++    void orig_##name(GuestContext *ctx); \
++    void name(GuestContext *ctx) { enter(ctx, title, entry, orig_##name); }
++
++REPLACEMENT(p3d_message_window, g_event, MESSAGE_WINDOW)
++REPLACEMENT(p3d_message_back, g_event, MESSAGE_BACK)
++REPLACEMENT(p3d_message_front, g_event, MESSAGE_FRONT)
++REPLACEMENT(p3d_song_combo_effect, g_song, SONG_COMBO_EFFECT)
++REPLACEMENT(p3d_song_combo_number, g_song, SONG_COMBO_NUMBER)
++REPLACEMENT(p3d_song_combo_word, g_song, SONG_COMBO_WORD)
++REPLACEMENT(p3d_song_draw_back, g_song, SONG_DRAW_BACK)
++REPLACEMENT(p3d_song_draw_front, g_song, SONG_DRAW_FRONT)
++
++static uint64_t task_data(GuestContext *ctx, uint64_t task) {
++    const uint64_t rsp = ctx->rsp, rdi = ctx->rdi;
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    ctx->rdi = task;
++    recomp_call_guest(ctx, game()->task_data);
++    ctx->rsp = rsp;
++    ctx->rdi = rdi;
++    return ctx->rax;
++}
++
++void orig_p3d_song_load(GuestContext *ctx);
++void p3d_song_load(GuestContext *ctx) {
++    const uint32_t song = MEM_U32(task_data(ctx, ctx->rdi) + SONG);
++    const int title = song >= 200 ? 5 : 3;
++    if (g_song != title) fprintf(stderr, "[graft] song %u: Persona %d's display%s\n", song, title,
++                                 title == game()->title || available() ? "" : " is not in this build");
++    g_song = title;
++    enter(ctx, title, SONG_LOAD, orig_p3d_song_load);
++}
++
++// Boot. When the game's own pictures are loaded the task starts again with the other title's.
++void orig_p3d_message_load(GuestContext *ctx);
++void p3d_message_load(GuestContext *ctx) {
++    const uint64_t task = ctx->rdi;
++    enter(ctx, g_messages_of_other ? 8 - game()->title : 0, MESSAGE_LOAD, orig_p3d_message_load);
++    if ((int32_t)ctx->rax != -1 || !available()) return;
++    g_messages_of_other = !g_messages_of_other;
++    if (!g_messages_of_other) return;
++    MEM_U32(task_data(ctx, task)) = 0;
++    ctx->rax = 0;
++}
++
++void p3d_graft_event(GuestContext *ctx, int title) {
++    if (!available() || title == g_event) return;
++    const Game *g = game();
++    const int shown = title ? title : g->title, before = g_event ? g_event : g->title;
++    g_event = title;
++    if (shown == before) return;
++    // The game chooses the kinds of window and the colors once, at boot.
++    const uint64_t kinds = MEM_U64(g->window_kinds);
++    if (!kinds || MEM_U32(kinds + 8) != KINDS) {
++        fprintf(stderr, "FATAL: [graft] unexpected kinds of message window\n");
++        abort();
++    }
++    for (int i = 0; i < KINDS; i++) {
++        const Kind *was = &kKinds[before == 5][i], *is = &kKinds[shown == 5][i];
++        const uint64_t at = MEM_U64(kinds) + (uint64_t)i * 16;
++        if (MEM_U64(at) != was->function + (before == g->title ? 0 : recomp_graft_base) || MEM_U64(at + 8) != was->size) {
++            fprintf(stderr, "FATAL: [graft] unexpected message window %d: 0x%llx, 0x%llx\n", i,
++                    (unsigned long long)MEM_U64(at), (unsigned long long)MEM_U64(at + 8));
++            abort();
++        }
++        MEM_U64(at) = is->function + (shown == g->title ? 0 : recomp_graft_base);
++        MEM_U64(at + 8) = is->size;
++    }
++    const uint64_t list = MEM_U64(g->text_colors), colors = list ? MEM_U64(list) : 0;
++    if (!colors || MEM_U32(colors + 8) != MESSAGE_COLORS) {
++        fprintf(stderr, "FATAL: [graft] unexpected text colors\n");
++        abort();
++    }
++    memcpy(ctx->mem_base + MEM_U64(colors), ctx->mem_base + g->message_colors[shown == 5],
++           MESSAGE_COLORS * 4);
++    fprintf(stderr, "[graft] Persona %d's message windows\n", shown);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_graft.h b/pkg/runtime/games/p3d/p3d_graft.h
+new file mode 100644
+index 0000000..e2e11e5
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_graft.h
+@@ -0,0 +1,29 @@
++// The song's display and the message windows of the song's or event's own title (games/p3d/p3d_graft.c).
++#ifndef P3D_GRAFT_H
++#define P3D_GRAFT_H
++
++#include "recomp_context.h"
++
++// Where the build copied the other executable's functions (pkg/graft), or 0 without them.
++extern uint64_t recomp_graft_base;
++
++// The title (3 or 5) of the copied function that a return address is in, or 0.
++int p3d_graft_title(uint64_t address);
++// The title of the last song that was loaded, or 0.
++int p3d_graft_song_title(void);
++// An event of this title starts; 0: SOCIAL was left.
++void p3d_graft_event(GuestContext *ctx, int title);
++
++// Replacements. Addresses are P3D's; P5D has its own versions elsewhere.
++void p3d_message_load(GuestContext *ctx);        // 0x48c50, a task -> -1 when loaded
++void p3d_message_window(GuestContext *ctx);      // 0x48f50, the window itself
++void p3d_message_back(GuestContext *ctx);        // 0x4c730, drawn below a text
++void p3d_message_front(GuestContext *ctx);       // 0x4cdd0, drawn above it
++void p3d_song_load(GuestContext *ctx);           // 0x188cd0, a task
++void p3d_song_combo_effect(GuestContext *ctx);   // 0x18b3a0
++void p3d_song_combo_number(GuestContext *ctx);   // 0x18b5d0
++void p3d_song_combo_word(GuestContext *ctx);     // 0x18cb90
++void p3d_song_draw_back(GuestContext *ctx);      // 0x192b30
++void p3d_song_draw_front(GuestContext *ctx);     // 0x1936f0
++
++#endif
 diff --git a/pkg/runtime/games/p3d/p3d_intro.c b/pkg/runtime/games/p3d/p3d_intro.c
 new file mode 100644
 index 0000000..c3a5cf5
@@ -14079,10 +14750,10 @@ index 0000000..8040904
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_social.c b/pkg/runtime/games/p3d/p3d_social.c
 new file mode 100644
-index 0000000..0e5c5f4
+index 0000000..67f11e6
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_social.c
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,203 @@
 +// SOCIAL with the characters of both titles (games/p3d/p3d_social.h).
 +//
 +// Both executables have two SOCIAL screens (mainmenu/commu/commuMain.c), one for each title: its board, the
@@ -14099,6 +14770,7 @@ index 0000000..0e5c5f4
 +#include <string.h>
 +
 +#include "p3d_config_menu.h"
++#include "p3d_graft.h"
 +#include "p3d_other_game.h"
 +#include "p3d_title.h"
 +#include "ps4_game.h"
@@ -14196,6 +14868,7 @@ index 0000000..0e5c5f4
 +}
 +
 +int p3d_social_closing(GuestContext *ctx) {
++    p3d_graft_event(ctx, 0);
 +    if (!g_switch.in_task) return 0;
 +    if (g_switch.step != STEP_CLOSING) { // Circle on the board
 +        if (p3d_title_look() == p3d_title_menu_look()) return 0;
@@ -14306,10 +14979,10 @@ index 0000000..04a4c79
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..00ec4f0
+index 0000000..f05d6c9
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,277 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -14326,6 +14999,7 @@ index 0000000..00ec4f0
 +#include <string.h>
 +
 +#include "p3d_config_menu.h"
++#include "p3d_graft.h"
 +#include "p3d_other_game.h"
 +#include "ps4_config.h"
 +#include "ps4_game.h"
@@ -14470,7 +15144,10 @@ index 0000000..00ec4f0
 +void p3d_title(GuestContext *ctx) {
 +    const TitleGame *g = game();
 +    int title = g->title;
-+    if (t_title) {
++    const int copied = p3d_graft_title(MEM_U64(ctx->rsp));
++    if (copied) {
++        title = copied; // the other executable's constant
++    } else if (t_title) {
 +        title = t_title;
 +    } else if (p3d_other_game_ready()) {
 +        const uint64_t from = MEM_U64(ctx->rsp);
@@ -14622,10 +15299,10 @@ index 0000000..b147984
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title_media.c b/pkg/runtime/games/p3d/p3d_title_media.c
 new file mode 100644
-index 0000000..6935c90
+index 0000000..b7b4bcb
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title_media.c
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,184 @@
 +// The menus' music and sounds follow the chosen menus, and SOCIAL's choices show the protagonist of their title
 +// (games/p3d/p3d_title_media.h).
 +//
@@ -14642,6 +15319,7 @@ index 0000000..6935c90
 +#include <string.h>
 +#include <sys/mman.h>
 +
++#include "p3d_graft.h"
 +#include "p3d_other_game.h"
 +#include "p3d_title.h"
 +#include "ps4_game.h"
@@ -14766,7 +15444,7 @@ index 0000000..6935c90
 +}
 +
 +void p3d_hook_protagonists(GuestContext *ctx) {
-+    if (!p3d_other_game_ready()) return;
++    if (!p3d_other_game_ready() || recomp_graft_base) return; // with them, the whole window is the other title's
 +    const Game *g = game();
 +    const uint64_t list = g->title == 3 ? ctx->r15 : ctx->rbx;
 +    const uint64_t archive = name(ctx, NAME_ARCHIVE, g->archive_name);
@@ -14783,6 +15461,7 @@ index 0000000..6935c90
 +void p3d_hook_event_script(GuestContext *ctx) {
 +    const uint32_t event = MEM_U16(ctx->r15 + 8);
 +    g_event_title = event / 100 == 1 ? 3 : event / 100 == 2 ? 5 : 0;
++    p3d_graft_event(ctx, g_event_title);
 +}
 +
 +void p3d_hook_protagonist(GuestContext *ctx) {

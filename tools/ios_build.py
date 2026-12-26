@@ -349,6 +349,7 @@ def main() -> int:
     parser.add_argument("--game", type=Path,
                         help="your extracted, decrypted game folder (eboot.bin and sce_sys/param.sfo), as for "
                              "full_boot_build.py --game; default: the intake layout under local/p3d/intake-1")
+    parser.add_argument("--other-game", type=Path, help="folder of the other game, as for full_boot_build.py")
     parser.add_argument("--app-dir", type=Path,
                         help="extracted game folder for the title and icon (default: --game, $PS4_APP_DIR or the "
                              "CUSA12636 folder used by full_boot_build)")
@@ -375,7 +376,8 @@ def main() -> int:
             game_dir = args.game.resolve()
             elf, prepared = full.prepare_game(game_dir, output / "input", args.hooks)
             hooks = Path(prepared["hooks"])
-        command = full.translate(source, args.opt, hooks, environment, elf, game_dir)
+        other = full.prepare_other_game(args.other_game, output / "input/other", hooks) if args.other_game else None
+        command = full.translate(source, args.opt, hooks, environment, elf, game_dir, other)
         neutral_app_root(source / "main.c", game_dir)
         stage = "translate"
         atrac9 = build_libatrac9(args.sdk, args.jobs, output)

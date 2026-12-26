@@ -22,6 +22,7 @@ static int alive[2], drawn; // the style of each piece, 0 when there is none; wh
 static uint32_t seen_pressed;
 
 int p3d_other_game_ready(void) { return ready; }
+void p3d_graft_event(GuestContext *ctx, int title) { assert(ctx && !title); }
 int p3d_title_menu_look(void) { return menu; }
 int p3d_title_look(void) { return look ? look : menu; }
 void p3d_title_set_look(int title) { look = title; }

@@ -16,6 +16,9 @@ static int calls, closed;
 static uint64_t started_with[2];
 
 Ps4Config *ps4_config_get(void) { return &config; }
+// The other executable's functions, copied to this address.
+#define COPIED 0x1500000ull
+int p3d_graft_title(uint64_t address) { return address >= COPIED ? 8 - (strcmp(ps4_game->title_id, "CUSA12636") ? 5 : 3) : 0; }
 int p3d_other_game_ready(void) { return ready; }
 static uint32_t added; // a song of the other game
 int p3d_other_game_song(uint32_t song) { return song == added; }
@@ -70,6 +73,9 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     p3d_main_menu_open(ctx), p3d_main_menu_task(ctx), p3d_title_main_menu_return(ctx), p3d_help_window_create(ctx);
     p3d_hook_menu_background(ctx);
     assert(own == 4 && !calls);
+    const int before = p3d_title_as(number); // copied functions are the other title's whoever asks
+    assert(ask(ctx, COPIED + 0x20) == !own_answer);
+    p3d_title_as(before);
 
     // The other game's: the menus follow it, the rules do not. Its files are needed.
     config.launch.menu_look = number == 5 ? PS4_MENU_LOOK_P3 : PS4_MENU_LOOK_P5;
