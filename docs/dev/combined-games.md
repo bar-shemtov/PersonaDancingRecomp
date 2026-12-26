@@ -10,7 +10,7 @@ test it, and what is still missing. The user's view is in
 P3D (CUSA12636) and P5D (CUSA12380) are two builds of one program with one numbering for their content:
 
 - Songs are `100 × title + n`: 1xx are P3's and 2xx P5's. Characters follow the same rule. Both executables have
-  the song, item and stage tables of both titles.
+  the song, item and stage tables of both titles. [Game IDs and tables](game-ids.md) lists them.
 - A file that is only on one disc is named by such a number, so the two discs do not clash.
 - Both games already ship some content of the other, as add-ons. The code to play it was there.
 

@@ -117,7 +117,7 @@ so they need no timing, and a failure drops the commands after it.
 | `mash on`, `mash off` | Presses the note buttons during songs |
 | `sleep <ms>`, `state` | Waits; logs the screens shown and their cursors |
 
-- Songs are 101 and up (P3D) and 201 and up (P5D). The difficulty is `easy`, `normal` (default), `hard` or
+- Songs are 101 and up (P3D) and 201 and up (P5D); [all IDs, modifiers and screen names](game-ids.md). The difficulty is `easy`, `normal` (default), `hard` or
   `allnight`.
 - `perfect` is the GAME MODE "View Perfect Play": the game plays by itself. It works for songs that were
   never cleared.
