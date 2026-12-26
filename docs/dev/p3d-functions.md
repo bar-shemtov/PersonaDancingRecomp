@@ -129,7 +129,6 @@ hooks with P3D as the other game; `kGames` in the source has both sets of addres
 | `1a04d0` | Song → add-on number; traps on flag-2 songs that are not add-ons, and runs when a song starts | 0 (none) for 201–225 |
 | `c4d90`, `458f0`, `45bd0` | Title picture of a song: part number, part record, draw | P5D's title sheet (`init_P5.bin`, requested at `140b28`) for 201–225, through a marked part number |
 | `1893b3`, `1893eb` | Requests for the dancer and artist captions, `[r13+218]` = song | Path in `telop/P5` instead of `telop/P3` |
-
 | `cf380` | Item owned (flag `300`+index in the save) | Yes for the other title's items that are neither add-ons nor unused; the save is not changed |
 | `fe56d`…`fe5e7` in `fe4f0`, `fea15`…`fea7d` in `fe950` | Random outfit and outfit list: the other title's main eight get only their default costume and hair | Lifts that limit while the other game's data is mounted |
 | `c2830`, `c3330` | Saved costume and hair of a dancer | Default when the choice is an outfit of the other game and its data is not mounted; the save keeps the choice |
@@ -145,6 +144,30 @@ add-on folder after the game's own and skips numbers it already has.
 `cc3a0` answers "which game" (0 in P3D, 1 in P5D) at 969 call sites. It is left alone: it
 also selects menus and saves. `P3D_DEV_SONGS=201,219` lists only the named songs, which keeps
 probes of one song independent of list order.
+
+## Starting a song
+
+Implementation: `games/p3d/p3d_dev_start.c` (development control, `docs/dev/testing.md`).
+The boot task creates the main menu with `140bd0(0)` after the title, and DANCING! creates the music
+select with `1aa370` after stopping the music (`1f61e0(0)`). The music select (update `1aabb0`, `rdi` =
+task, `1f2b20(task)` = its work with the state at `+0`) starts a song with `5be90(parent, params)`, sets its
+state to `2b` and waits. When the dance task is done it reads the save again (`2c`) and goes to state 0.
+
+`params` is `1e8` bytes and is copied:
+
+| Offset | Meaning |
+| --- | --- |
+| `0` | Word: dance id, `58cb0(song)` |
+| `4`, `8` | Partners, 0 for none |
+| `c` | Difficulty 0–3 |
+| `12`, `14` | Bytes: `c4d80(song)`; 1 for the two special modes |
+| `16` | Mode: 0 play, 3 View Perfect Play, 4 (word) Choreography Mode, 5 a start from `18a7f0` |
+| `1c` | `19fda0(record)` |
+| `20` | Outfits of the three dancers: words costume, hair (`ffff` = the costume's), accessories |
+| `44` | The same for all 33 dancer slots |
+| `1d0` | CUSTOMIZE, `18` bytes; `c2770` reads the saved ones. First dword: one bit for each modifier (records of `14` bytes at `646970`: +8 bit, +c bits it excludes), `08000000` View Perfect Play, `80000000` Choreography Mode |
+
+The finales (118, 218) crash in Choreography Mode. The game does not offer it for them.
 
 ## Changing a hook safely
 

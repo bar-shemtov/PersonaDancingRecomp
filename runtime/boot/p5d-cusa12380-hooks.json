@@ -481,6 +481,26 @@
       "function": "p3d_hook_outfits_ebx",
       "expect": "cmp ebx, 0x8",
       "reason": "other game: hair list, ebx = character - first of the other title's main dancers, who get the default only; made large to give them the full list: P5D counterpart of the P3D hook at 0xfea7d (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x143e90",
+      "function": "p3d_main_menu_create",
+      "expect": "jmp 0x147970",
+      "reason": "dev control: main menu create: P5D counterpart of the P3D hook at 0x140bd0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1ad6a0",
+      "function": "p3d_music_select_update",
+      "expect": "push rbp",
+      "reason": "dev control: music select update: P5D counterpart of the P3D hook at 0x1aabb0 (tools/dev/port_hooks.py)"
+    },
+    {
+      "address": "0x5efd0",
+      "function": "p3d_hook_dance_create",
+      "expect": "push rbp",
+      "reason": "dev control: dance task create (rsi = parameter block 0x1e8): P5D counterpart of the P3D hook at 0x5be90 (tools/dev/port_hooks.py)"
     }
   ]
 }

@@ -1,0 +1,138 @@
+// Fixture for games/p3d/p3d_dev_control.c: a made-up title, main menu, music select, menus before a song,
+// config menu and song that react to the pad bits and to the start `play` hands over, driven only by the
+// control file.
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "p3d_dev_control.h"
+
+static uint64_t g_clock = 1000000;
+uint64_t ps4_game_mouse_now_us(void) { return g_clock; }
+
+enum { TITLE, MENU, LIST, DRESS, SETTINGS, MODES, START, LOADING, SONG, CONFIG };
+static const char *const kNames[] = {"title screen", "main menu", "song list", "costume and partner menu",
+                                     "game settings menu", "game mode menu", "start / return", "dance scene", "note input", "config menu"};
+static int g_at = TITLE, g_cursor, g_presses, g_load, g_starts;
+static P3dDevStart g_started;
+static uint32_t g_before;
+
+static int items(void) { return g_at == MENU ? 7 : g_at == LIST ? 1 : g_at == SETTINGS || g_at == MODES ? 4 : -1; }
+
+static void go(int at) { g_at = at, g_cursor = at == MENU ? 2 : 0; }
+
+// The music select's first state: starts the song `play` waits with, or shows the list.
+static void music_select(void) {
+    if (!p3d_dev_start_wanted()) {
+        go(LIST);
+        return;
+    }
+    assert(p3d_dev_take_start(&g_started) == 1 && p3d_dev_take_start(&g_started) == 0);
+    g_starts++;
+    go(LOADING), g_load = 200;
+}
+
+static void frame(void) {
+    g_clock += 16667;
+    const uint32_t bits = p3d_dev_pad(), pressed = bits & ~g_before;
+    g_before = bits;
+    if (pressed) g_presses++;
+    if (pressed & 0x80) switch (g_at) {
+        case TITLE:
+            if (p3d_dev_skip_menu()) music_select();
+            else go(MENU);
+            break;
+        case MENU:
+            assert(g_cursor == 0 || g_cursor == 4);
+            if (g_cursor) go(CONFIG);
+            else music_select();
+            break;
+        }
+    else if (pressed & 0x10 && g_at == CONFIG) go(MENU);
+    else if (pressed & 0x10 && g_at > MENU && g_at < LOADING) go(g_at - 1);
+    if (g_at == LOADING && --g_load == 0) g_at = SONG;
+    if (g_at == SONG) p3d_dev_screen("dance scene", -1, -1);
+    p3d_dev_screen(kNames[g_at], g_cursor, items());
+    if (items() > 0) {
+        const int item = p3d_dev_select(g_cursor, items());
+        if (item >= 0) g_cursor = item;
+    }
+}
+
+static void command(const char *path, const char *text) {
+    FILE *f = fopen(path, "a");
+    assert(f && fprintf(f, "%s\n", text) > 0 && fclose(f) == 0);
+}
+
+static void run(int frames) { while (frames--) frame(); }
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    const char *path = argv[1];
+    // Off without the variable: nothing pressed, nothing hidden.
+    if (!getenv("PS4_DEV_CONTROL")) {
+        run(100);
+        assert(g_at == TITLE && !g_presses && !p3d_dev_song_hidden(201) && p3d_dev_select(0, 5) == -1 &&
+               !p3d_dev_active() && !p3d_dev_skip_menu() && !p3d_dev_start_wanted());
+        return 0;
+    }
+    run(30); // the file does not exist yet
+    command(path, "play 218 perfect hard");
+    run(400);
+    assert(g_at == SONG && g_presses == 1 && g_starts == 1); // the title's press, no menu
+    assert(g_started.song == 218 && g_started.perfect && g_started.difficulty == 2 && !g_started.set_modifiers);
+    // From a menu before a song, with modifiers.
+    go(DRESS);
+    command(path, "play 205 nofail autoscratch");
+    run(800);
+    assert(g_at == SONG && g_starts == 2 && g_started.song == 205 && !g_started.perfect);
+    assert(g_started.difficulty == 1 && g_started.set_modifiers && g_started.modifiers == 0x102);
+    // A word it does not know starts nothing.
+    go(LIST);
+    command(path, "play 205 nofial");
+    run(100);
+    assert(g_at == LIST && g_starts == 2 && !p3d_dev_start_wanted());
+    // Places.
+    command(path, "open config menu");
+    run(200);
+    assert(g_at == CONFIG);
+    command(path, "open main menu");
+    run(200);
+    assert(g_at == MENU);
+    g_at = TITLE;
+    command(path, "open song list");
+    run(100);
+    assert(g_at == LIST && !p3d_dev_skip_menu());
+    go(SONG);
+    int before = g_presses;
+    run(50);
+    assert(g_presses == before);
+    command(path, "mash on");
+    run(50);
+    assert(g_presses > before + 5);
+    command(path, "mash off");
+    run(10);
+    // Commands wait for screens; press, select and state.
+    go(MENU);
+    command(path, "wait main menu");
+    command(path, "select 5");
+    run(60);
+    assert(g_cursor == 5);
+    command(path, "state");
+    before = g_presses;
+    command(path, "press down 6");
+    run(40);
+    assert(g_presses == before + 1);
+    // A failure drops what follows.
+    command(path, "wait song list 200");
+    command(path, "press cross");
+    run(60);
+    assert(g_at == MENU);
+    command(path, "nonsense");
+    command(path, "select 99");
+    run(300);
+    assert(g_cursor == 5);
+    puts("dev control: play, perfect play, modifiers, open, wait, select, press and failures passed");
+    return 0;
+}

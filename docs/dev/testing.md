@@ -102,6 +102,39 @@ returns 2. Inspect the log and the actual frame, menu, audio or input effect req
 by the task. See the [GPU guide](../../runtime/gpu/README.md) for `PS4_PAD_SCRIPT`
 and `PS4_MOUSE_SCRIPT`. For real input use only the game window you launched.
 
+### Controlling the game
+
+`PS4_DEV_CONTROL=<file>` makes P3D and P5D follow commands appended to that file, one per line. The answers
+are in the log as `[dev] ok: ...` or `[dev] failed: ...`. The commands wait for the screens the game shows,
+so they need no timing, and a failure drops the commands after it.
+
+| Command | Effect |
+| --- | --- |
+| `play <song> [difficulty] [perfect] [nomods \| modifiers]` | Starts the song from any menu, about 6 s after launch from a cold start with `skipIntro` |
+| `open main menu`, `open song list`, `open config menu` | Goes to that screen |
+| `wait <screen> [ms]`, `gone <screen> [ms]` | Until the screen is there or gone |
+| `select <n>`, `press <button> [updates]` | Moves a menu's cursor; one press |
+| `mash on`, `mash off` | Presses the note buttons during songs |
+| `sleep <ms>`, `state` | Waits; logs the screens shown and their cursors |
+
+- Songs are 101 and up (P3D) and 201 and up (P5D). The difficulty is `easy`, `normal` (default), `hard` or
+  `allnight`.
+- `perfect` is the GAME MODE "View Perfect Play": the game plays by itself. It works for songs that were
+  never cleared.
+- Modifiers replace the saved ones for this song, and the game then saves them, as it does from its menu.
+  Support: `nofail` (the dance continues with an empty gauge), `lowpenalty`, `ringboost`, `feverboost`, `autofever`,
+  `goodcombo`, `autoscratch`, `anybutton`, `autogauge`. Challenge: `mirror`, `fast`, `slow`, `wave`,
+  `waver`, `fadeout`, `fadein`, `random`, `invisible`, `noimmunity`, `scratchmiss`, `smallboost`,
+  `combofail`, `maxgauge`, `speedchange`. Pairs the menu excludes are not checked.
+- Songs started this way have the default costumes and no partners.
+
+```sh
+printf 'play 218 hard perfect\n' > local/control
+PS4_DEV_CONTROL=$PWD/local/control python3 tools/boot_probe.py ...
+```
+
+`P3D_DEV_SONGS=118,218` shortens the song list to those songs for tests that go through the menus.
+
 `boot_probe.py` and `run_p3d.py` acquire the same lock. For a different foreground
 game or heavy GPU command use `python3 tools/with_game_lock.py -- <command>`.
 Do not wrap a tool that already acquires the lock. The file is under `local/` in

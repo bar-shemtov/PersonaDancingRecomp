@@ -17,6 +17,7 @@ int ps4_vfs_mount(const char *guest, const char *host) { return -1; }
 bool ps4_sfo_load_file(Ps4SfoContext *ctx, const char *path) { return false; }
 bool ps4_sfo_get_string(const Ps4SfoContext *ctx, const char *key, char *out, size_t size) { return false; }
 void ps4_sfo_free(Ps4SfoContext *ctx) {}
+int p3d_dev_song_hidden(uint32_t song) { (void)song; return 0; }
 uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) { return 0x10000; }
 void orig_p3d_mount_base_archives(GuestContext *ctx) { forwarded++; }
 void orig_p3d_song_available(GuestContext *ctx) { forwarded++; }

@@ -11611,6 +11611,567 @@ index 0000000..ac79840
 +
 +// Host replacements (hooks profile kind "replace") and instruction hooks, see p3d_config_menu.c.
 +void p3d_config_menu_create(GuestContext *ctx);
+diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
+new file mode 100644
+index 0000000..98ed248
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_dev_control.c
+@@ -0,0 +1,333 @@
++// Development control of P3D and P5D (games/p3d/p3d_dev_control.h). Off without its variables.
++#include "p3d_dev_control.h"
++
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "ps4_game_mouse.h"
++
++#define SHOWN_US 200000ull   // a screen counts as shown for this long after its last frame
++#define STEADY_UPDATES 12    // and as steady after this many pad updates
++#define PRESS_GAP 4          // updates between two presses
++#define QUEUE_MAX 64
++#define LINE_MAX_BYTES 256
++#define SCREENS_MAX 48
++#define PLAY_TIMEOUT_MS 300000ull // `play` may have to wait for the end of another song
++
++static const struct { const char *name; uint32_t bits; } kButtons[] = {
++    {"right", 0x01}, {"left", 0x02}, {"up", 0x04}, {"down", 0x08}, {"circle", 0x10}, {"square", 0x20},
++    {"triangle", 0x40}, {"cross", 0x80}, {"l1", 0x100}, {"r1", 0x200}, {"options", 0x4000}, {"touchpad", 0x8000},
++};
++// The modifiers of CUSTOMIZE in the game's order (records at P3D 0x646970): support, then challenge.
++static const struct { const char *name; uint32_t bit; } kModifiers[] = {
++    {"nofail", 0x2},           {"lowpenalty", 0x8},      {"ringboost", 0x10},      {"feverboost", 0x4},
++    {"autofever", 0x20},       {"goodcombo", 0x40},      {"autoscratch", 0x100},   {"anybutton", 0x1},
++    {"autogauge", 0x200},      {"mirror", 0x20000},      {"fast", 0x100000},       {"slow", 0x200000},
++    {"wave", 0x400000},        {"waver", 0x800000},      {"fadeout", 0x40000},     {"fadein", 0x80000},
++    {"random", 0x10000},       {"invisible", 0x8000},    {"noimmunity", 0x4000},   {"scratchmiss", 0x2000},
++    {"smallboost", 0x400},     {"combofail", 0x10000000}, {"maxgauge", 0x20000000}, {"speedchange", 0x800},
++};
++static const char *const kDifficulties[] = {"easy", "normal", "hard", "allnight"};
++#define CROSS 0x80u
++#define CIRCLE 0x10u
++
++typedef struct Screen {
++    const char *name; // the hooks' own strings
++    int cursor, count;
++    uint64_t first_us, last_us; // of this appearance
++} Screen;
++
++static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
++static Screen g_screens[SCREENS_MAX];
++static int g_screen_count;
++static char g_queue[QUEUE_MAX][LINE_MAX_BYTES];
++static int g_queued;
++static int g_select = -1;       // item a `select` waits for
++static P3dDevStart g_start;      // `play`: the song to start
++static int g_start_wanted;       // 1 until the music select has started it
++static int g_skip_menu;          // the music select is to come in place of the main menu
++static int g_mash;
++
++// The running command.
++static struct {
++    int active, updates, steady, pressed, gap;
++    uint64_t since_us;
++    uint32_t hold;  // buttons held now, for `updates` more updates
++} g_run;
++
++static const char *control_path(void) {
++    static const char *path;
++    static int read;
++    if (!read) path = getenv("PS4_DEV_CONTROL"), read = 1;
++    return path && *path ? path : NULL;
++}
++
++static uint64_t now_us(void) { return ps4_game_mouse_now_us(); }
++
++void p3d_dev_screen(const char *name, int cursor, int count) {
++    if (!control_path()) return;
++    const uint64_t now = now_us();
++    pthread_mutex_lock(&g_lock);
++    Screen *s = NULL;
++    for (int i = 0; i < g_screen_count && !s; i++)
++        if (!strcmp(g_screens[i].name, name)) s = &g_screens[i];
++    if (!s && g_screen_count < SCREENS_MAX) {
++        s = &g_screens[g_screen_count++];
++        memset(s, 0, sizeof *s);
++        s->name = name;
++        s->cursor = s->count = -1;
++    }
++    if (s) {
++        if (!s->last_us || now - s->last_us > SHOWN_US) s->first_us = now, s->cursor = s->count = -1;
++        s->last_us = now ? now : 1;
++        if (count >= 0) s->cursor = cursor, s->count = count;
++    }
++    pthread_mutex_unlock(&g_lock);
++}
++
++int p3d_dev_select(int cursor, int count) {
++    if (!control_path()) return -1;
++    pthread_mutex_lock(&g_lock);
++    int item = g_select;
++    if (item >= count || item == cursor) item = -1; // the command itself sees that
++    if (item >= 0) g_select = -1;
++    pthread_mutex_unlock(&g_lock);
++    return item;
++}
++
++int p3d_dev_song_hidden(uint32_t song) {
++    static const char *list;
++    static int read;
++    if (!read) list = getenv("P3D_DEV_SONGS"), read = 1;
++    if (!list || !*list) return 0;
++    for (const char *p = list; p; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL)
++        if (strtoul(p, NULL, 10) == song) return 0;
++    return 1;
++}
++
++int p3d_dev_active(void) { return control_path() != NULL; }
++
++int p3d_dev_skip_menu(void) {
++    pthread_mutex_lock(&g_lock);
++    const int skip = g_skip_menu;
++    g_skip_menu = 0;
++    pthread_mutex_unlock(&g_lock);
++    return skip;
++}
++
++int p3d_dev_start_wanted(void) {
++    pthread_mutex_lock(&g_lock);
++    const int wanted = g_start_wanted;
++    pthread_mutex_unlock(&g_lock);
++    return wanted;
++}
++
++int p3d_dev_take_start(P3dDevStart *start) {
++    pthread_mutex_lock(&g_lock);
++    const int wanted = g_start_wanted;
++    if (wanted) *start = g_start;
++    g_start_wanted = 0;
++    pthread_mutex_unlock(&g_lock);
++    return wanted;
++}
++
++// ---- all below runs under g_lock ----
++
++static const Screen *shown(const char *name, uint64_t now) {
++    for (int i = 0; i < g_screen_count; i++)
++        if (!strcmp(g_screens[i].name, name)) return now - g_screens[i].last_us <= SHOWN_US ? &g_screens[i] : NULL;
++    return NULL;
++}
++
++static void log_state(uint64_t now) {
++    char text[1024];
++    int n = 0;
++    for (int i = 0; i < g_screen_count && n < (int)sizeof text - 96; i++) {
++        const Screen *s = &g_screens[i];
++        if (now - s->last_us > SHOWN_US) continue;
++        n += snprintf(text + n, sizeof text - (size_t)n, "%s%s", n ? "; " : "", s->name);
++        if (s->count >= 0) n += snprintf(text + n, sizeof text - (size_t)n, " (item %d of %d)", s->cursor, s->count);
++    }
++    fprintf(stderr, "[dev] state: %s\n", n ? text : "no known screen");
++}
++
++// Takes the complete new lines of the control file.
++static void read_commands(void) {
++    static FILE *file;
++    static char line[LINE_MAX_BYTES];
++    static size_t used;
++    if (!file && !(file = fopen(control_path(), "r"))) return; // not written yet
++    clearerr(file);
++    int c;
++    while (g_queued < QUEUE_MAX && (c = fgetc(file)) != EOF) {
++        if (c != '\n') {
++            if (used < sizeof line - 1) line[used++] = (char)c;
++            continue;
++        }
++        line[used] = 0;
++        if (used && line[0] != '#') memcpy(g_queue[g_queued++], line, sizeof line);
++        used = 0;
++    }
++}
++
++static void finish(const char *problem) {
++    if (problem) fprintf(stderr, "[dev] failed: %s: %s\n", g_queue[0], problem);
++    else fprintf(stderr, "[dev] ok: %s (%llu ms)\n", g_queue[0], (unsigned long long)(now_us() - g_run.since_us) / 1000);
++    if (problem) g_queued = 0;
++    else memmove(g_queue[0], g_queue[1], sizeof g_queue[0] * (size_t)--g_queued);
++    memset(&g_run, 0, sizeof g_run);
++    g_select = -1;
++    g_start_wanted = g_skip_menu = 0;
++}
++
++static void press(uint32_t bits, int updates) {
++    g_run.hold = bits;
++    g_run.updates = updates;
++}
++
++// Splits "<name with spaces> [ms]"; returns the limit in milliseconds.
++static unsigned long long screen_argument(char *text, unsigned long long limit) {
++    char *space = strrchr(text, ' '), *end = NULL;
++    if (!space) return limit;
++    const unsigned long long value = strtoull(space + 1, &end, 10);
++    if (end == space + 1 || *end) return limit;
++    *space = 0;
++    return value;
++}
++
++// "<song> [difficulty] [perfect] [nomods | <modifier> ...]"; returns what is wrong with it, or NULL.
++static const char *play_arguments(char *text, P3dDevStart *start) {
++    memset(start, 0, sizeof *start);
++    start->difficulty = 1;
++    char *rest = NULL, *word = strtok_r(text, " ", &rest);
++    start->song = word ? (uint32_t)strtoul(word, NULL, 10) : 0;
++    if (!start->song) return "which song?";
++    while ((word = strtok_r(NULL, " ", &rest))) {
++        int known = 0;
++        for (uint32_t i = 0; i < 4; i++)
++            if (!strcmp(word, kDifficulties[i])) start->difficulty = i, known = 1;
++        for (size_t i = 0; i < sizeof kModifiers / sizeof kModifiers[0]; i++)
++            if (!strcmp(word, kModifiers[i].name)) start->modifiers |= kModifiers[i].bit, start->set_modifiers = known = 1;
++        if (!strcmp(word, "perfect")) start->perfect = known = 1;
++        if (!strcmp(word, "nomods")) start->set_modifiers = known = 1;
++        if (!known) return "unknown option (docs/dev/testing.md lists them)";
++    }
++    return NULL;
++}
++
++// The button that leads from the shown screen to the main menu, or from there to its item; 0 while there
++// is nothing to do.
++static uint32_t route_step(int item, uint64_t now) {
++    static const char *const kBack[] = {"song list", "costume and partner menu", "game settings menu", "game mode menu",
++                                        "start / return", "config menu"};
++    const Screen *menu = shown("main menu", now);
++    if (menu && menu->count > 0) {
++        if (menu->cursor == item) return CROSS;
++        g_select = item;
++        return 0;
++    }
++    if (shown("title screen", now) || shown("notice window", now)) return CROSS;
++    for (size_t i = 0; i < sizeof kBack / sizeof kBack[0]; i++)
++        if (shown(kBack[i], now)) return CIRCLE;
++    return 0;
++}
++
++static void run_command(uint64_t now) {
++    char text[LINE_MAX_BYTES];
++    memcpy(text, g_queue[0], sizeof text);
++    char *argument = strchr(text, ' ');
++    if (argument) *argument++ = 0;
++    else argument = text + strlen(text);
++    const int start = !g_run.active;
++    if (start) g_run.active = 1, g_run.since_us = now;
++    const unsigned long long ms = (now - g_run.since_us) / 1000;
++    if (!strcmp(text, "state")) {
++        log_state(now);
++        finish(NULL);
++    } else if (!strcmp(text, "sleep")) {
++        if (ms >= strtoull(argument, NULL, 10)) finish(NULL);
++    } else if (!strcmp(text, "mash")) {
++        g_mash = !strcmp(argument, "on");
++        finish(g_mash || !strcmp(argument, "off") ? NULL : "on or off?");
++    } else if (!strcmp(text, "press")) {
++        if (g_run.pressed) {
++            if (++g_run.gap >= PRESS_GAP) finish(NULL);
++            return;
++        }
++        const int updates = (int)screen_argument(argument, 3);
++        for (size_t i = 0; i < sizeof kButtons / sizeof kButtons[0]; i++)
++            if (!strcmp(argument, kButtons[i].name)) press(kButtons[i].bits, updates > 0 ? updates : 1), g_run.pressed = 1;
++        if (!g_run.pressed) finish("unknown button");
++    } else if (!strcmp(text, "wait") || !strcmp(text, "gone")) {
++        const unsigned long long limit = screen_argument(argument, 60000);
++        const int is_shown = shown(argument, now) != NULL;
++        g_run.steady = is_shown == (text[0] == 'w') ? g_run.steady + 1 : 0;
++        if (g_run.steady >= STEADY_UPDATES) finish(NULL);
++        else if (ms > limit) log_state(now), finish("timed out");
++    } else if (!strcmp(text, "select")) {
++        char *end;
++        const long item = strtol(argument, &end, 10);
++        if (end == argument || item < 0) {
++            finish("which item?");
++            return;
++        }
++        int menus = 0, there = 0;
++        for (int i = 0; i < g_screen_count; i++) {
++            const Screen *s = &g_screens[i];
++            if (now - s->last_us > SHOWN_US || s->count < 0) continue;
++            menus++;
++            there |= s->cursor == item;
++        }
++        if (start) g_select = (int)item;
++        if (there) g_run.steady++;
++        if (g_run.steady >= PRESS_GAP) finish(NULL);
++        else if (ms > 3000) log_state(now), finish(menus ? "the cursor did not get there" : "no menu with a cursor");
++    } else if (!strcmp(text, "play")) {
++        if (start) {
++            const char *problem = play_arguments(argument, &g_start);
++            if (problem) {
++                finish(problem);
++                return;
++            }
++            g_start_wanted = g_skip_menu = 1;
++        }
++        if (!g_start_wanted && (shown("note input", now) || (g_start.perfect && shown("dance scene", now)))) finish(NULL);
++        else if (ms > PLAY_TIMEOUT_MS) log_state(now), finish("timed out");
++        else if (g_start_wanted && ++g_run.steady >= STEADY_UPDATES) {
++            const uint32_t bits = route_step(0, now);
++            if (bits) press(bits, 3), g_run.steady = 0;
++        }
++    } else if (!strcmp(text, "open")) {
++        const int list = !strcmp(argument, "song list"), config = !strcmp(argument, "config menu");
++        if (!list && !config && strcmp(argument, "main menu")) {
++            finish("known: main menu, song list, config menu");
++            return;
++        }
++        if (start) g_skip_menu = list;
++        if (shown(argument, now)) finish(NULL);
++        else if (ms > PLAY_TIMEOUT_MS) log_state(now), finish("timed out");
++        else if (++g_run.steady >= STEADY_UPDATES) {
++            const uint32_t bits = route_step(config ? 4 : 0, now);
++            if (bits) press(bits, 3), g_run.steady = 0;
++        }
++    } else {
++        finish("unknown command");
++    }
++}
++
++uint32_t p3d_dev_pad(void) {
++    if (!control_path()) return 0;
++    static unsigned update;
++    uint32_t bits = 0;
++    const uint64_t now = now_us();
++    pthread_mutex_lock(&g_lock);
++    if (++update % 4 == 0) read_commands();
++    if (g_run.updates > 0) g_run.updates--, bits = g_run.hold;
++    else if (g_queued) run_command(now);
++    // Down, Cross, Left, Circle, Up, Triangle: pressed for 2 of 4 updates.
++    if (g_mash && shown("note input", now) && update % 4 < 2) bits |= 0x08 | 0x80 | 0x02 | 0x10 | 0x04 | 0x40;
++    pthread_mutex_unlock(&g_lock);
++    return bits;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_dev_control.h b/pkg/runtime/games/p3d/p3d_dev_control.h
+new file mode 100644
+index 0000000..883d6e9
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_dev_control.h
+@@ -0,0 +1,41 @@
++// Development control of P3D and P5D for scripts and agents (docs/dev/testing.md, Controlling the game).
++//
++// PS4_DEV_CONTROL=<file> makes the game follow commands appended to that file, one per line, and answer
++// on stderr with "[dev] ok: <command>" or "[dev] failed: <command>: <reason>". Unlike PS4_PAD_SCRIPT the
++// commands follow the screens the game shows, not a clock:
++//   play <song id> [easy|normal|hard|allnight] [perfect] [nomods | <modifier> ...]
++//                           starts that song from any menu, without the menus in between
++//                           (p3d_dev_start.c): normal unless told otherwise; "perfect" is GAME MODE
++//                           "View Perfect Play", also for songs that were never cleared; modifiers replace
++//                           the saved ones (names: docs/dev/testing.md)
++//   open <screen>           main menu, song list or config menu
++//   wait <screen> [ms]      until the screen is shown and steady (default 60000 ms)
++//   gone <screen> [ms]      until the screen is not shown any more
++//   select <n>              moves the cursor of the shown menu to item n (0 = first)
++//   press <button> [n]      one press, held for n pad updates (default 3)
++//   mash on|off             presses all note buttons over and over while a song is played
++//   sleep <ms>
++//   state                   the screens shown now, with cursor and item count
++// Commands run in order; a failure drops the ones that are waiting. Screen names are those the mouse
++// hooks log ("title screen", "main menu", "song list", ..., "dance scene", "note input").
++#pragma once
++#include <stdint.h>
++
++// From the menu hooks, every frame a screen is active: its cursor and item count, or -1 when unknown.
++void p3d_dev_screen(const char *name, int cursor, int count);
++// From a menu that can move its cursor: the item a waiting `select` asks for, or -1. Taken once.
++int p3d_dev_select(int cursor, int count);
++// At every pad update of pad 0: the buttons (the game's pad layer bits) pressed for this update.
++uint32_t p3d_dev_pad(void);
++typedef struct {
++    uint32_t song, difficulty, modifiers; // modifiers: bits of the game's first modifier word
++    int perfect, set_modifiers;           // set_modifiers 0: those of the save
++} P3dDevStart;
++int p3d_dev_active(void);
++// 1 once when the music select is to be created in place of the main menu.
++int p3d_dev_skip_menu(void);
++// 1 while `play` waits for the music select to start its song; take_start hands it over, once.
++int p3d_dev_start_wanted(void);
++int p3d_dev_take_start(P3dDevStart *start);
++// 1 when the development filter (P3D_DEV_SONGS=201,219) keeps the song out of the song list.
++int p3d_dev_song_hidden(uint32_t song);
+diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
+new file mode 100644
+index 0000000..1721481
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_dev_start.c
+@@ -0,0 +1,169 @@
++// Direct start of a song for the development control (p3d_dev_control.h, `play`).
++//
++// The music select task starts a song like this: it fills a parameter block, creates the dance
++// task with it (0x5be90, which copies the block) and then waits in its state 0x2b; when the dance task
++// is done it goes through state 0x2c (reads the save again) to state 0, which builds the song list. So a
++// song can be started from state 0, before anything of the list is loaded, and the game itself finds the
++// way back. The main menu that comes after the title is skipped the same way: the music select is
++// created in its place (P3D 0x140bd0 creates the main menu, 0x1aa370 the music select).
++//
++// The block is filled as the game does it (P3D 0x1ad385-0x1aec15) for default costumes and no partners.
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_dev_control.h"
++#include "p3d_config_menu.h"
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++
++void orig_p3d_main_menu_create(GuestContext *ctx);
++void orig_p3d_music_select_update(GuestContext *ctx);
++
++typedef struct {
++    const char *title_id;
++    uint64_t select_create;  // music select: creates the task
++    uint64_t dance_create;   // (parent, params): creates the dance task
++    uint64_t dance_id;       // (song) -> index in the dance table
++    uint64_t song_record;    // (song) -> record
++    uint64_t song_stage;     // (record) -> params + 0x1c
++    uint64_t song_dancer;    // (record) -> main dancer
++    uint64_t song_flag;      // (song) -> params + 0x12
++    uint64_t slot_dancer;    // (slot 0..32) -> dancer
++    uint64_t default_costume; // (dancer) -> item
++    uint64_t item_param;     // (item) -> costume number of a params entry
++    uint64_t fader;          // (0) -> screen fader task
++    uint64_t fader_state;    // (task) -> 0 while it is still fading
++    uint64_t wipe;           // () -> the menus' screen wipe task, or 0; each game has its own
++    uint64_t wipe_closed;    // (12) -> 1 when it covers the screen
++    uint64_t wipe_remove;    // (task)
++    uint64_t task_work;      // (task) -> its work
++    uint64_t legend_clear;   // (0): the button help at the bottom of the screen
++    uint64_t music_stop;     // (0)
++    uint64_t saved_modifiers; // (24 bytes out)
++} DevAddresses;
++
++static const DevAddresses kGames[] = {
++    {"CUSA12636", 0x1aa370, 0x5be90, 0x58cb0, 0x19fb80, 0x19fda0, 0x19fe10, 0xc4d80, 0xc8790, 0xc2970, 0x1aa770,
++     0x1fef40, 0x1ff350, 0x14f0a0, 0x14fb20, 0x14f4b0, 0x1f2b20, 0x13f380, 0x1f61e0, 0xc2770},
++    {"CUSA12380", 0x1ace60, 0x5efd0, 0x5bdf0, 0x1a2670, 0x1a2890, 0x1a2900, 0xc7ec0, 0xcb8d0, 0xc5ab0, 0x1ad260,
++     0x201a30, 0x201e40, 0x154dc0, 0x154f80, 0x154d80, 0x1f5610, 0x1424c0, 0x1f8cd0, 0xc58b0},
++};
++
++#define PARAMS_SIZE 0x1e8u
++#define SLOTS 33u
++#define SELECT_START 0u      // music select states
++#define SELECT_DANCING 0x2bu
++#define MODIFIER_VIEW_PERFECT 0x08000000u // in the first word of the modifiers, with the next one never saved
++#define MODIFIER_CHOREOGRAPHY 0x80000000u
++
++static const DevAddresses *addresses(void) {
++    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
++        if (!strcmp(ps4_game->title_id, kGames[i].title_id)) return &kGames[i];
++    fprintf(stderr, "FATAL: [dev] no addresses for %s\n", ps4_game->title_id);
++    abort();
++}
++
++static uint64_t call(GuestContext *ctx, uint64_t fn, uint64_t a, uint64_t b) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rdi = a, ctx->rsi = b;
++    recomp_call_guest(ctx, fn);
++    if (ctx->rsp != rsp) {
++        fprintf(stderr, "FATAL: [dev] guest call 0x%llx left the stack unbalanced\n", (unsigned long long)fn);
++        abort();
++    }
++    return ctx->rax;
++}
++
++static void start_song(GuestContext *ctx, const DevAddresses *at, const P3dDevStart *start) {
++    ctx->rsp -= PARAMS_SIZE + 8; // stays 16-byte aligned
++    const uint64_t params = ctx->rsp;
++    memset(ctx->mem_base + params, 0, PARAMS_SIZE);
++    const uint64_t record = call(ctx, at->song_record, start->song, 0);
++    MEM_U16(params + 0x00) = (uint16_t)call(ctx, at->dance_id, start->song, 0);
++    MEM_U32(params + 0x0c) = start->difficulty;
++    MEM_U8(params + 0x12) = (uint8_t)call(ctx, at->song_flag, start->song, 0) != 0;
++    MEM_U32(params + 0x1c) = (uint32_t)call(ctx, at->song_stage, record, 0);
++    // Costumes: three for the dancers of the song (the partners stay empty), then one per dancer slot.
++    // An entry is costume, hair (0xffff the costume's own) and four accessories.
++    const uint64_t dancer = (uint32_t)call(ctx, at->song_dancer, record, 0);
++    for (unsigned i = 0; i < 1 + SLOTS; i++) {
++        const uint64_t entry = params + (i ? 0x44 + 12 * (uint64_t)(i - 1) : 0x20);
++        const uint64_t who = i ? (uint32_t)call(ctx, at->slot_dancer, i - 1, 0) : dancer;
++        const uint64_t item = (uint32_t)call(ctx, at->default_costume, who, 0);
++        MEM_U16(entry) = (uint16_t)call(ctx, at->item_param, item, 0);
++        MEM_U16(entry + 2) = 0xffff;
++    }
++    call(ctx, at->saved_modifiers, params + 0x1d0, 0);
++    uint32_t bits = MEM_U32(params + 0x1d0) & ~(MODIFIER_VIEW_PERFECT | MODIFIER_CHOREOGRAPHY);
++    if (start->set_modifiers) bits = start->modifiers;
++    if (start->perfect) { // GAME MODE 1 (0x1aebf6); 2, Choreography Mode (0x1aebd8), is another set of values
++        bits |= MODIFIER_VIEW_PERFECT;
++        MEM_U32(params + 0x16) = 3;
++        if (!MEM_U8(params + 0x12)) MEM_U8(params + 0x14) = 1;
++    }
++    MEM_U32(params + 0x1d0) = bits;
++    call(ctx, at->legend_clear, 0, 0);
++    call(ctx, at->dance_create, 0, params);
++    ctx->rsp += PARAMS_SIZE + 8;
++}
++
++// Replaces 0x140bd0 (creates the main menu; also when the game comes back to it).
++void p3d_main_menu_create(GuestContext *ctx) {
++    if (!p3d_dev_skip_menu()) {
++        orig_p3d_main_menu_create(ctx);
++        return;
++    }
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    // As the main menu does it when DANCING! is chosen (0x1541e0).
++    call(ctx, addresses()->music_stop, 0, 0);
++    call(ctx, addresses()->select_create, 0, 0);
++    ctx->rsp = rsp;
++    p3d_guest_return(ctx);
++}
++
++// Replaces 0x1aabb0 (music select update, every frame; rdi = its task).
++void p3d_music_select_update(GuestContext *ctx) {
++    P3dDevStart start;
++    if (!p3d_dev_start_wanted()) {
++        orig_p3d_music_select_update(ctx);
++        return;
++    }
++    const DevAddresses *at = addresses();
++    const uint64_t rsp = ctx->rsp, task = ctx->rdi;
++    ctx->rsp = (rsp - 8) & ~15ULL;
++    const uint64_t work = call(ctx, at->task_work, task, 0);
++    if (!work || work + 4 > ctx->mem_size) {
++        fprintf(stderr, "FATAL: [dev] music select without its work (0x%llx)\n", (unsigned long long)work);
++        abort();
++    }
++    const uint32_t state = MEM_U32(work);
++    // The screen of the menu before must be gone; the wipe is removed here as in the select's state 2 (0x1aafe7).
++    const uint64_t wipe = state == SELECT_START ? call(ctx, at->wipe, 0, 0) : 0;
++    if (state == SELECT_START && call(ctx, at->fader_state, call(ctx, at->fader, 0, 0), 0) &&
++        (!wipe || call(ctx, at->wipe_closed, 12, 0) & 0xff) && p3d_dev_take_start(&start)) {
++        if (wipe) call(ctx, at->wipe_remove, wipe, 0);
++        start_song(ctx, at, &start);
++        MEM_U32(work) = SELECT_DANCING;
++    }
++    ctx->rsp = rsp;
++    if (state != SELECT_START) {
++        ctx->rdi = task;
++        orig_p3d_music_select_update(ctx);
++        return;
++    }
++    // Nothing of the list is loaded while the screen still fades.
++    ctx->rax = 0;
++    p3d_guest_return(ctx);
++}
++
++// Before 0x5be90 `push rbp` (dance task create: rsi = the block): says what is started, however it was.
++void p3d_hook_dance_create(GuestContext *ctx) {
++    if (!p3d_dev_active() || !ctx->rsi) return;
++    const uint64_t p = ctx->rsi;
++    fprintf(stderr, "[dev] song: dance %u, partners %u %u, difficulty %u, mode %u, stage %u, costume %u %u, modifiers 0x%08x"
++            " %08x %08x %08x %08x %08x\n", MEM_U16(p), MEM_U32(p + 4), MEM_U32(p + 8), MEM_U32(p + 0xc), MEM_U32(p + 0x16),
++            MEM_U32(p + 0x1c), MEM_U16(p + 0x20), MEM_U16(p + 0x22), MEM_U32(p + 0x1d0), MEM_U32(p + 0x1d4),
++            MEM_U32(p + 0x1d8), MEM_U32(p + 0x1dc), MEM_U32(p + 0x1e0), MEM_U32(p + 0x1e4));
++}
 diff --git a/pkg/runtime/games/p3d/p3d_intro.c b/pkg/runtime/games/p3d/p3d_intro.c
 new file mode 100644
 index 0000000..c3a5cf5
@@ -12277,10 +12838,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..ad20523
+index 0000000..714cca7
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,432 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -12314,6 +12875,7 @@ index 0000000..ad20523
 +#include <sys/stat.h>
 +
 +#include "p3d_config_menu.h"
++#include "p3d_dev_control.h"
 +#include "ps4_config.h"
 +#include "ps4_game.h"
 +#include "ps4_sfo.h"
@@ -12543,20 +13105,9 @@ index 0000000..ad20523
 +    return g_songs_enabled && song > 100u * g_other->group && song <= 100u * g_other->group + OTHER_BASE_SONGS;
 +}
 +
-+// P3D_DEV_SONGS=201,219 (development, for probes): only these songs are listed.
-+static int dev_song_hidden(uint32_t song) {
-+    static const char *list;
-+    static int read;
-+    if (!read) list = getenv("P3D_DEV_SONGS"), read = 1;
-+    if (!list || !*list) return 0;
-+    for (const char *p = list; p; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL)
-+        if (strtoul(p, NULL, 10) == song) return 0;
-+    return 1;
-+}
-+
 +void p3d_song_available(GuestContext *ctx) {
 +    const uint32_t song = (uint32_t)ctx->rdi;
-+    if (dev_song_hidden(song)) {
++    if (p3d_dev_song_hidden(song)) {
 +        ctx->rax = 0;
 +        p3d_guest_return(ctx);
 +        return;
@@ -13281,6 +13832,45 @@ index 5d0f0c6..3e744fe 100644
  // scePthread management shims
  void shim_scePthreadCreate(GuestContext *ctx) {
    uint64_t thread_ptr_addr = ctx->rdi;
+diff --git a/pkg/runtime/kernel/vfs/ps4_vfs.c b/pkg/runtime/kernel/vfs/ps4_vfs.c
+index 66a82cc..93f218a 100644
+--- a/pkg/runtime/kernel/vfs/ps4_vfs.c
++++ b/pkg/runtime/kernel/vfs/ps4_vfs.c
+@@ -117,7 +117,9 @@ static char *discover_app_root(const char *hint) {
+     return strdup(".");
+ }
+ 
+-#define MAX_VFS_MOUNTS 32
++// Every add-on can be mounted at once (up to 69 for the two Persona Dancing games together), beside
++// /temp0, the save data and the other game's folder.
++#define MAX_VFS_MOUNTS 128
+ 
+ typedef struct {
+     char guest_prefix[64];
+@@ -176,12 +178,18 @@ int ps4_vfs_mount(const char *guest_prefix, const char *host_path) {
+         }
+     }
+ 
+-    if (g_mount_count >= MAX_VFS_MOUNTS) {
+-        pthread_mutex_unlock(&g_vfs_mutex);
+-        return -ENOMEM;
++    // Take the slot of an unmounted prefix first: games mount and unmount add-ons all session long.
++    VfsMount *m = NULL;
++    for (int i = 0; i < g_mount_count && !m; i++) {
++        if (!g_mounts[i].active) m = &g_mounts[i];
++    }
++    if (!m) {
++        if (g_mount_count >= MAX_VFS_MOUNTS) {
++            pthread_mutex_unlock(&g_vfs_mutex);
++            return -ENOMEM;
++        }
++        m = &g_mounts[g_mount_count++];
+     }
+-
+-    VfsMount *m = &g_mounts[g_mount_count++];
+     strncpy(m->guest_prefix, guest_prefix, sizeof(m->guest_prefix) - 1);
+     m->guest_prefix[sizeof(m->guest_prefix) - 1] = '\0';
+     strncpy(m->host_path, host_path, sizeof(m->host_path) - 1);
 diff --git a/pkg/runtime/modules/libSceAjm/ps4_ajm.c b/pkg/runtime/modules/libSceAjm/ps4_ajm.c
 index 1726cd4..ce294b2 100644
 --- a/pkg/runtime/modules/libSceAjm/ps4_ajm.c
@@ -26861,10 +27451,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..28ec91a
+index 0000000..0f60231
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2242 @@
+@@ -0,0 +1,2256 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -26883,6 +27473,7 @@ index 0000000..28ec91a
 +#include "ps4_game.h"
 +#include "ps4_config.h"
 +#include "ps4_settings_menu.h"
++#include "p3d_dev_control.h"
 +#include "p3d_intro.h"
 +#include "p3d_config_menu.h"
 +
@@ -27124,6 +27715,7 @@ index 0000000..28ec91a
 +    pthread_mutex_unlock(&g_virtual_lock);
 +    bits |= fallback_frame();
 +    bits |= play_frame();
++    bits |= p3d_dev_pad();
 +    if (bits) ctx->r13 = (uint32_t)ctx->r13 | bits;
 +}
 +
@@ -27287,6 +27879,7 @@ index 0000000..28ec91a
 +    if (!seen_recently(&g_gameplay_seen_us, GAMEPLAY_RECENT_US))
 +        fprintf(stderr, "[mouse] note input: active (clicks outside menus are ignored while a song is played)\n");
 +    atomic_store(&g_gameplay_seen_us, now ? now : 1);
++    p3d_dev_screen("note input", -1, -1);
 +    // Frame-rate caps above 60 apply only during song play (docs/decisions/0006-high-frame-rate.md).
 +    ps4_frame_rate_song_frame();
 +}
@@ -27306,6 +27899,7 @@ index 0000000..28ec91a
 +    if (!seen_recently(&g_scene_seen_us, GAMEPLAY_RECENT_US))
 +        fprintf(stderr, "[mouse] dance scene: active (clicks outside menus are ignored while a song loads or is played)\n");
 +    atomic_store(&g_scene_seen_us, now ? now : 1);
++    p3d_dev_screen("dance scene", -1, -1);
 +}
 +
 +// Before 0x1945dc `cmp qword ptr [r13+0x490], 0x0` (mnsProcess.c 0x1942e0: the branch of a replayed song).
@@ -27322,6 +27916,7 @@ index 0000000..28ec91a
 +    ps4_game_mouse_poll(site, f);
 +    const uint64_t polled = ps4_game_mouse_now_us();
 +    atomic_store(&g_owner_seen_us, polled ? polled : 1);
++    p3d_dev_screen(site->name, -1, -1);
 +    if (!f->pressed) return;
 +    int index;
 +    pthread_mutex_lock(&g_legend.lock);
@@ -28255,6 +28850,9 @@ index 0000000..28ec91a
 +        return;
 +    }
 +    const int cur = p3d_list_cursor(&ls);
++    p3d_dev_screen(s->name, cur, ls.count);
++    const int dev_item = p3d_dev_select(cur, ls.count);
++    if (dev_item >= 0) f.wheel = dev_item - cur;
 +    int row = -1;
 +    // A finger's vertical drag that started on the rows scrolls the list with the finger: the first
 +    // visible item changes by the rows the finger moved (the row height is the layout's pitch), also
@@ -28556,6 +29154,12 @@ index 0000000..28ec91a
 +                            "(game state not changed)\n", m->name);
 +        }
 +        return;
++    }
++    p3d_dev_screen(m->name, cur, count);
++    const int dev_item = p3d_dev_select(cur, count);
++    if (dev_item >= 0) {
++        m->goal = dev_item;
++        m->confirm = m->last_dir = m->steps = 0;
 +    }
 +    if (f.pressed) {
 +        const int hit = m->hit(ctx, f.press_x, f.press_y);
@@ -31688,10 +32292,10 @@ index 0000000..33ad5d8
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..7974711
+index 0000000..d1d40db
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1336 @@
+@@ -0,0 +1,1348 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -31849,18 +32453,22 @@ index 0000000..7974711
 +    dup2(fileno(stderr), fileno(stdout));
 +}
 +
-+// The first folder in Documents that looks like an extracted PS4 application.
-+static NSString *find_game_dir(NSString *documents) {
++// The first folder in Documents that holds an extracted PS4 application with this title ID (nil: any).
++static NSString *find_game_dir(NSString *documents, NSString *title_id) {
 +    NSFileManager *fm = [NSFileManager defaultManager];
 +    NSArray<NSString *> *names = [[fm contentsOfDirectoryAtPath:documents error:nil]
 +        sortedArrayUsingSelector:@selector(compare:)];
 +    for (NSString *name in names) {
 +        NSString *dir = [documents stringByAppendingPathComponent:name];
-+        if ([fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"sce_sys/param.sfo"]] &&
-+            [fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"eboot.bin"]])
-+            return dir;
++        NSString *found = ps4_ios_game_title_id(dir);
++        if (found && (!title_id.length || [found isEqualToString:title_id])) return dir;
 +    }
 +    return nil;
++}
++
++// The game this app was built for. Both games' folders can be in Documents, so the title decides.
++static NSString *find_own_game_dir(NSString *documents) {
++    return find_game_dir(documents, [NSBundle.mainBundle objectForInfoDictionaryKey:@"PS4RecompTitleID"]);
 +}
 +
 +// Memory facts of this launch, shown under a launch problem and written to the log.
@@ -31877,10 +32485,17 @@ index 0000000..7974711
 +    if (!documents) return; // prepare_launch reports it
 +    redirect_log(documents);
 +    ps4_ios_setup_apply_bookmarks(); // folders chosen on the setup screen
-+    NSString *game = getenv("PS4_APP_DIR") ? nil : find_game_dir(documents);
++    NSString *game = getenv("PS4_APP_DIR") ? nil : find_own_game_dir(documents);
 +    if (game) setenv("PS4_APP_DIR", game.fileSystemRepresentation, 1);
 +    setenv("PS4_SAVEDATA_DIR", [documents stringByAppendingPathComponent:@"saves"].fileSystemRepresentation, 0);
 +    setenv("PS4_ADDCONT_DIR", [documents stringByAppendingPathComponent:@"addcont"].fileSystemRepresentation, 0);
++    // The other game's folder and DLC, chosen or copied into Documents: optional, so set only when there.
++    NSString *other_id = ps4_ios_other_title_id();
++    NSString *other = other_id ? find_game_dir(documents, other_id) : nil;
++    if (other) setenv("PS4_OTHER_GAME_DIR", other.fileSystemRepresentation, 0);
++    NSString *other_dlc = [documents stringByAppendingPathComponent:@"addcont-other"];
++    if ([NSFileManager.defaultManager fileExistsAtPath:other_dlc])
++        setenv("PS4_OTHER_ADDCONT_DIR", other_dlc.fileSystemRepresentation, 0);
 +    setenv("PS4_CONFIG_PATH", [documents stringByAppendingPathComponent:@"config.toml"].fileSystemRepresentation, 0);
 +    // The working directory may be read-only (the app bundle when the personal IPA carries
 +    // guest_image.bin, or a game folder used in place), so the GPU layer's cache and dump folder
@@ -31924,7 +32539,7 @@ index 0000000..7974711
 +                   @"not enough).";
 +    }
 +
-+    NSString *game = getenv("PS4_APP_DIR") ? @(getenv("PS4_APP_DIR")) : find_game_dir(documents);
++    NSString *game = getenv("PS4_APP_DIR") ? @(getenv("PS4_APP_DIR")) : find_own_game_dir(documents);
 +    g_needs_setup = !game;
 +    if (!game && ps4_ios_setup_bookmark_problem()) return ps4_ios_setup_bookmark_problem();
 +    if (!game)
@@ -31952,8 +32567,9 @@ index 0000000..7974711
 +        return [NSString stringWithFormat:@"Cannot enter %@: %s", image_dir, strerror(errno)];
 +
 +    // PS4_APP_DIR and the save, DLC and settings paths were set by prepare_paths().
-+    fprintf(stderr, "[ps4-ios] settings %s, saves %s, DLC %s\n", getenv("PS4_CONFIG_PATH"),
-+            getenv("PS4_SAVEDATA_DIR"), getenv("PS4_ADDCONT_DIR"));
++    const char *other = getenv("PS4_OTHER_GAME_DIR"), *other_dlc = getenv("PS4_OTHER_ADDCONT_DIR");
++    fprintf(stderr, "[ps4-ios] settings %s, saves %s, DLC %s, other game %s, its DLC %s\n", getenv("PS4_CONFIG_PATH"),
++            getenv("PS4_SAVEDATA_DIR"), getenv("PS4_ADDCONT_DIR"), other ? other : "none", other_dlc ? other_dlc : "none");
 +    // Development (set at launch, e.g. by tools/ios_device_run.py --env): a relative frame-dump folder is
 +    // taken under Documents, because the container path is not known to the launching side.
 +    const char *dump_dir = getenv("PS4_SCANOUT_DUMP_DIR");
@@ -33068,10 +33684,10 @@ index 0000000..eec9e8d
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..bad04aa
+index 0000000..429d7f4
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,361 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iPhone and iPad parts of the in-game settings menu (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
@@ -33090,11 +33706,13 @@ index 0000000..bad04aa
 +// State the rows show. Written on the main thread, read by the present thread each menu frame.
 +// ---------------------------------------------------------------------------------------------
 +
-+enum { ACTION_IMPORT_SAVES, ACTION_CHOOSE_DLC, ACTION_DEFAULT_DLC, ACTION_LICENSES };
++// ACTION_CHOOSE + PS4SetupFolder and ACTION_DEFAULT + PS4SetupFolder choose and forget an optional folder.
++enum { ACTION_IMPORT_SAVES, ACTION_LICENSES, ACTION_CHOOSE, ACTION_DEFAULT = ACTION_CHOOSE + 3 };
++enum { FOLDERS = 3 };
 +
 +static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 +typedef struct {
-+    char dlc_choice[512]; // "" = the default folder (App folder/addcont)
++    char folder[FOLDERS][512]; // PS4SetupFolder: the chosen folder, "" = the default
 +    char version[64];
 +    int importing;
 +    char status[256];
@@ -33123,14 +33741,16 @@ index 0000000..bad04aa
 +}
 +
 +void ps4_ios_settings_refresh(void) {
-+    NSString *dlc = ps4_ios_setup_dlc_folder();
 +    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
 +    NSString *version = [NSString stringWithFormat:@"Version %@ (%@)", info[@"CFBundleShortVersionString"] ?: @"?",
 +                                                   info[@"CFBundleVersion"] ?: @"?"];
 +    const int licenses = [NSBundle.mainBundle pathForResource:@"THIRD_PARTY_NOTICES" ofType:@"md"] != nil ||
 +                         [NSBundle.mainBundle pathForResource:@"LICENSE" ofType:nil] != nil;
 +    pthread_mutex_lock(&g_lock);
-+    snprintf(g_state.dlc_choice, sizeof(g_state.dlc_choice), "%s", dlc ? documents_relative(dlc).UTF8String : "");
++    for (int i = 0; i < FOLDERS; i++) {
++        NSString *path = ps4_ios_setup_folder(i);
++        snprintf(g_state.folder[i], sizeof(g_state.folder[i]), "%s", path ? documents_relative(path).UTF8String : "");
++    }
 +    snprintf(g_state.version, sizeof(g_state.version), "%s", version.UTF8String);
 +    g_state.licenses = licenses;
 +    pthread_mutex_unlock(&g_lock);
@@ -33164,7 +33784,8 @@ index 0000000..bad04aa
 +}
 +
 +@interface PS4FolderPickerDelegate : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
-+@property(nonatomic, copy) NSString *saveTarget; // nil: the DLC folder; else the save folder to import into
++@property(nonatomic, copy) NSString *saveTarget; // nil: `folder`; else the save folder to import into
++@property(nonatomic) PS4SetupFolder folder;
 +@end
 +
 +@implementation PS4FolderPickerDelegate
@@ -33177,9 +33798,9 @@ index 0000000..bad04aa
 +        fprintf(stderr, "[ps4-ios-settings] no security scope for %s (inside the app's own folder?)\n",
 +                url.fileSystemRepresentation);
 +    if (!self.saveTarget) {
-+        NSString *problem = ps4_ios_setup_set_dlc_folder(url);
++        NSString *problem = ps4_ios_setup_set_folder(self.folder, url);
 +        ps4_ios_settings_refresh();
-+        set_status(problem ?: @"Saved. The DLC folder applies on next launch.", problem != nil);
++        set_status(problem ?: @"Saved. The folder applies on next launch.", problem != nil);
 +        return;
 +    }
 +    pthread_mutex_lock(&g_lock);
@@ -33216,7 +33837,7 @@ index 0000000..bad04aa
 +
 +static PS4FolderPickerDelegate *g_picker_delegate;
 +
-+static void present_folder_picker(NSString *save_target) {
++static void present_folder_picker(NSString *save_target, PS4SetupFolder folder) {
 +    UIViewController *host = top_view_controller();
 +    if (!host) {
 +        set_status(@"No window to show the folder picker in.", 1);
@@ -33230,6 +33851,7 @@ index 0000000..bad04aa
 +#pragma clang diagnostic pop
 +    if (!g_picker_delegate) g_picker_delegate = [PS4FolderPickerDelegate new];
 +    g_picker_delegate.saveTarget = save_target;
++    g_picker_delegate.folder = folder;
 +    picker.delegate = g_picker_delegate;
 +    picker.allowsMultipleSelection = NO;
 +    ps4_settings_native_set_open(1); // the picker has the input (touch only, as on the setup screen)
@@ -33371,9 +33993,16 @@ index 0000000..bad04aa
 +    add_row(view, ACTION_IMPORT_SAVES, PS4GPU_MENU_PAGE_SYSTEM, "Saves", s.importing ? "Importing saves" : "Import saves",
 +            "", s.importing);
 +    add_row(view, ACTION_LICENSES, PS4GPU_MENU_PAGE_SYSTEM, "About", "Licenses and credits", s.version, !s.licenses);
-+    add_row(view, ACTION_CHOOSE_DLC, PS4GPU_MENU_PAGE_DLC, "Folder", "Choose DLC folder",
-+            s.dlc_choice[0] ? s.dlc_choice : "App folder/addcont", 0);
-+    if (s.dlc_choice[0]) add_row(view, ACTION_DEFAULT_DLC, PS4GPU_MENU_PAGE_DLC, "Folder", "Use the default DLC folder", "", 0);
++    static const struct { const char *section, *choose, *reset, *none; } folders[FOLDERS] = {
++        { "Folder", "Choose DLC folder", "Use the default DLC folder", "App folder/addcont" },
++        { "Other game", "Choose other game's folder", "Forget the other game's folder", "Adds its songs and outfits" },
++        { "Other game", "Choose other game's DLC", "Forget the other game's DLC", "App folder/addcont-other" },
++    };
++    for (int i = 0; i < FOLDERS; i++) {
++        add_row(view, ACTION_CHOOSE + i, PS4GPU_MENU_PAGE_DLC, folders[i].section, folders[i].choose,
++                s.folder[i][0] ? s.folder[i] : folders[i].none, 0);
++        if (s.folder[i][0]) add_row(view, ACTION_DEFAULT + i, PS4GPU_MENU_PAGE_DLC, folders[i].section, folders[i].reset, "", 0);
++    }
 +    g_kind_count = view->count;
 +    snprintf(view->status, sizeof(view->status), "%s", s.status);
 +    view->status_error = s.status_error;
@@ -33398,21 +34027,23 @@ index 0000000..bad04aa
 +            pthread_mutex_lock(&g_lock);
 +            const int busy = g_state.importing;
 +            pthread_mutex_unlock(&g_lock);
-+            if (!busy) present_folder_picker(save_target);
-+            break;
-+        }
-+        case ACTION_CHOOSE_DLC:
-+            present_folder_picker(nil);
-+            break;
-+        case ACTION_DEFAULT_DLC: {
-+            NSString *problem = ps4_ios_setup_set_dlc_folder(nil);
-+            ps4_ios_settings_refresh();
-+            set_status(problem ?: @"Saved. The default DLC folder applies on next launch.", problem != nil);
++            if (!busy) present_folder_picker(save_target, PS4SetupFolderDLC);
 +            break;
 +        }
 +        case ACTION_LICENSES:
 +            ps4_ios_settings_show_licenses();
 +            break;
++        case ACTION_CHOOSE:
++        case ACTION_CHOOSE + 1:
++        case ACTION_CHOOSE + 2:
++            present_folder_picker(nil, kind - ACTION_CHOOSE);
++            break;
++        default: {
++            NSString *problem = ps4_ios_setup_set_folder(kind - ACTION_DEFAULT, nil);
++            ps4_ios_settings_refresh();
++            set_status(problem ?: @"Saved. The default folder applies on next launch.", problem != nil);
++            break;
++        }
 +        }
 +    });
 +}
@@ -33420,10 +34051,10 @@ index 0000000..bad04aa
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h
 new file mode 100644
-index 0000000..abe0b97
+index 0000000..83ce601
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,47 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// iOS first-launch setup (docs/decisions/0010-distribution-without-game-code.md, section 7): folder
 +// pickers for the game folder, the DLC folder and saves, used in place through security-scoped
@@ -33434,19 +34065,29 @@ index 0000000..abe0b97
 +#if TARGET_OS_IPHONE
 +#import <UIKit/UIKit.h>
 +
-+// Resolves the stored game/DLC bookmarks, starts security-scoped access and sets PS4_APP_DIR and
-+// PS4_ADDCONT_DIR when they are not set already. Call before anything reads the settings.
++// Resolves the stored bookmarks, starts security-scoped access and sets PS4_APP_DIR, PS4_ADDCONT_DIR,
++// PS4_OTHER_GAME_DIR and PS4_OTHER_ADDCONT_DIR when they are not set already. Call before anything
++// reads the settings.
 +void ps4_ios_setup_apply_bookmarks(void);
 +
 +// A problem with a stored bookmark found by ps4_ios_setup_apply_bookmarks (nil when none).
 +NSString *ps4_ios_setup_bookmark_problem(void);
 +
-+// The DLC folder chosen on the setup or settings screen (resolved at launch), or nil for the default
-+// Documents/addcont.
-+NSString *ps4_ios_setup_dlc_folder(void);
-+// Remembers a chosen DLC folder (a security-scoped bookmark; nil forgets it, so the next launch uses
-+// Documents/addcont). Applies from the next launch. Returns nil, or a message for the user.
-+NSString *ps4_ios_setup_set_dlc_folder(NSURL *url);
++// The optional folders chosen on the setup or settings screen: the DLC (default Documents/addcont), the
++// other Persona Dancing game, whose songs, dancers and outfits are added to this one (default: its
++// folder in Documents, if any), and the other game's DLC (default Documents/addcont-other).
++typedef NS_ENUM(NSInteger, PS4SetupFolder) { PS4SetupFolderDLC, PS4SetupFolderOtherGame, PS4SetupFolderOtherDLC };
++
++// The chosen folder (resolved at launch or chosen since), or nil for the default.
++NSString *ps4_ios_setup_folder(PS4SetupFolder which);
++// Remembers a chosen folder (a security-scoped bookmark; nil forgets it, so the next launch uses the
++// default). Applies from the next launch. Returns nil, or a message for the user.
++NSString *ps4_ios_setup_set_folder(PS4SetupFolder which, NSURL *url);
++
++// The TITLE_ID of an extracted game folder (eboot.bin and sce_sys/param.sfo), or nil.
++NSString *ps4_ios_game_title_id(NSString *folder);
++// The title ID of the game whose songs can be added to the one this app was built for, or nil.
++NSString *ps4_ios_other_title_id(void);
 +
 +// Copies a folder tree on a background queue. merge: copy into an existing folder (files with the same
 +// name are replaced); otherwise the target must not exist and a failed copy is removed. progress and
@@ -33463,10 +34104,10 @@ index 0000000..abe0b97
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
 new file mode 100644
-index 0000000..cd99821
+index 0000000..a714aeb
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
-@@ -0,0 +1,613 @@
+@@ -0,0 +1,685 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// iOS first-launch setup screen (ps4_ios_setup.h).
 +#include <TargetConditionals.h>
@@ -33481,9 +34122,17 @@ index 0000000..cd99821
 +#include "ps4_ui_kit.h"
 +
 +static NSString *const kGameBookmark = @"PS4RecompGameFolderBookmark";
-+static NSString *const kDLCBookmark = @"PS4RecompDLCFolderBookmark";
 +static NSString *g_bookmark_problem = nil;
-+static NSString *g_dlc_folder = nil; // the bookmarked DLC folder (resolved at launch or chosen since)
++
++// The optional folders, in PS4SetupFolder order: the bookmark, the environment variable the settings
++// read, the name in messages and the folder a copy goes to in Documents.
++static const struct { NSString *__unsafe_unretained bookmark; const char *env; NSString *__unsafe_unretained name, *copy; } kFolders[] = {
++    { @"PS4RecompDLCFolderBookmark", "PS4_ADDCONT_DIR", @"DLC", @"addcont" },
++    { @"PS4RecompOtherGameFolderBookmark", "PS4_OTHER_GAME_DIR", @"other game's", nil }, // copied under its own name
++    { @"PS4RecompOtherDLCFolderBookmark", "PS4_OTHER_ADDCONT_DIR", @"other game's DLC", @"addcont-other" },
++};
++enum { FOLDER_COUNT = sizeof(kFolders) / sizeof(kFolders[0]) };
++static NSString *g_folders[FOLDER_COUNT]; // the bookmarked folders (resolved at launch or chosen since)
 +
 +static NSString *documents_path(void) {
 +    return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -33522,30 +34171,78 @@ index 0000000..cd99821
 +        else
 +            problem = [NSString stringWithFormat:@"The game folder %@ has no eboot.bin any more. Choose it again.", game.path];
 +    }
-+    NSURL *dlc = resolve_bookmark(kDLCBookmark, &problem);
-+    if (dlc) g_dlc_folder = dlc.path;
-+    if (dlc && !getenv("PS4_ADDCONT_DIR")) setenv("PS4_ADDCONT_DIR", dlc.fileSystemRepresentation, 1);
++    for (int i = 0; i < FOLDER_COUNT; i++) {
++        NSURL *url = resolve_bookmark(kFolders[i].bookmark, &problem);
++        if (!url) continue;
++        g_folders[i] = url.path;
++        setenv(kFolders[i].env, url.fileSystemRepresentation, 0);
++    }
 +    g_bookmark_problem = problem;
 +    if (problem) fprintf(stderr, "[ps4-ios-setup] %s\n", problem.UTF8String);
 +}
 +
 +NSString *ps4_ios_setup_bookmark_problem(void) { return g_bookmark_problem; }
 +
-+NSString *ps4_ios_setup_dlc_folder(void) { return g_dlc_folder; }
++NSString *ps4_ios_setup_folder(PS4SetupFolder which) { return g_folders[which]; }
 +
-+NSString *ps4_ios_setup_set_dlc_folder(NSURL *url) {
-+    if (!url) {
-+        [NSUserDefaults.standardUserDefaults removeObjectForKey:kDLCBookmark];
-+        g_dlc_folder = nil;
-+        fprintf(stderr, "[ps4-ios-setup] DLC folder: the default (from the next start)\n");
++NSString *ps4_ios_game_title_id(NSString *folder) {
++    NSFileManager *fm = NSFileManager.defaultManager;
++    NSString *sfo_path = [folder stringByAppendingPathComponent:@"sce_sys/param.sfo"];
++    if (![fm fileExistsAtPath:[folder stringByAppendingPathComponent:@"eboot.bin"]] || ![fm fileExistsAtPath:sfo_path])
++        return nil;
++    Ps4SfoContext sfo = {0};
++    char title_id[64] = "";
++    if (ps4_sfo_load_file(&sfo, sfo_path.fileSystemRepresentation)) {
++        ps4_sfo_get_string(&sfo, "TITLE_ID", title_id, sizeof(title_id));
++        ps4_sfo_free(&sfo);
++    }
++    return @(title_id);
++}
++
++NSString *ps4_ios_other_title_id(void) {
++    NSString *own = [NSBundle.mainBundle objectForInfoDictionaryKey:@"PS4RecompTitleID"];
++    if (!own.length && getenv("PS4_APP_DIR")) own = ps4_ios_game_title_id(@(getenv("PS4_APP_DIR")));
++    return @{ @"CUSA12636": @"CUSA12380", @"CUSA12380": @"CUSA12636" }[own ?: @""];
++}
++
++// Why a folder cannot be used as this optional folder, or nil.
++static NSString *check_folder(PS4SetupFolder which, NSURL *url) {
++    if (which == PS4SetupFolderOtherGame) {
++        NSString *title_id = ps4_ios_game_title_id(url.path), *expected = ps4_ios_other_title_id();
++        if (!title_id) return @"This folder is not an extracted game folder. It needs eboot.bin and sce_sys/param.sfo.";
++        if (![title_id isEqualToString:expected ?: @""])
++            return [NSString stringWithFormat:@"This folder holds %@. Choose the folder of the other game (%@).", title_id,
++                                              expected ?: @"none for this app"];
 +        return nil;
 +    }
++    // A folder of packages that were not extracted would list no add-ons.
++    NSFileManager *fm = NSFileManager.defaultManager;
++    BOOL packages = NO;
++    for (NSString *name in [fm contentsOfDirectoryAtPath:url.path error:nil]) {
++        if ([fm fileExistsAtPath:[[url.path stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"sce_sys/param.sfo"]])
++            return nil;
++        packages |= [name.pathExtension.lowercaseString isEqualToString:@"pkg"];
++    }
++    return packages ? @"This folder contains .pkg packages. Extract them first, one folder per add-on." : nil;
++}
++
++NSString *ps4_ios_setup_set_folder(PS4SetupFolder which, NSURL *url) {
++    NSString *key = kFolders[which].bookmark;
++    if (!url) {
++        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
++        g_folders[which] = nil;
++        fprintf(stderr, "[ps4-ios-setup] %s folder: the default (from the next start)\n", kFolders[which].name.UTF8String);
++        return nil;
++    }
++    NSString *problem = check_folder(which, url);
++    if (problem) return problem;
 +    NSError *error = nil;
 +    NSData *bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&error];
 +    if (!bookmark) return [NSString stringWithFormat:@"Cannot remember %@: %@", url.path, error.localizedDescription];
-+    [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kDLCBookmark];
-+    g_dlc_folder = url.path;
-+    fprintf(stderr, "[ps4-ios-setup] DLC folder: %s (from the next start)\n", url.fileSystemRepresentation);
++    [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:key];
++    g_folders[which] = url.path;
++    fprintf(stderr, "[ps4-ios-setup] %s folder: %s (from the next start)\n", kFolders[which].name.UTF8String,
++            url.fileSystemRepresentation);
 +    return nil;
 +}
 +
@@ -33632,20 +34329,20 @@ index 0000000..cd99821
 +// Checks an extracted game folder: eboot.bin, param.sfo, and the TITLE_ID this app was built for
 +// (Info.plist PS4RecompTitleID, written by the Mac app's iPhone/iPad build). Returns nil when usable.
 +static NSString *check_game_folder(NSURL *url) {
-+    NSFileManager *fm = NSFileManager.defaultManager;
-+    NSString *sfo_path = [url.path stringByAppendingPathComponent:@"sce_sys/param.sfo"];
-+    if (![fm fileExistsAtPath:[url.path stringByAppendingPathComponent:@"eboot.bin"]] || ![fm fileExistsAtPath:sfo_path])
-+        return @"This folder is not the extracted game folder: it needs eboot.bin and sce_sys/param.sfo.";
-+    Ps4SfoContext sfo = {0};
-+    char title_id[64] = "";
-+    if (ps4_sfo_load_file(&sfo, sfo_path.fileSystemRepresentation)) {
-+        ps4_sfo_get_string(&sfo, "TITLE_ID", title_id, sizeof(title_id));
-+        ps4_sfo_free(&sfo);
-+    }
++    NSString *title_id = ps4_ios_game_title_id(url.path);
++    if (!title_id) return @"This folder is not the extracted game folder: it needs eboot.bin and sce_sys/param.sfo.";
 +    NSString *expected = [NSBundle.mainBundle objectForInfoDictionaryKey:@"PS4RecompTitleID"];
-+    if (expected.length && ![expected isEqualToString:@(title_id)])
-+        return [NSString stringWithFormat:@"This folder holds %s, but this app was built for %@.", title_id, expected];
++    if (expected.length && ![expected isEqualToString:title_id])
++        return [NSString stringWithFormat:@"This folder holds %@, but this app was built for %@.", title_id, expected];
 +    return nil;
++}
++
++// The setup screen's name of each optional folder, in PS4SetupFolder order; -1 for the game and saves.
++static NSString *const kFolderKeys[] = { @"dlc", @"other", @"otherdlc" };
++static NSInteger folder_index(NSString *what) {
++    for (NSInteger i = 0; i < FOLDER_COUNT; i++)
++        if ([what isEqualToString:kFolderKeys[i]]) return i;
++    return -1;
 +}
 +
 +typedef NS_ENUM(NSInteger, PS4SetupStep) { SetupGame, SetupExtras, SetupImport, SetupReady };
@@ -33656,7 +34353,7 @@ index 0000000..cd99821
 +@implementation PS4SetupViewController {
 +    NSString *_reason;
 +    void (^_start)(void);
-+    NSString *_picking; // @"game", @"dlc", @"saves"
++    NSString *_picking; // @"game", @"saves" or one of kFolderKeys
 +    PS4SetupStep _step;
 +    PS4UICardView *_card;
 +    UILabel *_status;
@@ -33755,7 +34452,7 @@ index 0000000..cd99821
 +    _step = step;
 +    for (UIView *item in _card.content.arrangedSubviews) [item removeFromSuperview];
 +    [_buttons removeAllObjects];
-+    _card.title = @[ @"Game folder", @"DLC & saves", @"Importing", @"Ready to play" ][step];
++    _card.title = @[ @"Game folder", @"DLC, saves & songs", @"Importing", @"Ready to play" ][step];
 +    [_card.content addArrangedSubview:[self steps]];
 +    _status = make_label(PS4UIFontBody, PS4_UI_INK);
 +    _status.hidden = YES;
@@ -33774,14 +34471,21 @@ index 0000000..cd99821
 +        [self addDetail:_pending[@"game"].lastPathComponent ?: _installed[@"game"]];
 +        [self addButton:_pending[@"dlc"] ? @"Remove DLC Selection" : @"Choose DLC Folder…"
 +                 action:@selector(pickDLC) kind:PS4UIButtonSecondary];
-+        [self addDetail:_pending[@"dlc"].lastPathComponent ?: _installed[@"dlc"] ?: ps4_ios_setup_dlc_folder()];
++        [self addDetail:_pending[@"dlc"].lastPathComponent ?: _installed[@"dlc"] ?: ps4_ios_setup_folder(PS4SetupFolderDLC)];
 +        [self addButton:_pending[@"saves"] ? @"Remove Save Selection" : @"Choose Save Folder…"
 +                 action:@selector(pickSaves) kind:PS4UIButtonSecondary];
 +        if (_pending[@"saves"])
 +            [self addDetail:[NSString stringWithFormat:@"%@ — matching saves will be replaced.",
 +                                                       _pending[@"saves"].lastPathComponent]];
 +        else [self addDetail:_installed[@"saves"]];
-+        [self addButton:(_pending[@"dlc"] || _pending[@"saves"]) ? @"Import" : @"Continue Without Extras"
++        [self addDetail:@"With the other Persona Dancing game, this one can play its songs too."];
++        [self addButton:_pending[@"other"] ? @"Remove Other Game Selection" : @"Choose Other Game Folder…"
++                 action:@selector(pickOther) kind:PS4UIButtonSecondary];
++        [self addDetail:_pending[@"other"].lastPathComponent ?: _installed[@"other"] ?: ps4_ios_setup_folder(PS4SetupFolderOtherGame)];
++        [self addButton:_pending[@"otherdlc"] ? @"Remove Other Game's DLC Selection" : @"Choose Other Game's DLC Folder…"
++                 action:@selector(pickOtherDLC) kind:PS4UIButtonSecondary];
++        [self addDetail:_pending[@"otherdlc"].lastPathComponent ?: _installed[@"otherdlc"] ?: ps4_ios_setup_folder(PS4SetupFolderOtherDLC)];
++        [self addButton:(_pending[@"dlc"] || _pending[@"saves"] || _pending[@"other"] || _pending[@"otherdlc"]) ? @"Import" : @"Continue Without Extras"
 +                 action:@selector(beginImport) kind:PS4UIButtonPrimary];
 +        [self addButton:@PS4_UI_LABEL_BACK action:@selector(back) kind:PS4UIButtonSecondary];
 +        break;
@@ -33797,6 +34501,8 @@ index 0000000..cd99821
 +        [self addDetail:_installed[@"game"]];
 +        [self addDetail:_installed[@"dlc"]];
 +        [self addDetail:_installed[@"saves"]];
++        [self addDetail:_installed[@"other"]];
++        [self addDetail:_installed[@"otherdlc"]];
 +        [self addButton:@"Play" action:@selector(startTapped) kind:PS4UIButtonPrimary];
 +        break;
 +    }
@@ -33932,6 +34638,8 @@ index 0000000..cd99821
 +- (void)pickGame { [self pick:@"game"]; }
 +- (void)pickDLC { [self pick:@"dlc"]; }
 +- (void)pickSaves { [self pick:@"saves"]; }
++- (void)pickOther { [self pick:@"other"]; }
++- (void)pickOtherDLC { [self pick:@"otherdlc"]; }
 +
 +- (void)clearSelection:(NSString *)what {
 +    if ([_scoped containsObject:what]) [_pending[what] stopAccessingSecurityScopedResource];
@@ -33947,8 +34655,9 @@ index 0000000..cd99821
 +    BOOL scoped = [url startAccessingSecurityScopedResource];
 +    NSString *what = _picking;
 +    BOOL game = [what isEqualToString:@"game"];
-+    if (game) {
-+        NSString *problem = check_game_folder(url);
++    const NSInteger folder = folder_index(what);
++    if (game || folder >= 0) {
++        NSString *problem = game ? check_game_folder(url) : check_folder(folder, url);
 +        if (problem) {
 +            if (scoped) [url stopAccessingSecurityScopedResource];
 +            [self showProblem:problem];
@@ -34007,12 +34716,14 @@ index 0000000..cd99821
 +                if (![_copy containsObject:what]) [_scoped removeObject:what];
 +            }
 +        }
-+    } else if ([what isEqualToString:@"dlc"]) {
-+        problem = ps4_ios_setup_set_dlc_folder(url);
++    } else if (folder_index(what) >= 0) {
++        const NSInteger folder = folder_index(what);
++        problem = ps4_ios_setup_set_folder(folder, url);
 +        // The settings host has already read the launch paths.
-+        BOOL now = [url.path.stringByStandardizingPath isEqualToString:
-+                    [documents_path() stringByAppendingPathComponent:@"addcont"].stringByStandardizingPath];
-+        detail = now ? @"DLC imported" : @"The new DLC folder applies next launch.";
++        const char *active = getenv(kFolders[folder].env);
++        BOOL now = active && [url.path.stringByStandardizingPath isEqualToString:@(active).stringByStandardizingPath];
++        detail = [NSString stringWithFormat:now ? @"The %@ folder is ready." : @"The new %@ folder applies next launch.",
++                                            kFolders[folder].name];
 +    } else {
 +        detail = @"Saves imported";
 +    }
@@ -34026,7 +34737,8 @@ index 0000000..cd99821
 +}
 +
 +- (void)importNext {
-+    NSString *what = _pending[@"game"] ? @"game" : _pending[@"dlc"] ? @"dlc" : _pending[@"saves"] ? @"saves" : nil;
++    NSString *what = _pending[@"game"] ? @"game" : _pending[@"dlc"] ? @"dlc" : _pending[@"saves"] ? @"saves"
++                   : _pending[@"other"] ? @"other" : _pending[@"otherdlc"] ? @"otherdlc" : nil;
 +    if (!what) {
 +        [self showStep:SetupReady];
 +        return;
@@ -34036,10 +34748,11 @@ index 0000000..cd99821
 +        [self finishImport:what url:source];
 +        return;
 +    }
-+    BOOL game = [what isEqualToString:@"game"];
-+    NSString *name = game ? source.lastPathComponent : [what isEqualToString:@"dlc"] ? @"addcont" : @"saves";
++    const NSInteger folder = folder_index(what);
++    BOOL game = [what isEqualToString:@"game"] || folder == PS4SetupFolderOtherGame;
++    NSString *name = game ? source.lastPathComponent : folder >= 0 ? kFolders[folder].copy : @"saves";
 +    if (!name.length || [name isEqualToString:@"/"] || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
-+        (game && ([name.lowercaseString isEqualToString:@"saves"] || [name.lowercaseString isEqualToString:@"addcont"]))) {
++        (game && ([name.lowercaseString isEqualToString:@"saves"] || [name.lowercaseString hasPrefix:@"addcont"]))) {
 +        [self importFailed:@"Rename the game folder or choose Use in Place." folder:what];
 +        return;
 +    }

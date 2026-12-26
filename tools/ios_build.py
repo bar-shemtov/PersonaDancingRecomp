@@ -232,7 +232,8 @@ def check_bundle(app: Path, sdk: str, signed: bool) -> list[dict]:
 def game_identity(app_dir: Path) -> dict:
     """Title and icon from the game folder; hashes only are recorded, never the game files."""
     sfo, icon = game_assets.param_sfo(app_dir), game_assets.icon_file(app_dir)
-    game = {"title": game_assets.game_title(app_dir), "title_sha256": None, "icon": None, "icon_sha256": None,
+    game = {"title": game_assets.game_title(app_dir), "title_id": game_assets.psf_string(sfo, "TITLE_ID"),
+            "title_sha256": None, "icon": None, "icon_sha256": None,
             "icon_files": []}
     if sfo.is_file():
         game["title_sha256"] = hashlib.sha256(sfo.read_bytes()).hexdigest()
@@ -274,6 +275,8 @@ def make_app(output: Path, binary: Path, name: str, bundle_id: str, sdk: str, gp
     info["CFBundleIdentifier"] = bundle_id
     info["CFBundleName"] = game["title"]
     info["CFBundleDisplayName"] = game["title"]
+    # The setup screen checks chosen game folders against it (ps4_ios_setup.m).
+    info["PS4RecompTitleID"] = game["title_id"]
     if game["icon"]:
         info.update(write_app_icons(app, game["icon"], game))
     else:
