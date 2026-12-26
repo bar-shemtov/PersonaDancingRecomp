@@ -34,7 +34,9 @@ type Profile struct {
 	Optimization  string `json:"optimization"`
 	SupportedNote string `json:"supported_note"`
 	OtherGame     string `json:"other_game"` // name of the game whose songs can be added
-	dir           string
+	// Grafts: title ID of another game -> the file that says which of its functions to copy.
+	Grafts map[string]string `json:"grafts"`
+	dir    string
 }
 
 // GameInfo is a validated game folder.
@@ -299,14 +301,37 @@ type Stamp struct {
 	Jobs       int            `json:"jobs"`
 }
 
-func rebuildKey(game *GameInfo, tc *Toolchain, appVersion string) (map[string]any, error) {
+// otherGame is the other game whose own display functions this build gets (the translator's pkg/graft): the one
+// chosen in the title's config.toml. nil without one, and when its executable is not the supported one: its songs
+// then play with this game's display.
+func otherGame(game *GameInfo, resources, support string) *GameInfo {
+	data, err := os.ReadFile(filepath.Join(titleDir(support, game.TitleID), "config.toml"))
+	if err != nil {
+		return nil
+	}
+	folder := getTOMLString(string(data), "otherGame", "folder")
+	if folder == "" {
+		return nil
+	}
+	other, err := checkGame(folder, resources)
+	if err != nil || other.TitleID == game.TitleID || game.Profile.Grafts[other.TitleID] == "" {
+		return nil
+	}
+	return other
+}
+
+func rebuildKey(game, other *GameInfo, tc *Toolchain, appVersion string) (map[string]any, error) {
 	hashes, err := inputHashes(game.Dir)
 	if err != nil {
 		return nil, err
 	}
+	display := ""
+	if other != nil {
+		display = other.Image.SHA256()
+	}
 	return map[string]any{"app_version": appVersion, "builder_version": Version, "toolchain_id": tc.ID,
 		"profile": game.TitleID, "prepared_elf_sha256": game.Profile.ELFSHA256,
-		"optimization": game.Profile.Optimization, "inputs": hashes}, nil
+		"optimization": game.Profile.Optimization, "inputs": hashes, "other_game": display}, nil
 }
 
 func titleDir(support, titleID string) string { return filepath.Join(support, titleID) }
@@ -336,7 +361,7 @@ func status(gameDir, resources, support, appVersion string) int {
 	if err != nil {
 		return failWith(err, "check", "")
 	}
-	key, err := rebuildKey(game, tc, appVersion)
+	key, err := rebuildKey(game, otherGame(game, resources, support), tc, appVersion)
 	if err != nil {
 		return failWith(err, "check", "")
 	}
@@ -368,6 +393,9 @@ func staleReason(old, now map[string]any) string {
 		if fmt.Sprint(old[field]) != fmt.Sprint(now[field]) {
 			return "The app was updated; the game is built again."
 		}
+	}
+	if fmt.Sprint(old["other_game"]) != fmt.Sprint(now["other_game"]) {
+		return "The other game was added or changed; the game is built again."
 	}
 	return "The game files changed; the game is built again."
 }
@@ -444,6 +472,25 @@ func checkDLC(dir string) error {
 func tomlString(value string) string {
 	value = strings.ReplaceAll(value, `\`, `\\`)
 	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
+}
+
+// getTOMLString reads `key = "..."` in [section]; "" when it is missing.
+func getTOMLString(text, section, key string) string {
+	in := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			in = line == "["+section+"]"
+			continue
+		}
+		name, value, found := strings.Cut(line, "=")
+		value = strings.TrimSpace(value)
+		if !in || !found || strings.TrimSpace(name) != key || len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+			continue
+		}
+		return strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(value[1 : len(value)-1])
+	}
+	return ""
 }
 
 // setTOMLString sets `key = "..."` in [section], adding the key or the section when missing.

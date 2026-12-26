@@ -30,7 +30,7 @@ import tempfile
 
 import bootstrap
 import linux_runtime
-from full_boot_build import intake, prepare_game
+from full_boot_build import intake, prepare_game, prepare_other_game
 from linux_preflight import c_compiler
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,8 +99,8 @@ def build_translator(work):
     version = subprocess.check_output(["go", "version"], env=env, cwd=work, text=True).strip()
     print(f"{version}, PS4Recomp {pin}, overlay SHA256 {digest(bootstrap.OVERLAY)}", flush=True)
     shutil.copyfile(ROOT / "tests/runtime/jump_bounds_test.go", work / "pkg/disasm/boot_bounds_test.go")
-    for args in (["vet", "-mod=vendor", "./pkg/disasm", "./pkg/lifter", "./pkg/cli", "./pkg/emitter"],
-                 ["test", "-mod=vendor", "./pkg/cli", "./pkg/emitter"],
+    for args in (["vet", "-mod=vendor", "./pkg/disasm", "./pkg/lifter", "./pkg/cli", "./pkg/emitter", "./pkg/graft"],
+                 ["test", "-mod=vendor", "./pkg/cli", "./pkg/emitter", "./pkg/graft"],
                  ["test", "-mod=vendor", "./pkg/disasm", "-run",
                   "Test(CopiedIndexBeforeGuard|ChangedSourceDoesNotBound|PartialByteCopy|CopiedTableBaseBeforeLoad)"],
                  ["build", "-mod=vendor", "-o", "ps4-recomp", "./cmd/ps4-recomp"]):
@@ -115,7 +115,17 @@ def assemble(work, compiler, fixture):
     return guest
 
 
-def build_cpu(work, compiler, guest, profile=None, game=None, opt="2", jobs=4):
+def other_display(folder, destination, hooks):
+    """What the launcher passes as --other-game may be a version without a profile: its songs play with this
+    game's display then, and the build goes on."""
+    try:
+        return prepare_other_game(folder, destination, hooks)
+    except (OSError, ValueError) as error:
+        print(f"The other game's own display is left out: {error}", flush=True)
+        return []
+
+
+def build_cpu(work, compiler, guest, profile=None, game=None, opt="2", jobs=4, other=()):
     out = work / "translated"
     command = ["./ps4-recomp", "-compile=false", "-linux-cpu", str(ROOT / "runtime/linux"),
                "-opt", opt, "-out", str(out), "-elf", str(guest)]
@@ -123,7 +133,7 @@ def build_cpu(work, compiler, guest, profile=None, game=None, opt="2", jobs=4):
         # A game build links the host side of every hook; other builds only verify the sites.
         command.extend(["-hooks" if game else "-check-hooks", str(profile)])
     if game:
-        command.extend(["-app-dir", str(game)])
+        command.extend(["-app-dir", str(game), *other])
     stage("translate", "Translating the game code")
     print(shlex.join(command), flush=True)
     subprocess.run(command, cwd=work, check=True)
@@ -147,6 +157,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--game", type=Path)
     source.add_argument("--smoke", action="store_true")
+    parser.add_argument("--other-game", type=Path, help="folder of the other game, for the display of its songs and events")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check", action="store_true", help="only validate the --game folder")
     parser.add_argument("--opt", choices=("0", "1", "2", "3", "s"), default="2")
@@ -177,11 +188,13 @@ def main():
         parser.error("keep the output outside the game folder")
     try:
         work.mkdir(parents=True, exist_ok=False)
-        profile = None
+        profile, other = None, []
         if game:
             stage("prepare", "Preparing the executable")
             guest, prepared = prepare_game(game, work / "input")
             profile = Path(prepared["hooks"])
+            if args.other_game:
+                other = other_display(args.other_game.resolve(), work / "input/other", profile)
         else:
             guest = assemble(work, compiler, "start_guest")
         stage("translator", "Building the translator")
@@ -189,7 +202,7 @@ def main():
         record.update(elf_sha256=digest(guest), profile_sha256=digest(profile) if profile else None,
                       compiler=compiler, opt=args.opt, target="linux-amd64-cpu")
         (work / "build.json").write_text(json.dumps(record, indent=2) + "\n")
-        out = build_cpu(work, compiler, guest, profile, game, args.opt, args.jobs)
+        out = build_cpu(work, compiler, guest, profile, game, args.opt, args.jobs, other)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Linux CPU build failed: {error}\n")
     print(f"Built {out / 'ps4_app'}")

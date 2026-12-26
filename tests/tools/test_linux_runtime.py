@@ -40,6 +40,8 @@ class KitConfigureTest(unittest.TestCase):
         (self.root / "runtime/gpu/ps4gpu").mkdir(parents=True)
         self.out = Path(temporary.name) / "translated"
         (self.out / "runtime/linux").mkdir(parents=True)
+        (self.out / "runtime/games/p3d").mkdir(parents=True)
+        (self.out / "runtime/games/p3d/new_file.c").write_text("")
 
     def configure(self):
         with mock.patch.object(linux_runtime, "ROOT", self.root):
@@ -57,6 +59,8 @@ class KitConfigureTest(unittest.TestCase):
         self.assertNotIn("-lstdc++", graph)
         self.assertNotIn("/usr/include", graph)
         self.assertIn("-Ikit/include", graph)
+        self.assertIn("build runtime/games/p3d/new_file.c.o: cc runtime/games/p3d/new_file.c", graph)
+        self.assertIn(" runtime/games/p3d/new_file.c.o ", graph)
         self.assertIn("build libatrac9/C/src/decoder.c.o: cc libatrac9/C/src/decoder.c", graph)
 
     def test_shared_libraries_travel_with_the_game(self):

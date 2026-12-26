@@ -127,6 +127,7 @@ def translate(output: Path, opt: str, hooks: Path, environment: dict,
     execute(["go", "test", "-mod=vendor", "./pkg/disasm", "-run",
              "Test(CopiedIndexBeforeGuard|ChangedSourceDoesNotBound|PartialByteCopy|CopiedTableBaseBeforeLoad)", "-count=1"],
             SOURCE, output / "go-tests.log", environment)
+    execute(["go", "test", "-mod=vendor", "./pkg/graft", "-count=1"], SOURCE, output / "go-graft-tests.log", environment)
     execute(["go", "vet", "-mod=vendor", "./pkg/disasm", "./pkg/lifter", "./pkg/graft", "./pkg/cli"],
             SOURCE, output / "go-vet.log", environment)
     execute(["go", "build", "-mod=vendor", "-o", str(TRANSLATOR), "./cmd/ps4-recomp"],

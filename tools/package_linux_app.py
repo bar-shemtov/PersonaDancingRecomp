@@ -381,7 +381,7 @@ def assemble(translator_record: dict) -> dict:
         shutil.copy2(name, copy)
     copy_tree(ROOT / "runtime/linux", APP / "runtime/linux")
     (APP / "runtime/boot").mkdir(parents=True, exist_ok=True)
-    for path in (*sorted((ROOT / "runtime/boot").glob("*-hooks.json")), ROOT / "runtime/boot/p3d-boot.patch"):
+    for path in (*sorted((ROOT / "runtime/boot").glob("*.json")), ROOT / "runtime/boot/p3d-boot.patch"):
         shutil.copy2(path, APP / "runtime/boot" / path.name)
     copy_tree(ROOT / "runtime/gpu/ps4gpu", APP / "runtime/gpu/ps4gpu", "*.h")
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
