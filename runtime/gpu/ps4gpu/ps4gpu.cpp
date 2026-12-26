@@ -151,7 +151,7 @@ u64 NowNs() {
 // second as per-frame averages from the flip path. Off by default; wrapping does not alter calls.
 namespace Stats {
 using Ps4GpuStats::Add;
-thread_local bool t_in_render = false;
+thread_local VkCommandBuffer t_in_render = VK_NULL_HANDLE; // the one with a render pass open
 PFN_vkCmdBeginRendering o_begin_rendering;
 PFN_vkCmdEndRendering o_end_rendering;
 PFN_vkCmdPipelineBarrier2 o_barrier2;
@@ -179,8 +179,8 @@ constexpr VkAccessFlags2 kReadAccess =
     VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_MEMORY_READ_BIT |
     VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT;
 
-void NoteBarrier(VkAccessFlags2 dst) {
-    if (!t_in_render) {
+void NoteBarrier(VkCommandBuffer cb, VkAccessFlags2 dst) {
+    if (!t_in_render || cb != t_in_render) {
         Add(Ps4GpuStats::VkBarrierOutside);
         return;
     }
@@ -192,12 +192,12 @@ void NoteBarrier(VkAccessFlags2 dst) {
 
 VKAPI_ATTR void VKAPI_CALL BeginRendering(VkCommandBuffer cb, const VkRenderingInfo* info) {
     Add(Ps4GpuStats::VkBeginRendering);
-    t_in_render = true;
+    t_in_render = cb;
     o_begin_rendering(cb, info);
 }
 VKAPI_ATTR void VKAPI_CALL EndRendering(VkCommandBuffer cb) {
     Add(Ps4GpuStats::VkEndRendering);
-    t_in_render = false;
+    t_in_render = VK_NULL_HANDLE;
     o_end_rendering(cb);
 }
 VKAPI_ATTR void VKAPI_CALL Barrier2(VkCommandBuffer cb, const VkDependencyInfo* dep) {
@@ -211,7 +211,7 @@ VKAPI_ATTR void VKAPI_CALL Barrier2(VkCommandBuffer cb, const VkDependencyInfo* 
     for (u32 i = 0; i < dep->imageMemoryBarrierCount; ++i) {
         dst |= dep->pImageMemoryBarriers[i].dstAccessMask;
     }
-    NoteBarrier(dst);
+    NoteBarrier(cb, dst);
     o_barrier2(cb, dep);
 }
 VKAPI_ATTR void VKAPI_CALL Barrier(VkCommandBuffer cb, VkPipelineStageFlags src_stage,
@@ -229,7 +229,7 @@ VKAPI_ATTR void VKAPI_CALL Barrier(VkCommandBuffer cb, VkPipelineStageFlags src_
     for (u32 i = 0; i < ni; ++i) {
         dst |= im[i].dstAccessMask;
     }
-    NoteBarrier(dst);
+    NoteBarrier(cb, dst);
     o_barrier(cb, src_stage, dst_stage, flags, nm, m, nb, b, ni, im);
 }
 VKAPI_ATTR void VKAPI_CALL Draw(VkCommandBuffer cb, uint32_t a, uint32_t b, uint32_t c,

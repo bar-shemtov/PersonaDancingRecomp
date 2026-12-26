@@ -17,6 +17,206 @@ index 874b6a4..07a801c 100644
  #elif defined(__FreeBSD__) && defined(ARCH_X86_64)
      return ((ucontext_t*)ctx)->uc_mcontext.mc_err & 0x10;
  #elif defined(ARCH_X86_64)
+diff --git a/src/shader_recompiler/backend/spirv/emit_spirv.cpp b/src/shader_recompiler/backend/spirv/emit_spirv.cpp
+index 12bf8de..8db43b3 100644
+--- a/src/shader_recompiler/backend/spirv/emit_spirv.cpp
++++ b/src/shader_recompiler/backend/spirv/emit_spirv.cpp
+@@ -227,6 +227,107 @@ Id DefineMain(EmitContext& ctx, const IR::Program& program) {
+     return main;
+ }
+ 
++// ps4gpu: entry point of a rectangle-list vertex shader drawn as a triangle list, six vertices a
++// rectangle. It runs the guest shader for the three guest vertices and derives the corners as the
++// tessellation control shader of emit_spirv_quad_rect.cpp does: corner 0 is the vertex at the
++// right angle, 1 and 2 follow it in guest order, 3 is the opposite one.
++Id DefineRectListMain(EmitContext& ctx, Id guest_main) {
++    struct Output {
++        Id var;
++        Id type;
++        u32 num_components;
++        std::array<Id, 3> values;
++    };
++    boost::container::small_vector<Output, 8> outputs;
++    outputs.push_back({ctx.output_position, ctx.F32[4], 4, {}});
++    for (const auto& param : ctx.output_params) {
++        if (Sirit::ValidId(param.id)) {
++            outputs.push_back({param.id, ctx.F32[param.num_components], param.num_components, {}});
++        }
++    }
++
++    const Id u32_type{ctx.U32[1]};
++    const Id f32_type{ctx.F32[1]};
++    const Id bool_type{ctx.U1[1]};
++    const auto constant = [&](u32 value) { return ctx.ConstU32(value); };
++    const Id main{ctx.OpFunction(ctx.void_id, spv::FunctionControlMask::MaskNone,
++                                 ctx.TypeFunction(ctx.void_id))};
++    ctx.AddLabel(ctx.OpLabel());
++    const Id base{ctx.OpLoad(u32_type, ctx.base_vertex)};
++    const Id number{ctx.OpISub(u32_type, ctx.OpLoad(u32_type, ctx.rect_vertex_index), base)};
++    const Id rect{ctx.OpUDiv(u32_type, number, constant(6))};
++    const Id first{ctx.OpIAdd(u32_type, base, ctx.OpIMul(u32_type, rect, constant(3)))};
++    for (u32 i = 0; i < 3; ++i) {
++        ctx.OpStore(ctx.vertex_index, ctx.OpIAdd(u32_type, first, constant(i)));
++        ctx.OpFunctionCall(ctx.void_id, guest_main);
++        for (auto& output : outputs) {
++            output.values[i] = ctx.OpLoad(output.type, output.var);
++        }
++    }
++
++    std::array<std::array<Id, 2>, 3> equal; // vertex i and the next one share x, y
++    for (u32 i = 0; i < 3; ++i) {
++        for (u32 axis = 0; axis < 2; ++axis) {
++            const auto& pos{outputs[0].values};
++            equal[i][axis] = ctx.OpFOrdEqual(
++                bool_type, ctx.OpCompositeExtract(f32_type, pos[i], axis),
++                ctx.OpCompositeExtract(f32_type, pos[(i + 1) % 3], axis));
++        }
++    }
++    std::array<Id, 3> is_corner;
++    std::array<Id, 3> weight;
++    for (u32 i = 0; i < 3; ++i) {
++        const auto& next{equal[i]};
++        const auto& previous{equal[(i + 2) % 3]};
++        is_corner[i] = ctx.OpLogicalOr(bool_type,
++                                       ctx.OpLogicalAnd(bool_type, next[0], previous[1]),
++                                       ctx.OpLogicalAnd(bool_type, next[1], previous[0]));
++        weight[i] = ctx.OpSelect(f32_type, is_corner[i], ctx.ConstF32(-1.f), ctx.ConstF32(1.f));
++    }
++    const Id corner_vertex{
++        ctx.OpSelect(u32_type, is_corner[1], constant(1),
++                     ctx.OpSelect(u32_type, is_corner[2], constant(2), constant(0)))};
++
++    // Corners of the two triangles: 0 1 2, 2 1 3.
++    const Id triangle_vertex{ctx.OpUMod(u32_type, number, constant(6))};
++    Id corner{constant(3)};
++    static constexpr std::array<u32, 5> Corners{0, 1, 2, 2, 1};
++    for (u32 i = 0; i < Corners.size(); ++i) {
++        corner = ctx.OpSelect(u32_type, ctx.OpIEqual(bool_type, triangle_vertex, constant(i)),
++                              constant(Corners[i]), corner);
++    }
++    const Id is_opposite{ctx.OpIEqual(bool_type, corner, constant(3))};
++    const Id vertex{
++        ctx.OpUMod(u32_type, ctx.OpIAdd(u32_type, corner_vertex, corner), constant(3))};
++    const Id is_first{ctx.OpIEqual(bool_type, vertex, constant(0))};
++    const Id is_second{ctx.OpIEqual(bool_type, vertex, constant(1))};
++    for (const auto& output : outputs) {
++        std::array<Id, 4> components;
++        for (u32 c = 0; c < output.num_components; ++c) {
++            std::array<Id, 3> v;
++            for (u32 i = 0; i < 3; ++i) {
++                v[i] = output.num_components == 1
++                           ? output.values[i]
++                           : ctx.OpCompositeExtract(f32_type, output.values[i], c);
++            }
++            const auto term = [&](u32 i) { return ctx.OpFMul(f32_type, v[i], weight[i]); };
++            const Id opposite{ctx.OpFAdd(f32_type, term(0),
++                                         ctx.OpFAdd(f32_type, term(1), term(2)))};
++            const Id given{ctx.OpSelect(f32_type, is_first, v[0],
++                                        ctx.OpSelect(f32_type, is_second, v[1], v[2]))};
++            components[c] = ctx.OpSelect(f32_type, is_opposite, opposite, given);
++        }
++        ctx.OpStore(output.var,
++                    output.num_components == 1
++                        ? components[0]
++                        : ctx.OpCompositeConstruct(
++                              output.type, std::span(components.data(), output.num_components)));
++    }
++    ctx.OpReturn();
++    ctx.OpFunctionEnd();
++    return main;
++}
++
+ spv::ExecutionMode ExecutionMode(AmdGpu::TessellationType primitive) {
+     switch (primitive) {
+     case AmdGpu::TessellationType::Isoline:
+@@ -662,10 +763,26 @@ void PatchPhiNodes(const IR::Program& program, EmitContext& ctx) {
+ }
+ } // Anonymous namespace
+ 
++bool EmitsRectAsList(const Info& info, const RuntimeInfo& runtime_info) {
++    using IR::Attribute;
++    return info.sw_stage == SwStage::Vertex && info.hw_stage == HwStage::Vertex &&
++           runtime_info.sw.vs.rect_as_list && !info.has_fetch_shader && !info.uses_dma &&
++           !info.stores.GetAny(Attribute::ClipDistance) &&
++           !info.stores.GetAny(Attribute::CullDistance) &&
++           !info.stores.GetAny(Attribute::PointSize) &&
++           !info.stores.GetAny(Attribute::RenderTargetIndex) &&
++           !info.stores.GetAny(Attribute::ViewportIndex) &&
++           std::ranges::none_of(info.buffers, [](const auto& b) { return b.is_written; }) &&
++           std::ranges::none_of(info.images, [](const auto& i) { return i.is_written; });
++}
++
+ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info,
+                            const IR::Program& program, Bindings& binding) {
+     EmitContext ctx{profile, runtime_info, program.info, binding};
+-    const Id main{DefineMain(ctx, program)};
++    Id main{DefineMain(ctx, program)};
++    if (EmitsRectAsList(program.info, runtime_info)) {
++        main = DefineRectListMain(ctx, main);
++    }
+     DefineEntryPoint(program.info, runtime_info, ctx, main);
+     SetupCapabilities(program.info, profile, runtime_info, ctx);
+     SetupFloatMode(ctx, profile, runtime_info, main);
+diff --git a/src/shader_recompiler/backend/spirv/emit_spirv.h b/src/shader_recompiler/backend/spirv/emit_spirv.h
+index 5b8da44..ca175c4 100644
+--- a/src/shader_recompiler/backend/spirv/emit_spirv.h
++++ b/src/shader_recompiler/backend/spirv/emit_spirv.h
+@@ -10,6 +10,11 @@
+ 
+ namespace Shader::Backend::SPIRV {
+ 
++/// ps4gpu: whether EmitSPIRV gives this rectangle-list vertex shader an entry point that draws each
++/// rectangle as two triangles (runtime_info.sw.vs.rect_as_list), without tessellation. Shaders with
++/// vertex inputs, or outputs other than the position and parameters, keep the tessellation path.
++[[nodiscard]] bool EmitsRectAsList(const Info& info, const RuntimeInfo& runtime_info);
++
+ [[nodiscard]] std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_info,
+                                          const IR::Program& program, Bindings& binding);
+ 
+diff --git a/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp b/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+index ececaf8..2d6594c 100644
+--- a/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp
++++ b/src/shader_recompiler/backend/spirv/spirv_emit_context.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "common/assert.h"
+ #include "common/div_ceil.h"
++#include "shader_recompiler/backend/spirv/emit_spirv.h"
+ #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+ #include "shader_recompiler/frontend/fetch_shader.h"
+ #include "shader_recompiler/ir/attribute.h"
+@@ -324,9 +325,17 @@ void EmitContext::DefineInputs() {
+     }
+     switch (sw_stage) {
+     case SwStage::Vertex: {
+-        vertex_index = DefineVariable(U32[1], spv::BuiltIn::VertexIndex, spv::StorageClass::Input);
++        if (EmitsRectAsList(info, runtime_info)) {
++            // ps4gpu: the wrapper of DefineRectListMain sets the guest vertex number.
++            vertex_index = DefineVariable(U32[1], std::nullopt, spv::StorageClass::Private);
++            rect_vertex_index =
++                DefineVariable(U32[1], spv::BuiltIn::VertexIndex, spv::StorageClass::Input);
++        } else {
++            vertex_index =
++                DefineVariable(U32[1], spv::BuiltIn::VertexIndex, spv::StorageClass::Input);
++        }
+         instance_id = DefineVariable(U32[1], spv::BuiltIn::InstanceIndex, spv::StorageClass::Input);
+-        if (info.loads.Get(IR::Attribute::BaseVertex)) {
++        if (info.loads.Get(IR::Attribute::BaseVertex) || Sirit::ValidId(rect_vertex_index)) {
+             base_vertex =
+                 DefineVariable(U32[1], spv::BuiltIn::BaseVertex, spv::StorageClass::Input);
+         }
+diff --git a/src/shader_recompiler/backend/spirv/spirv_emit_context.h b/src/shader_recompiler/backend/spirv/spirv_emit_context.h
+index ef2589f..62b073b 100644
+--- a/src/shader_recompiler/backend/spirv/spirv_emit_context.h
++++ b/src/shader_recompiler/backend/spirv/spirv_emit_context.h
+@@ -251,6 +251,7 @@ public:
+     Id output_viewport_index{};
+     Id primitive_id{};
+     Id vertex_index{};
++    Id rect_vertex_index{}; // ps4gpu: VertexIndex of a rectangle drawn as two triangles
+     Id instance_id{};
+     Id push_data_block{};
+     Id base_vertex{};
 diff --git a/src/shader_recompiler/frontend/fetch_shader.cpp b/src/shader_recompiler/frontend/fetch_shader.cpp
 index c48e91c..8527119 100644
 --- a/src/shader_recompiler/frontend/fetch_shader.cpp
@@ -1187,6 +1387,18 @@ index 0dce9a0..e3ac385 100644
      }
  };
  
+diff --git a/src/shader_recompiler/runtime_info.h b/src/shader_recompiler/runtime_info.h
+index cad1d79..db80101 100644
+--- a/src/shader_recompiler/runtime_info.h
++++ b/src/shader_recompiler/runtime_info.h
+@@ -74,6 +74,7 @@ struct SwVertexRuntimeInfo {
+     u16 vertex_sgpr_offset{};
+     u16 instance_sgpr_offset{};
+     bool tess_emulated_primitive{};
++    bool rect_as_list{}; // ps4gpu: see SPIRV::EmitsRectAsList
+ 
+     bool operator==(const SwVertexRuntimeInfo& other) const noexcept = default;
+ };
 diff --git a/src/video_core/amdgpu/liverpool.cpp b/src/video_core/amdgpu/liverpool.cpp
 index 27b99a7..55154a0 100644
 --- a/src/video_core/amdgpu/liverpool.cpp
@@ -1702,7 +1914,7 @@ index b3acd6e..db63224 100644
      const std::size_t num_physical_devices = static_cast<u16>(physical_devices.size());
      ASSERT_MSG(num_physical_devices > 0, "No physical devices found");
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index 8c63126..50ca014 100644
+index 8c63126..38b2cde 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 @@ -3,6 +3,7 @@
@@ -1713,14 +1925,25 @@ index 8c63126..50ca014 100644
  #include "common/hash.h"
  #include "common/io_file.h"
  #include "common/path_util.h"
-@@ -407,7 +408,9 @@ bool PipelineCache::RefreshGraphicsKey() {
+@@ -246,8 +247,9 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
+         info.sw.vs.vertex_sgpr_offset = draw_indirect_params.vertex_sgpr_offset;
+         info.sw.vs.instance_sgpr_offset = draw_indirect_params.instance_sgpr_offset;
+         info.sw.vs.tess_emulated_primitive =
+-            regs.primitive_type == AmdGpu::PrimitiveType::RectList ||
+-            regs.primitive_type == AmdGpu::PrimitiveType::QuadList;
++            !draw_as_list && (regs.primitive_type == AmdGpu::PrimitiveType::RectList ||
++                              regs.primitive_type == AmdGpu::PrimitiveType::QuadList);
++        info.sw.vs.rect_as_list = rect_as_list;
+         break;
+     case SwStage::TessellationControl: {
+         info.sw.tcs.num_input_control_points = regs.ls_hs_config.hs_input_control_points;
+@@ -407,7 +409,8 @@ bool PipelineCache::RefreshGraphicsKey() {
      key.depth_clip_enable = regs.clipper_control.ZclipEnable();
      key.clip_space = regs.clipper_control.clip_space;
      key.provoking_vtx_last = regs.polygon_control.provoking_vtx_last;
 -    key.prim_type = regs.primitive_type;
-+    key.prim_type = fan_as_list && regs.primitive_type == AmdGpu::PrimitiveType::TriangleFan
-+                        ? AmdGpu::PrimitiveType::TriangleList
-+                        : regs.primitive_type; // ps4gpu: fan rewritten as a list
++    key.prim_type = draw_as_list ? AmdGpu::PrimitiveType::TriangleList
++                                 : regs.primitive_type; // ps4gpu: rewritten as a list
      key.polygon_mode = regs.polygon_control.PolyMode();
      key.patch_control_points =
          regs.stage_enable.hs_en ? regs.ls_hs_config.hs_input_control_points : 0;
@@ -1733,28 +1956,48 @@ index 8c63126..50ca014 100644
              key.stage_hashes[stage_out_idx] = 0;
              infos[stage_out_idx] = nullptr;
              return false;
+@@ -586,7 +589,11 @@ bool PipelineCache::RefreshGraphicsStages() {
+         }
+         break;
+     case AmdGpu::ShaderStageEnable::VgtStages::Vs:
+-        bind_stage(HwStage::Vertex, SwStage::Vertex);
++        if (bind_stage(HwStage::Vertex, SwStage::Vertex) &&
++            Shader::Backend::SPIRV::EmitsRectAsList(*infos[u32(SwStage::Vertex)],
++                                                    runtime_infos[u32(SwStage::Vertex)])) {
++            key.prim_type = AmdGpu::PrimitiveType::TriangleList;
++        }
+         break;
+     default:
+         LOG_WARNING(Render_Vulkan, "unimplemented shader stage {}", (u32)regs.stage_enable.raw);
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.h b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
-index edd9737..9553789 100644
+index edd9737..17e8528 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
-@@ -84,6 +84,12 @@ public:
+@@ -84,6 +84,18 @@ public:
  
      const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {});
  
-+    // ps4gpu: build the next graphics key with a triangle-list topology for a triangle-fan draw
-+    // whose indices the rasterizer rewrites (Rasterizer::IndexRewrite::FanToList).
-+    void SetFanAsList(bool enable) {
-+        fan_as_list = enable;
++    // ps4gpu: build the next graphics key with a triangle-list topology for a fan or quad draw
++    // whose indices the rasterizer rewrites (Rasterizer::IndexRewrite::FanToList, QuadToList).
++    void SetDrawAsList(bool enable) {
++        draw_as_list = enable;
++    }
++
++    // ps4gpu: draw the next rectangle list as triangles if its vertex shader allows it
++    // (SPIRV::EmitsRectAsList); the pipeline's key then has the triangle-list topology.
++    void SetRectAsList(bool enable) {
++        rect_as_list = enable;
 +    }
 +
      const ComputePipeline* GetComputePipeline();
  
      using Result = std::tuple<const Shader::Info*, vk::ShaderModule, u64>;
-@@ -128,6 +134,7 @@ private:
+@@ -128,6 +140,8 @@ private:
      Shader::Profile profile{};
      Shader::Pools pools;
      DrawIndirectParams draw_indirect_params{};
-+    bool fan_as_list{};
++    bool draw_as_list{};
++    bool rect_as_list{};
      tsl::robin_map<size_t, std::unique_ptr<Program>> program_cache;
      tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
      tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
@@ -1905,7 +2148,7 @@ index b8f5f9f..e9d1b2b 100644
  concept VulkanHandleType = vk::isVulkanHandleType<T>::value;
  
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 133e45f..b0dc2c0 100644
+index 133e45f..ed3c693 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -1,6 +1,7 @@
@@ -1968,19 +2211,30 @@ index 133e45f..b0dc2c0 100644
  Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime& runtime_,
                         AmdGpu::Liverpool* liverpool_)
      : instance{instance_}, scheduler{scheduler_}, runtime{runtime_}, page_manager{this},
-@@ -191,7 +237,11 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+@@ -50,6 +96,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
+     scheduler.SetSubmitCallback([this](Vulkan::SubmitInfo& info) {
+         runtime.FlushBarriers();
+         buffer_cache.SubmitPendingArenaBinds(info);
++        runtime.FinishEarly();
+     });
+ }
+ 
+@@ -191,7 +238,14 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
      }
  
      const auto& regs = liverpool->regs;
 +    // ps4gpu: see IndexRewrite (vk_rasterizer.h).
 +    const IndexRewrite index_rewrite = GetIndexRewrite(is_indexed, index_offset);
-+    pipeline_cache.SetFanAsList(index_rewrite == IndexRewrite::FanToList);
++    pipeline_cache.SetDrawAsList(index_rewrite == IndexRewrite::FanToList ||
++                                 index_rewrite == IndexRewrite::QuadToList);
++    pipeline_cache.SetRectAsList(index_rewrite == IndexRewrite::RectToList);
      const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline();
-+    pipeline_cache.SetFanAsList(false);
++    pipeline_cache.SetDrawAsList(false);
++    pipeline_cache.SetRectAsList(false);
      if (!pipeline) {
          return;
      }
-@@ -203,7 +253,13 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+@@ -203,7 +257,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
      const auto state = BeginRendering(pipeline);
  
      BindVertexBuffers(pipeline);
@@ -1988,14 +2242,18 @@ index 133e45f..b0dc2c0 100644
 +    u32 num_indices = regs.num_indices;
 +    bool draw_indexed = is_indexed;
 +    index_rewrite_active = index_rewrite != IndexRewrite::None;
-+    if (index_rewrite_active) {
++    if (index_rewrite == IndexRewrite::RectToList) {
++        if (pipeline->GetGraphicsKey().prim_type == AmdGpu::PrimitiveType::TriangleList) {
++            num_indices = u32(RewrittenIndexCount(index_rewrite, num_indices));
++        }
++    } else if (index_rewrite_active) {
 +        num_indices = BindRewrittenIndexBuffer(index_rewrite, is_indexed, index_offset);
 +        draw_indexed = true;
 +    } else if (is_indexed) {
          BindIndexBuffer(index_offset);
      }
  
-@@ -213,6 +269,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+@@ -213,6 +277,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
  
      pipeline->BindResources(set_writes, push_data);
      UpdateDynamicState(pipeline, is_indexed);
@@ -2003,7 +2261,7 @@ index 133e45f..b0dc2c0 100644
      scheduler.BeginRendering(state);
  
      const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
-@@ -222,14 +279,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+@@ -222,14 +287,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
      const auto cmdbuf = scheduler.CommandBuffer();
      cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
  
@@ -2015,7 +2273,8 @@ index 133e45f..b0dc2c0 100644
 +        cmdbuf.drawIndexed(num_indices, regs.num_instances.NumInstances(), 0,
                             s32(vertex_offset), instance_offset);
      } else {
-         cmdbuf.draw(regs.num_indices, regs.num_instances.NumInstances(), vertex_offset,
+-        cmdbuf.draw(regs.num_indices, regs.num_instances.NumInstances(), vertex_offset,
++        cmdbuf.draw(num_indices, regs.num_instances.NumInstances(), vertex_offset,
                      instance_offset);
      }
      DebugState.IncDrawCall();
@@ -2023,7 +2282,7 @@ index 133e45f..b0dc2c0 100644
  
      ResetBindings(false);
  }
-@@ -290,6 +350,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
+@@ -290,6 +358,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
      const auto cmdbuf = scheduler.CommandBuffer();
      cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
  
@@ -2031,12 +2290,68 @@ index 133e45f..b0dc2c0 100644
      if (is_indexed) {
          ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
  
-@@ -583,6 +644,163 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
+@@ -335,6 +404,16 @@ void Rasterizer::DispatchDirect() {
+         return;
+     }
+ 
++    const bool early = CanDispatchEarly(cs);
++    if (early) {
++        runtime.BeginEarly();
++        // The hazards found while binding were those of the primary command buffer.
++        needs_barrier = std::ranges::any_of(bound_buffers, [&](const auto& bound) {
++            const bool is_written{bound.src_access & vk::AccessFlagBits2::eShaderWrite};
++            return runtime.IsBufferAccessed(bound.buffer, bound.offset, bound.size, is_written);
++        });
++    }
++
+     if (needs_barrier) {
+         runtime.FlushBarriers();
+     }
+@@ -348,6 +427,17 @@ void Rasterizer::DispatchDirect() {
+     DebugState.IncDispatch();
+ 
+     ResetBindings(true);
++    if (early) {
++        runtime.EndEarly();
++    }
++}
++
++bool Rasterizer::CanDispatchEarly(const Shader::Info& cs) const {
++    return cs.images.empty() && !cs.uses_dma &&
++           std::ranges::all_of(bound_buffers, [&](const auto& bound) {
++               const bool is_written{bound.src_access & vk::AccessFlagBits2::eShaderWrite};
++               return runtime.CanAccessEarly(bound.buffer, bound.offset, bound.size, is_written);
++           });
+ }
+ 
+ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
+@@ -434,6 +524,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+     }
+ 
+     if (uses_dma) {
++        runtime.NoteUntrackedAccess();
+         buffer_cache.SynchronizeDmaBuffers();
+     }
+ 
+@@ -583,6 +674,188 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
      }
  }
  
 +// ps4gpu: see IndexRewrite in vk_rasterizer.h.
 +static constexpr u64 MaxIndexRewriteBytes = u64{4} << 20;
++
++u64 Rasterizer::RewrittenIndexCount(IndexRewrite rewrite, u64 count) {
++    switch (rewrite) {
++    case IndexRewrite::FanToList:
++        return count < 3 ? 0 : 3 * (count - 2);
++    case IndexRewrite::QuadToList:
++        return count / 4 * 6;
++    case IndexRewrite::RectToList:
++        return count / 3 * 6;
++    default:
++        return count;
++    }
++}
 +
 +Rasterizer::IndexRewrite Rasterizer::GetIndexRewrite(bool is_indexed, u32 index_offset) {
 +    // PS4GPU_NO_INDEX_REWRITE=1 keeps the driver path (A/B checks).
@@ -2061,14 +2376,18 @@ index 133e45f..b0dc2c0 100644
 +    IndexRewrite rewrite = IndexRewrite::None;
 +    if (is_fan) {
 +        rewrite = IndexRewrite::FanToList;
++    } else if (type == AmdGpu::PrimitiveType::QuadList && !(is_indexed && restart) &&
++               regs.polygon_control.provoking_vtx_last == AmdGpu::ProvokingVtxLast::First) {
++        rewrite = IndexRewrite::QuadToList;
++    } else if (type == AmdGpu::PrimitiveType::RectList && !is_indexed) {
++        return IndexRewrite::RectToList;
 +    } else if (is_strip && is_indexed && is_index16 && !restart) {
 +        rewrite = IndexRewrite::Widen16;
 +    } else {
 +        return IndexRewrite::None;
 +    }
 +    const u64 count = regs.num_indices;
-+    const u64 out_count = rewrite == IndexRewrite::FanToList ? (count < 3 ? 0 : 3 * (count - 2))
-+                                                             : count;
++    const u64 out_count = RewrittenIndexCount(rewrite, count);
 +    if (out_count * sizeof(u32) > MaxIndexRewriteBytes) {
 +        return IndexRewrite::None;
 +    }
@@ -2129,8 +2448,7 @@ index 133e45f..b0dc2c0 100644
 +    const u32 restart_index =
 +        is_index16 ? (regs.primitive_restart_index & 0xFFFFu) : regs.primitive_restart_index;
 +
-+    const u64 max_out = rewrite == IndexRewrite::FanToList ? (count < 3 ? 0 : 3 * u64(count - 2))
-+                                                            : count;
++    const u64 max_out = RewrittenIndexCount(rewrite, count);
 +    const u64 map_bytes = std::max<u64>(max_out, 1) * sizeof(u32);
 +    auto& stream = buffer_cache.GetStreamBuffer();
 +    const auto [data, offset] = stream.Map(map_bytes, sizeof(u32));
@@ -2140,6 +2458,15 @@ index 133e45f..b0dc2c0 100644
 +    if (rewrite == IndexRewrite::Widen16) {
 +        for (u32 i = 0; i < count; ++i) {
 +            out[written++] = source(i);
++        }
++    } else if (rewrite == IndexRewrite::QuadToList) {
++        // Both triangles start at the quad's first vertex, the provoking one, and share the
++        // diagonal of the tessellated quad (vertices 0 and 2). Incomplete quads are dropped.
++        for (u32 i = 0; i + 4 <= count; i += 4) {
++            const u32 v0 = source(i), v1 = source(i + 1), v2 = source(i + 2), v3 = source(i + 3);
++            for (const u32 v : {v0, v1, v2, v0, v2, v3}) {
++                out[written++] = v;
++            }
 +        }
 +    } else {
 +        // Triangle fan -> list in Vulkan's fan order: triangle k is (k+1, k+2, 0) for the
@@ -2186,8 +2513,8 @@ index 133e45f..b0dc2c0 100644
 +        cmdbuf.bindIndexBuffer(stream.Handle(), offset, vk::IndexType::eUint32);
 +    }
 +    if (Ps4GpuStats::Enabled()) {
-+        Ps4GpuStats::Add(rewrite == IndexRewrite::FanToList ? Ps4GpuStats::RewrittenFans
-+                                                           : Ps4GpuStats::RewrittenStrips);
++        Ps4GpuStats::Add(rewrite == IndexRewrite::Widen16 ? Ps4GpuStats::RewrittenStrips
++                                                         : Ps4GpuStats::RewrittenFans);
 +    }
 +    return written;
 +}
@@ -2195,7 +2522,7 @@ index 133e45f..b0dc2c0 100644
  void Rasterizer::ResetBindings(bool is_compute) {
      for (auto& image_id : bound_images) {
          texture_cache.GetImage(image_id).binding = {};
-@@ -737,7 +955,8 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
+@@ -737,7 +1010,8 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
      }
  
      // Perform image clear
@@ -2205,7 +2532,7 @@ index 133e45f..b0dc2c0 100644
      const vk::ClearValue clear = {
          .color = {.float32 = std::array<float, 4>{values[0], values[1], values[2], values[3]}},
      };
-@@ -1201,7 +1420,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
+@@ -1201,7 +1475,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
      if (!is_gds) {
          texture_cache.ClearMeta(address);
          if (!buffer_cache.IsRegionGpuModified(address, num_bytes)) {
@@ -2214,7 +2541,7 @@ index 133e45f..b0dc2c0 100644
              std::fill(buffer, buffer + (num_bytes / sizeof(u32)), value);
              return;
          }
-@@ -1220,7 +1439,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
+@@ -1220,7 +1494,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
          if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
              !texture_cache.FindImageFromRange(src, num_bytes)) {
              // Both buffers were not transferred to GPU yet. Can safely copy in host memory.
@@ -2224,7 +2551,7 @@ index 133e45f..b0dc2c0 100644
              return;
          }
      }
-@@ -1551,8 +1771,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
+@@ -1551,8 +1826,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
                 type == AmdGpu::PrimitiveType::QuadList || type == AmdGpu::PrimitiveType::RectList;
      };
  
@@ -2236,25 +2563,34 @@ index 133e45f..b0dc2c0 100644
          (instance.IsPatchListRestartSupported() || !is_patch_list_topology(regs.primitive_type));
      ASSERT_MSG(!is_indexed || !prim_restart || regs.primitive_restart_index == 0xFFFF ||
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
-index e01715c..9156519 100644
+index e01715c..abcd07a 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.h
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.h
-@@ -126,6 +126,14 @@ private:
+@@ -126,8 +126,23 @@ private:
      void BindVertexBuffers(const GraphicsPipeline* pipeline);
      void BindIndexBuffer(u32 index_offset = 0, bool is_indirect = false);
  
 +    // ps4gpu: KosmicKrisp unrolls triangle fans and 16-bit strips without primitive restart in
 +    // compute shaders, which ends the Metal render encoder at every such draw. Direct draws of
 +    // those topologies instead get a CPU-rewritten 32-bit index buffer (fan -> triangle list,
-+    // 16-bit strip -> 32-bit strip) from the stream buffer.
-+    enum class IndexRewrite : u32 { None, FanToList, Widen16 };
++    // 16-bit strip -> 32-bit strip) from the stream buffer. Quad lists, which shadPS4 draws with
++    // tessellation (five compute dispatches in KosmicKrisp), become triangle lists the same way.
++    // RectToList needs no indices: the vertex shader makes the triangles where it can
++    // (SPIRV::EmitsRectAsList), otherwise the draw keeps the tessellation path.
++    enum class IndexRewrite : u32 { None, FanToList, QuadToList, RectToList, Widen16 };
++    static u64 RewrittenIndexCount(IndexRewrite rewrite, u64 count);
 +    IndexRewrite GetIndexRewrite(bool is_indexed, u32 index_offset);
 +    u32 BindRewrittenIndexBuffer(IndexRewrite rewrite, bool is_indexed, u32 index_offset);
 +
      void ResetBindings(bool is_compute);
  
++    /// ps4gpu: whether the bound dispatch uses only buffers and may run early (vk_runtime.h).
++    bool CanDispatchEarly(const Shader::Info& cs) const;
++
      bool IsComputeMetaClear(const Pipeline* pipeline);
-@@ -175,6 +183,9 @@ private:
+     bool IsComputeImageCopy(const Pipeline* pipeline);
+     bool IsComputeImageClear(const Pipeline* pipeline);
+@@ -175,6 +190,9 @@ private:
  
      bool attachment_feedback_loop{};
      bool needs_barrier{};
@@ -2265,7 +2601,7 @@ index e01715c..9156519 100644
  
  } // namespace Vulkan
 diff --git a/src/video_core/renderer_vulkan/vk_runtime.cpp b/src/video_core/renderer_vulkan/vk_runtime.cpp
-index 7e1c025..ba8d0f3 100644
+index 7e1c025..f669ca4 100644
 --- a/src/video_core/renderer_vulkan/vk_runtime.cpp
 +++ b/src/video_core/renderer_vulkan/vk_runtime.cpp
 @@ -1,6 +1,7 @@
@@ -2276,7 +2612,32 @@ index 7e1c025..ba8d0f3 100644
  #include "video_core/buffer_cache/buffer.h"
  #include "video_core/renderer_vulkan/liverpool_to_vk.h"
  #include "video_core/renderer_vulkan/vk_instance.h"
-@@ -685,6 +686,10 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64
+@@ -101,6 +102,7 @@ Runtime::Runtime(const Instance& instance_, Scheduler& scheduler_)
+     memory_barrier.dstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
+     memory_barrier.dstAccessMask =
+         vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite;
++    other_barriers.memory_barrier = memory_barrier;
+ }
+ 
+ void Runtime::TickFrame() {
+@@ -109,6 +111,16 @@ void Runtime::TickFrame() {
+ 
+ void Runtime::CopyBuffer(const VideoCore::Buffer* src, const VideoCore::Buffer* dst,
+                          std::span<const vk::BufferCopy> copies) {
++    // ps4gpu: uploads of guest memory run early if possible.
++    if (!scheduler.IsRecordingEarly() && src->mem_type == VideoCore::MemoryType::HostUncached &&
++        std::ranges::all_of(copies, [&](const vk::BufferCopy& copy) {
++            return CanAccessEarly(dst, copy.dstOffset, copy.size, true);
++        })) {
++        BeginEarly();
++        CopyBuffer(src, dst, copies);
++        EndEarly();
++        return;
++    }
+     scheduler.EndRendering();
+ 
+     bool needs_flush{};
+@@ -685,6 +697,10 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64
      if (check_read_access && !has_access) {
          has_access |= resource->read_ranges.Overlaps(offset, offset + size);
      }
@@ -2287,7 +2648,77 @@ index 7e1c025..ba8d0f3 100644
      return has_access;
  }
  
-@@ -736,6 +741,17 @@ void Runtime::FlushBarriers() {
+@@ -718,6 +734,69 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
+ 
+     memory_barrier.srcStageMask |= src_stage;
+     memory_barrier.srcAccessMask |= src_access & WRITE_MASK;
++
++    if (handle->mem_type == VideoCore::MemoryType::Sparse && !scheduler.IsRecordingEarly()) {
++        const Interval guest_range = {
++            .start = handle->CpuAddr() + offset,
++            .end = handle->CpuAddr() + offset + size,
++        };
++        if (src_access & WRITE_MASK) {
++            session_writes.Add(guest_range);
++        }
++        if (src_access & READ_MASK) {
++            session_reads.Add(guest_range);
++        }
++    }
++}
++
++bool Runtime::CanAccessEarly(const VideoCore::Buffer* handle, u64 offset, u64 size,
++                             bool is_written) const {
++    static const bool disabled = [] {
++        const char* v = std::getenv("PS4GPU_NO_EARLY");
++        return v && *v && *v != '0';
++    }();
++    if (disabled || session_untracked) {
++        return false;
++    }
++    if (handle->mem_type == VideoCore::MemoryType::Stream) {
++        return !is_written; // The CPU wrote it before recording.
++    }
++    if (handle->mem_type != VideoCore::MemoryType::Sparse) {
++        return false;
++    }
++    const VAddr start = handle->CpuAddr() + offset;
++    return !session_writes.Overlaps(start, start + size) &&
++           !(is_written && session_reads.Overlaps(start, start + size));
++}
++
++void Runtime::SwapBarriers() {
++    std::swap(resource, other_barriers.resource);
++    std::swap(resources, other_barriers.resources);
++    std::swap(image_barriers, other_barriers.image_barriers);
++    std::swap(memory_barrier, other_barriers.memory_barrier);
++}
++
++void Runtime::BeginEarly() {
++    ASSERT(!scheduler.IsRecordingEarly());
++    scheduler.SetRecordingEarly(true);
++    SwapBarriers();
++}
++
++void Runtime::EndEarly() {
++    ASSERT(scheduler.IsRecordingEarly());
++    scheduler.SetRecordingEarly(false);
++    SwapBarriers();
++}
++
++void Runtime::FinishEarly() {
++    if (other_barriers.memory_barrier.srcStageMask) {
++        BeginEarly();
++        FlushBarriers();
++        EndEarly();
++    }
++    session_reads.Clear();
++    session_writes.Clear();
++    session_untracked = false;
+ }
+ 
+ void Runtime::FlushBarriers() {
+@@ -736,6 +815,17 @@ void Runtime::FlushBarriers() {
          return;
      }
  
@@ -2305,6 +2736,108 @@ index 7e1c025..ba8d0f3 100644
      scheduler.EndRendering();
      const auto cmdbuf = scheduler.CommandBuffer();
      cmdbuf.pipelineBarrier2(dep_info);
+diff --git a/src/video_core/renderer_vulkan/vk_runtime.h b/src/video_core/renderer_vulkan/vk_runtime.h
+index 7dffced..80db6f1 100644
+--- a/src/video_core/renderer_vulkan/vk_runtime.h
++++ b/src/video_core/renderer_vulkan/vk_runtime.h
+@@ -76,8 +76,31 @@ public:
+ 
+     void FlushBarriers();
+ 
++    // ps4gpu: early commands. A render pass ended for a guest upload or dispatch costs a tile store
++    // and load on Apple GPUs, and the game does that for every character mesh. Commands whose
++    // buffers the primary command buffer has not used in a conflicting way since the last submit
++    // run before it instead, in the session's upload command buffer; the pass stays open.
++    // PS4GPU_NO_EARLY=1 disables this (A/B checks).
++
++    /// Whether a command may run before everything recorded so far, as far as this range goes.
++    bool CanAccessEarly(const VideoCore::Buffer* handle, u64 offset, u64 size,
++                        bool is_written) const;
++
++    /// Directs commands, buffer accesses and barriers to the early command buffer until EndEarly.
++    void BeginEarly();
++    void EndEarly();
++
++    /// Records a use of guest memory AccessBuffer does not see: no early commands until the submit.
++    void NoteUntrackedAccess() {
++        session_untracked = true;
++    }
++
++    /// Makes early writes visible to the primary commands. Called at every submit.
++    void FinishEarly();
++
+ private:
+     void MakeCurrent(const VideoCore::Buffer* handle);
++    void SwapBarriers();
+ 
+ private:
+     const Instance& instance;
+@@ -94,6 +117,18 @@ private:
+     std::vector<BufferBarriers> resources;
+     VideoCore::Image::Barriers image_barriers;
+     vk::MemoryBarrier2 memory_barrier{};
++
++    // ps4gpu: the barrier state above of the command buffer not being recorded, and the guest
++    // memory the primary one has used since the last submit.
++    struct {
++        BufferBarriers* resource{};
++        std::vector<BufferBarriers> resources;
++        VideoCore::Image::Barriers image_barriers;
++        vk::MemoryBarrier2 memory_barrier{};
++    } other_barriers;
++    IntervalList<Interval> session_reads;
++    IntervalList<Interval> session_writes;
++    bool session_untracked{};
+ };
+ 
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+index 0cade2b..e72912c 100644
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -84,7 +84,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
+ }
+ 
+ void Scheduler::EndRendering() {
+-    if (!is_rendering) {
++    if (!is_rendering || recording_early) {
+         return;
+     }
+     is_rendering = false;
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+index 625b315..564129e 100644
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -406,7 +406,20 @@ public:
+ 
+     /// Returns the current command buffer.
+     vk::CommandBuffer CommandBuffer() const {
+-        return sessions.back().primary;
++        return recording_early ? sessions.back().upload : sessions.back().primary;
++    }
++
++    /// ps4gpu: while set, commands go to the session's upload command buffer, which runs before the
++    /// primary one, and the rendering scope of the primary one stays open (Runtime::BeginEarly).
++    void SetRecordingEarly(bool enable) {
++        if (enable) {
++            UploadCommandBuffer();
++        }
++        recording_early = enable;
++    }
++
++    [[nodiscard]] bool IsRecordingEarly() const noexcept {
++        return recording_early;
+     }
+ 
+     /// Returns the current command buffer tick.
+@@ -466,6 +479,7 @@ private:
+         vk::CommandBuffer primary{};
+     };
+     std::vector<Session> sessions;
++    bool recording_early{};
+     std::condition_variable_any event_cv;
+     struct PendingOp {
+         Common::UniqueFunction<void> callback;
 diff --git a/src/video_core/renderer_vulkan/vk_shader_hle.cpp b/src/video_core/renderer_vulkan/vk_shader_hle.cpp
 index 4999349..f51a449 100644
 --- a/src/video_core/renderer_vulkan/vk_shader_hle.cpp
@@ -2473,3 +3006,18 @@ index b484620..9635058 100644
          Sampler& sampler = slot_samplers[it->second];
          sampler.hash = hash;
          sampler_lru_cache.Insert(sampler, gc_tick);
+diff --git a/src/video_core/texture_cache/tile_manager.cpp b/src/video_core/texture_cache/tile_manager.cpp
+index 62ce7ba..61f0baf 100644
+--- a/src/video_core/texture_cache/tile_manager.cpp
++++ b/src/video_core/texture_cache/tile_manager.cpp
+@@ -270,6 +270,10 @@ std::pair<const Buffer*, u64> TileManager::DetileImage(const VideoCore::Buffer*
+     const auto dim_x = (info.guest_size / (info.num_bits / 8)) / 64;
+     cmdbuf.dispatch(dim_x, 1, 1);
+ 
++    // ps4gpu: the early commands (vk_runtime.h) need to know every use of guest memory.
++    runtime.AccessBuffer(in_buffer, in_offset, info.guest_size,
++                         vk::PipelineStageFlagBits2::eComputeShader,
++                         vk::AccessFlagBits2::eShaderRead);
+     runtime.AccessBuffer(staging.buffer, staging.offset, info.guest_size,
+                          vk::PipelineStageFlagBits2::eComputeShader,
+                          vk::AccessFlagBits2::eShaderWrite);
