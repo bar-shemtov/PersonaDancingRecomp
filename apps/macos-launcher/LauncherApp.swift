@@ -752,7 +752,7 @@ struct SettingsPanel: View {
             row("Saves", game.saves, "In the app's own folder", clear: "Clear", { model.set(i, ["--clear", "saves"]) }) { model.chooseSaves(i) }
             if game.takesPersona4 {
                 Divider()
-                row("Persona 4", game.persona4, "Dancing All Night (CUSA12112): adds its songs, dancers and outfits. Optional.", clear: "Remove",
+                row("Persona 4", game.persona4, "Dancing All Night, US release: adds its songs, dancers and outfits. Optional.", clear: "Remove",
                     { model.set(i, ["--clear", "persona4"]) }) {
                     model.choosePersona4(i, "--persona4", "the decrypted folder of Persona 4: Dancing All Night, with eboot.bin and sce_sys")
                 }
