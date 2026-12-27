@@ -53,7 +53,7 @@ Differences between the two programs that have caused faults:
   its songs, so `p3d_persona4_flag` and `p3d_display_time` call them. Frame rates above 60, scratches with a finger and
   "a click is not a button now" depend on this.
 - **Characters.** P3D's tables have no rows for dancers 1 to 32. Functions that index them get P4D's answer or a neutral one.
-
+- **Executable.** One dump tool names the section table in the header of `eboot.bin`, another does not. Both builders ignore it.
 - **Costume numbers.** P3D takes the costumes of everyone but its own dancers for P5D's (`0xd09a0`). Costume 27 is an add-on there,
   and the model waited for that add-on for ever. `p3d_costume_addon` answers "none" for P4D's dancers.
 
@@ -62,6 +62,8 @@ Differences between the two programs that have caused faults:
 - P4D has no hair to choose; that line stays gray.
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
 - Song 30's add-on was not in the dump this was made with.
+
+What was not tested or is not right yet is in [open work](open-work.md#persona-4s-songs-in-p3d).
 
 ## Testing
 
