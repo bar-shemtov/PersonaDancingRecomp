@@ -194,14 +194,16 @@ loaded; its sound was not compared. The combined add-ons have a fixture, but no 
 
 ## Towards one game
 
-Missing for one game with everything (ideas, not decisions; record the choice in `docs/decisions/`):
+Most of what this section once listed is done: the social scenes, rewards and records of both casts, the look of each
+song and COLLECTION. What is left for one game with everything (ideas, not decisions; record the choice in
+`docs/decisions/`):
 
 | Feature | What is known | First question |
 | --- | --- | --- |
-| Social scenes of both casts | The scripts and rooms are on each game's disc. `cc3a0` selects menus, saves and social content at 969 call sites, and [answers per caller](#menus-of-either-game) | The message windows are compiled for one title only: do its scripts run in the other's? |
-| Rewards, unlocks and records | Each title has [its own](#progress-of-each-title) in the save of the game that runs | One save with both parts, or the base game's save plus a second file owned by the port? |
-| Song list | The other game's songs come last | One list with a filter for P3, P5 and add-ons |
-| Look of songs | The notes, gauges and messages of a song are compiled for one title only | How to bring the other executable's code for them into a build? |
-| Collection, tutorial and trophies | Not looked at | Which of them read the title directly? |
+| One save | P3D and P5D keep their own files | One save with both parts, or the base game's save plus a second file owned by the port? |
+| Song list | The other game's songs come last, then Persona 4's | One list with a filter for P3, P4, P5 and add-ons |
+| Tutorial and trophies | Not looked at | Which of them read the title directly? |
 | One start | One launcher, two games to build | Start either game, or one base game only? |
-| P4D | Not started. Another program and platform generation | Is its content in formats this engine reads? |
+| P4D in P5D | P3D has its songs | [Where to start](open-work.md#persona-4-in-p5d) |
+
+Smaller things that are missing or fragile are in [open work](open-work.md).

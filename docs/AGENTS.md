@@ -11,5 +11,7 @@
   per `dev/git-workflow.md`. State whether review was self or independent.
   Keep `reviews/` as historical evidence. Update `dev/agent-handoff.md` when
   the current priorities, verification status or next steps change.
+- Record what stays unfinished, untested or fragile in `dev/open-work.md`, and remove
+  an entry with the change that settles it.
 - Do not embed game bytes/assets, secrets, or signing data. Hashes, counts,
   addresses, and format descriptions may document provenance without game data.

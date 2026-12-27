@@ -134,6 +134,9 @@ Pass: P5D plays a song on macOS, on an iPhone, and on Linux from the AppImage.
 
 ## 4. Progress
 
+This is a record of 2026-12-20. Add-ons, the launcher and the shared menus came later:
+see [combining the games](combined-games.md). What is still open is in [open work](open-work.md).
+
 Linux x86-64 (Nobara 44, AMD RADV), `tools/linux_build.py` at `c532143` with the empty P5D profile:
 
 | Gate | Result |
