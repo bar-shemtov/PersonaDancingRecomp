@@ -109,7 +109,7 @@ its own version only. Everything they call or read is in both.
   windows' are loaded at boot, the other title's after the game's own.
 - The pause menu, with the CONFIG and CUSTOMIZE pages opened from it, exists in both executables and needs no copy.
   `p3d_title.c` lets the menus' functions answer with the song's title for as long as the song has a pause menu (created at
-  `5cc91` with the song, closed by `1689c0`), except the loading screen and the results. The button legend is made once
+  `5cc91` with the song, closed by `1689c0`) or its results are shown (until `756b0`), except the loading screen. The button legend is made once
   for all menus, so it loads the pictures of both looks (`13edfb`).
 - `recomp_graft_base` is 0 in a build without the other game. Everything then shows the running game's display,
   as it does when the other folder is missing at run time.
