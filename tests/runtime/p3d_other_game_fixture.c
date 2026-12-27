@@ -22,6 +22,15 @@ static int look; // the title whose menus are shown
 int p3d_title_look(void) { return look; }
 int p3d_progress_song_open(GuestContext *ctx, uint32_t song) { return song == opened; }
 int p3d_dev_song_hidden(uint32_t song) { (void)song; return 0; }
+// Without Persona 4.
+void p3d_persona4_mount(GuestContext *ctx) { (void)ctx; }
+void p3d_persona4_init_resources(GuestContext *ctx) { (void)ctx; }
+int p3d_persona4_song(uint32_t song) { (void)song; return 0; }
+int p3d_persona4_song_listed(uint32_t song) { (void)song; return 0; }
+int p3d_persona4_saved_costume(GuestContext *ctx) { (void)ctx; return 0; }
+int p3d_persona4_saved_hair(GuestContext *ctx) { (void)ctx; return 0; }
+uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) { (void)ctx, (void)song; return 0; }
+void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part) { (void)sheet, (void)part; }
 uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int flags, const char *name) { return 0x10000; }
 void orig_p3d_mount_base_archives(GuestContext *ctx) { forwarded++; }
 void orig_p3d_song_available(GuestContext *ctx) { forwarded++; }

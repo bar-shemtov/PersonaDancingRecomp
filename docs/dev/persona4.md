@@ -1,0 +1,65 @@
+# Persona 4's songs in Persona 3
+
+With a folder of Persona 4: Dancing All Night (P4D, CUSA12112, US, version 01.00), P3D plays its songs with its dancers,
+outfits and add-ons. P4D's story and progress are not part of it. The user's view is in
+[Persona 4's songs](../user/settings-and-controls.md#persona-4s-songs). For the two other games see
+[combining the games](combined-games.md). P5D as the base does not have this yet.
+
+Nothing of P4D is in the repository: `runtime/boot/graft-p4d-into-p3d.json` holds addresses only.
+
+## Why it works
+
+P4D is an older build of the same engine. P3D still knows title 0, "p4": song group 0 is empty, the folder
+`dance/player/p4` and the `..._p4` tables are missing. P4D's files have the same formats. Its songs are numbered 1 to 42 and its
+dancers 1 to 32, so they keep their numbers.
+
+Songs 27 to 30 and 37 to 42 have a movie and no dancer; 33 to 36 are add-ons with a dancer. 31 is the tutorial and 32 a
+story song; they are not listed.
+
+## How it is put together
+
+All of it is in `pkg/runtime/games/p3d/p3d_persona4.c` of the [translator overlay](translator-overlay.md). The hooks are listed
+under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
+
+| Part | What it does |
+| --- | --- |
+| Settings | `[persona4] folder`, `dlcFolder`, `japaneseFolder` (`PS4_PERSONA4_DIR`, `PS4_PERSONA4_DLC_DIR`, `PS4_PERSONA4_JAPANESE_DIR`) |
+| Build | `--persona4 FOLDER` for `full_boot_build.py`, `ios_build.py` and `linux_build.py`, or the launchers. Without it the runtime leaves the songs out and says so in the log |
+| Archives | Its two archives and the song add-ons are bound below the game's own. The game allows 16 open archives; `p3d_hook_file_limits` raises that, or pictures fail to load without an error |
+| Tables | Songs, outfits and stages are read from the user's `eboot.bin` and archives at the start |
+| Song display | Notes, score, gauge, FEVER, the name and the logo are P4D's own code (`danceUiMain.c`), copied by `pkg/graft`. The scene calls it as it calls P3D's. `p3d_display_*` translate what differs |
+| Opening | P4D's logo and its wipes, chosen by its own random rule, with their sounds |
+| Voices | The audience, the partner and the others on the stage talk by P4D's code, with P4D's voices |
+| Ending | The persona at the end of a song, with its music |
+| Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
+| Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read |
+| Save | `persona4.bin` next to the game's own save: records, crowns, outfits and replays. The game's save has no room for them |
+
+Differences between the two programs that have caused faults:
+
+- **Two song numbers.** P4D's song record has two: the first for motions, notes, events and stage, the second for the music and the
+  title. They are the same up to 31; then song 32 has music 42 and the ones after it have the number before (34 "Break Out Of..."
+  has `mns034` and `music033`). The port uses the first one everywhere and `music_of` for the other. With one number for both,
+  the add-ons' songs had the next one's music and title. The stage tables hold the second one too; it is replaced when they are read.
+- **Voices.** P4D's are in three files that go on from 22000 and 24000, by who speaks. P3D's results only know the first.
+- **Settings of a song.** Modifiers from `0x10000` on are one bit higher in P4D. P3D's later ones (AUTO SCRATCH, AUTO GAUGE and
+  others) do not exist there.
+- **Replays.** P3D's unpacked replay starts with a flags word and has one entry for two frames. P4D's has neither.
+  `p3d_display_give_results` converts it. Before that a replay showed input that nobody had given.
+- **Input.** P4D's display reads the pad itself. The hooks of P3D's note input (`0x194424`, `0x1944cd`, `0x1945dc`) do not run in
+  its songs, so `p3d_persona4_flag` and `p3d_display_time` call them. Frame rates above 60, scratches with a finger and
+  "a click is not a button now" depend on this.
+- **Characters.** P3D's tables have no rows for dancers 1 to 32. Functions that index them get P4D's answer or a neutral one.
+
+## Known limits
+
+- Dancers and partners have a question mark in place of a face in the settings of a song.
+- The help text of an outfit is that of RANDOM.
+- Accessories of P4D (glasses, headphones) are not offered.
+- Song 30's add-on was not in the dump this was made with.
+
+## Testing
+
+Use an unlocked save and [`play`](testing.md#controlling-the-game) with P4D's number: `play 16 perfect`. Song 16 is the shortest.
+`P4_END=20` ends every song after 20 seconds; a persona shows up only at a real end. `P4_WIPE=N` picks the opening.
+P4D itself is best looked at in its Free Dance mode.

@@ -23,6 +23,7 @@ uint64_t recomp_vm_alloc_named(GuestContext *ctx, size_t size, int prot, int fla
 void orig_p3d_config_menu_create(GuestContext *ctx) { forwarded++; }
 static int title_flag = -1; // the answer for a flag kept for each title
 int p3d_records_flag(GuestContext *ctx, uint32_t flag, int set) { (void)ctx, (void)flag, (void)set; return title_flag; }
+int p3d_persona4_save_flag(uint32_t flag, int set) { (void)flag, (void)set; return -1; }
 void orig_p3d_flag_get(GuestContext *ctx) { forwarded++; }
 void orig_p3d_flag_set(GuestContext *ctx) { forwarded++; }
 void orig_p3d_flag_clear(GuestContext *ctx) { forwarded++; }

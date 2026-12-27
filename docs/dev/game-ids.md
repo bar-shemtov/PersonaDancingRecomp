@@ -313,7 +313,7 @@ the number of flags 8 bytes later. `games/p3d/p3d_progress.c` uses all of this.
 | `300 + number` | Item owned. The number runs over all categories; they start at `0` (costumes), `1ea`, `f00`, `fe7` and `10ed` (`c6ef0`) |
 | `1658 + 8n + k`, `17b8 + 8n + k` | Partner `k` of song `1xx`, `2xx` (`19ff50` asks, `1a0280` sets) |
 | `160f` | The All Night difficulty is open, for all songs |
-| `1bf0` | The port's "Open all songs". The games' code has no constant from `1a00` to `1bff` |
+| `1bf0` | The port's "Open all songs". `1a21` to `1b7c` are the crowns of the songs, from the table at `4263c0` |
 
 - **Songs** have no flag. `1a9700` (P5D `1ac1f0`) asks for the records of up to four earlier songs. Table `64fb00` (P5D `653b10`):
   87 × `20` bytes of {song, flags (1 none, 2 always open, 8 add-on), ..., songs before it at `10`}.
@@ -389,6 +389,7 @@ For development. Settings that users can also change are in
 | `PS4_CONFIG_PATH`, `PS4_SAVEDATA_DIR` | Another settings file; another save folder |
 | `PS4_ADDCONT_DIR` | Add-ons of the game |
 | `PS4_OTHER_GAME_DIR`, `PS4_OTHER_ADDCONT_DIR` | The other game's folder and its add-ons |
+| `PS4_PERSONA4_DIR`, `PS4_PERSONA4_DLC_DIR`, `PS4_PERSONA4_JAPANESE_DIR` | Persona 4's folder, its add-ons and a copy with Japanese voices |
 | **Control** | |
 | `PS4_DEV_CONTROL` | File with [commands](testing.md#controlling-the-game) |
 | `P3D_DEV_SONGS=118,218` | Lists only these songs |
