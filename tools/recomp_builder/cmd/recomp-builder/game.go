@@ -39,7 +39,9 @@ type Profile struct {
 	// Persona4: title ID of Persona 4: Dancing All Night, where its songs can be added. Only profiles may hold title
 	// IDs; bundle-scan refuses an app with one in a program.
 	Persona4 string `json:"persona4_title_id"`
-	dir      string
+	// Persona4Hooks: the hooks in the functions copied from it, next to this profile.
+	Persona4Hooks string `json:"persona4_hooks"`
+	dir           string
 }
 
 // GameInfo is a validated game folder.

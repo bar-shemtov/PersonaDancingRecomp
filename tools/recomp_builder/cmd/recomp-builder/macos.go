@@ -276,7 +276,8 @@ func buildMacOS(ctx context.Context, gameDir, resources, support, appVersion str
 		if err := os.WriteFile(fourELF, four.ELF, 0o644); err != nil {
 			return failed(err)
 		}
-		arguments = append(arguments, "-graft", filepath.Join(game.Profile.dir, game.Profile.Grafts[game.Profile.Persona4]), "-graft-elf", fourELF)
+		arguments = append(arguments, "-graft", filepath.Join(game.Profile.dir, game.Profile.Grafts[game.Profile.Persona4]),
+			"-graft-elf", fourELF, "-graft-hooks", filepath.Join(game.Profile.dir, game.Profile.Persona4Hooks))
 	}
 	if err := runLogged(ctx, tc.dir, env, log, filepath.Join(tc.dir, "bin/ps4-recomp"), arguments...); err != nil {
 		return failed(err)
