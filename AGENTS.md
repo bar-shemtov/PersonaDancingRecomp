@@ -81,6 +81,8 @@ branches, opening pull requests, and merging them once CI is green.
   ignored paths documented in `README.md`.
 - Track project-owned tools and non-game-derived documentation/configuration.
   Do not add game bytes to tests, patches, commit messages, or review records.
+  One exception, decided by the owner on 2026-12-27: the nine black and white portraits in
+  `p3d_portrait_data.c`, drawn from the game's 3D models (`docs/dev/combined-games.md`).
 - Record third-party revisions and retain licenses/notices before incorporating
   code. Reference code is not automatically reusable under one project license.
 - Inspect dependency downloads before execution and pin selected sources. New

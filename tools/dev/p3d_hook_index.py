@@ -63,6 +63,9 @@ GROUPS = (
     ("SOCIAL's protagonists",
      "Shows the event's protagonist beside a choice (pkg/runtime/games/p3d/p3d_title_media.c).",
      lambda f, r: r.startswith("SOCIAL:")),
+    ("Portraits in Persona 5's main menu",
+     "The Persona 3 cast has portraits of its own there (pkg/runtime/games/p3d/p3d_portraits.c).",
+     lambda f, r: r.startswith("Persona 5's main menu:")),
     ("Main menu QUIT item",
      "A seventh main menu row drawn from crops of the game's own pictures and letters.",
      lambda f, r: f.startswith(("p3d_main_menu_", "p3d_hook_sprite_")) or (

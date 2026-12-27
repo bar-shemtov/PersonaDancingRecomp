@@ -166,8 +166,7 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     p3d_hook_menu_background(ctx);
     assert(calls == 1 && called[0] == game()->background_create && ctx->rsp == 0x8000);
 
-    // Dancers: the casts take turns with the other game's files; the twins only in Persona 5's menu,
-    // Elizabeth only in Persona 3's.
+    // Dancers: the casts take turns with the other game's files; the twins only in Persona 5's menu.
     ctx->rsp = 0x8008, ctx->rdi = 103, ctx->rsi = 2, ready = 0;
     config.launch.menu_look = PS4_MENU_LOOK_P3;
     // Without them the game picks from its own cast.
@@ -183,12 +182,12 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     ctx->rdi = 105, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
     assert(ctx->rax == PROTAGONIST_P5);
     ctx->rdi = 204, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
-    assert(ctx->rax == ELIZABETH);
+    assert(ctx->rax == 111);
     config.launch.menu_look = PS4_MENU_LOOK_P5;
     ctx->rdi = 105, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
     assert(ctx->rax == TWINS && !t_title);
     ctx->rdi = 204, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
-    assert(ctx->rax == PROTAGONIST_P3);
+    assert(ctx->rax == 111);
     twins = 0;
     free(ctx->mem_base);
 }
