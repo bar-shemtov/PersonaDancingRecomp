@@ -665,6 +665,11 @@ struct Frame {
     }
 };
 
+// The settings menu looks like the game's menus of this run ([display] menuLook at launch).
+bool LookIsP5(const HostCopy& host) {
+    return host.menu_look_at_launch ? host.menu_look_at_launch == 2 : host.title.find("Persona 5") != std::string::npos;
+}
+
 Frame MakeFrame(vk::Extent2D extent) {
     Frame f;
     const float w = static_cast<float>(extent.width), h = static_cast<float>(extent.height);
@@ -1647,8 +1652,42 @@ bool AtDefault(const Row& r) {
 
 // ---- Drawing ----
 
-// The backdrop: NIGHT to DEEP, still sparkles, confetti along the leading edge.
+// Text on the focus band, and what is filled on it: Persona 3's band is white, Persona 5's red.
+unsigned OnBand() { return g_p5 ? PS4_UI_WHITE : PS4_UI_ROW; }
+unsigned BandFill() { return g_p5 ? PS4_UI_INK : PS4_UI_ROW; }
+
+// Persona 5's backdrop: red with shards, black cracks and stars inside each other.
+void DrawBackdropP5(const Frame& f, float k) {
+    ImDrawList* dl = f.dl;
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    const auto p = [&size](float x, float y) { return ImVec2(x * size.x, y * size.y); };
+    dl->AddRectFilled(ImVec2(0, 0), size, Col(PS4_UI_P5_RED, 0.97f * k));
+    const struct { unsigned tint; ImVec2 a, b, c; } shards[] = {
+        {PS4_UI_P5_DEEP, p(0.f, 0.30f), p(0.20f, 0.52f), p(0.f, 0.72f)},
+        {PS4_UI_P5_BLACK, p(0.f, 1.f), p(0.f, 0.80f), p(0.24f, 1.f)},
+        {PS4_UI_P5_DEEP, p(0.52f, 0.f), p(0.70f, 0.f), p(0.60f, 0.22f)},
+        {PS4_UI_P5_BLACK, p(0.86f, 0.f), p(1.f, 0.f), p(1.f, 0.24f)},
+        {PS4_UI_P5_CYAN, p(0.965f, 0.f), p(1.f, 0.f), p(1.f, 0.07f)},
+    };
+    for (const auto& s : shards) {
+        dl->AddTriangleFilled(s.a, s.b, s.c, Col(s.tint, k));
+    }
+    for (int i = 0; i < 5; ++i) {
+        Star(dl, f.P(f.cw * 0.13f, f.ch * 0.52f), f.U(60.f + 46.f * static_cast<float>(i)), -0.12f,
+             Col(PS4_UI_P5_BLACK, (0.6f - 0.09f * static_cast<float>(i)) * k), f.U(6.f));
+    }
+    const ImVec2 cracks[][3] = {{p(0.f, 0.30f), p(0.20f, 0.52f), p(0.12f, 1.f)}, {p(0.42f, 0.f), p(0.20f, 0.52f), p(0.34f, 0.70f)}};
+    for (const auto& line : cracks) {
+        dl->AddPolyline(line, 3, Col(PS4_UI_P5_BLACK, 0.85f * k), ImDrawFlags_None, f.U(6.f));
+    }
+}
+
+// Persona 3's backdrop: NIGHT to DEEP, still sparkles, confetti along the leading edge.
 void DrawBackdrop(const Frame& f, float k) {
+    if (g_p5) {
+        DrawBackdropP5(f, k);
+        return;
+    }
     ImDrawList* dl = f.dl;
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     dl->AddRectFilledMultiColor(ImVec2(0, 0), size, Col(PS4_UI_NIGHT, 0.97f * k), Col(PS4_UI_NIGHT, 0.97f * k),
@@ -1677,6 +1716,26 @@ void DrawBackdrop(const Frame& f, float k) {
     }
 }
 
+// The menu's title: white capitals, or cut-out letters in Persona 5's look.
+void DrawTitle(const Frame& f, float size, float x, float y, float k) {
+    if (!g_p5) {
+        f.Label(size, x, y, Col(PS4_UI_WHITE, k), "SETTINGS", true, 3.f, k);
+        return;
+    }
+    static constexpr float drops[] = {0.f, -4.f, 2.f, -2.f}, grow[] = {0.f, 4.f, 1.f, 3.f, 0.f};
+    int i = 0;
+    for (const char* c = "SETTINGS"; *c; ++c, ++i) {
+        const char letter[2] = {*c, 0};
+        const bool dark = i % 3 == 1;
+        const float w = f.TextW(size, letter), top = y + 2.f + drops[i % 4], more = grow[i % 5];
+        CrookedBox(f.dl, f.P(x + 1.f, top - more), f.P(x + w - 1.f, top + size * 1.25f + more), f.U(i % 2 == 0 ? 5.f : -4.f),
+                   Col(dark ? PS4_UI_P5_BLACK : PS4_UI_WHITE, k));
+        const float text = size * 0.86f, tw = f.TextW(text, letter);
+        f.Label(text, x + (w - tw) * 0.5f, top + size * 0.06f, Col(dark ? PS4_UI_WHITE : PS4_UI_P5_BLACK, k), letter, true);
+        x += w + 3.f;
+    }
+}
+
 void DrawHeader(const Frame& f, float k) {
     ImDrawList* dl = f.dl;
     float title = 40.f, tab = 21.f;
@@ -1693,9 +1752,11 @@ void DrawHeader(const Frame& f, float k) {
     }
     const float ty = (kHeaderH - title * 1.25f) * 0.5f + 4.f;
     const float slide = (1.f - k) * -30.f;
-    f.Label(title, f.x0 + slide, ty, Col(PS4_UI_WHITE, k), "SETTINGS", true, 3.f, k);
-    const float tw = f.TextW(title, "SETTINGS");
-    Sparkle(dl, f.P(f.x0 + tw + 14.f + slide, ty + 6.f), f.U(9.f), Col(PS4_UI_YELLOW, k));
+    DrawTitle(f, title, f.x0 + slide, ty, k);
+    const float tw = f.TextW(title, "SETTINGS") + (g_p5 ? 24.f : 0.f);
+    if (!g_p5) {
+        Sparkle(dl, f.P(f.x0 + tw + 14.f + slide, ty + 6.f), f.U(9.f), Col(PS4_UI_YELLOW, k));
+    }
 
     // Tabs: L1 / Q, the four pages, R1 / E.
     float x = f.x0 + tw + 46.f;
@@ -1759,6 +1820,11 @@ struct ListGeometry {
     float value_r = 0.f;            // trailing edge of the values, units
 };
 
+// The leading edge of the list at a height, units: the disc's arc, or the slanted edge of Persona 5's panel.
+float ListEdge(const ListGeometry& g, float y) {
+    return g_p5 ? g.c.x - g.r + 34.f - (y - g.c.y) * 0.10f : CircleLeftX(g.c, g.r, y);
+}
+
 void DrawToggle(const Frame& f, float xr, float cy, const Row& r, int index, float alpha) {
     const float w = 150.f, h = 36.f, x = xr - w;
     const ImVec2 a = f.P(x, cy - h * 0.5f), b = f.P(xr, cy + h * 0.5f), m = f.P(x + w * 0.5f, cy + h * 0.5f);
@@ -1801,7 +1867,7 @@ void DrawChoice(const Frame& f, float xr, float cy, const Row& r, int index, boo
     ArrowButton(f.dl, f.P(xr - rad, cy), f.U(rad), true, active && can(1), focused);
     const char* value = r.options[static_cast<size_t>(r.index)].c_str();
     const float vw = f.TextW(size, value);
-    f.Label(size, x + (w - vw) * 0.5f, cy - size * 0.66f, Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha), value, true);
+    f.Label(size, x + (w - vw) * 0.5f, cy - size * 0.66f, Col(focused ? OnBand() : PS4_UI_WHITE, alpha), value, true);
     g_ui.hits.push_back({f.P(x - 6.f, cy - 26.f), f.P(x + 2.f * rad + 8.f, cy + 26.f), HitKind::ArrowLeft, index});
     g_ui.hits.push_back({f.P(xr - 2.f * rad - 8.f, cy - 26.f), f.P(xr + 6.f, cy + 26.f), HitKind::ArrowRight, index});
 }
@@ -1818,7 +1884,7 @@ void DrawSlider(const Frame& f, float xr, float cy, const Row& r, int index, boo
     dl->AddCircleFilled(f.P(kx, cy), f.U(8.f), Col(PS4_UI_WHITE, alpha), 20);
     const std::string num = std::to_string(r.index);
     const float size = 20.f, w = f.TextW(size, num.c_str());
-    f.Label(size, xr - w, cy - size * 0.66f, Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha), num.c_str(), true);
+    f.Label(size, xr - w, cy - size * 0.66f, Col(focused ? OnBand() : PS4_UI_WHITE, alpha), num.c_str(), true);
     g_ui.hits.push_back({f.P(x0 - 12.f, cy - 24.f), f.P(x1 + 12.f, cy + 24.f), HitKind::Track, index});
 }
 
@@ -1827,10 +1893,23 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
     ImDrawList* dl = f.dl;
     const ImVec2 cpx = f.P(g.c.x, g.c.y);
     const float rpx = f.U(g.r);
-    // The disc: PANEL, a white rim and a dotted ring outside it.
-    dl->AddCircleFilled(cpx, rpx, Col(PS4_UI_PANEL, k_open), 0);
-    dl->AddCircle(cpx, rpx, Col(PS4_UI_WHITE, k_open), 0, f.U(6.f));
-    DottedRing(dl, cpx, rpx + f.U(26.f), f.U(10.f), f.U(14.f), f.U(5.f), Col(PS4_UI_WHITE, 0.9f * k_open), 2.2f, 4.1f);
+    if (g_p5) {
+        // A black panel on torn white paper.
+        const float y0 = kHeaderH + 4.f, y1 = f.ch - kBarH;
+        const struct { float out, step; unsigned tint; } sheets[] = {{16.f, 7.f, PS4_UI_WHITE}, {0.f, 0.f, PS4_UI_P5_BLACK}};
+        for (const auto& s : sheets) {
+            const float ym = y0 + (y1 - y0) * 0.55f;
+            dl->AddQuadFilled(f.P(ListEdge(g, y0) - s.out, y0), f.P(f.cw + 4.f, y0 - (s.out > 0.f ? 10.f : 0.f)), f.P(f.cw + 4.f, ym),
+                              f.P(ListEdge(g, ym) - s.out + s.step, ym), Col(s.tint, k_open));
+            dl->AddQuadFilled(f.P(ListEdge(g, ym) - s.out - s.step, ym - 2.f), f.P(f.cw + 4.f, ym - 2.f), f.P(f.cw + 4.f, y1),
+                              f.P(ListEdge(g, y1) - s.out, y1), Col(s.tint, k_open));
+        }
+    } else {
+        // The disc: PANEL, a white rim and a dotted ring outside it.
+        dl->AddCircleFilled(cpx, rpx, Col(PS4_UI_PANEL, k_open), 0);
+        dl->AddCircle(cpx, rpx, Col(PS4_UI_WHITE, k_open), 0, f.U(6.f));
+        DottedRing(dl, cpx, rpx + f.U(26.f), f.U(10.f), f.U(14.f), f.U(5.f), Col(PS4_UI_WHITE, 0.9f * k_open), 2.2f, 4.1f);
+    }
 
     const float slide = (1.f - k_page) * 48.f * static_cast<float>(g_ui.page_dir);
     const float alpha = k_open * (0.25f + 0.75f * k_page);
@@ -1840,8 +1919,14 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
     // The focus band, gliding between rows.
     if (focus >= 0 && focus < static_cast<int>(rows.size())) {
         const float y0 = base + g_ui.band, y1 = y0 + RowHeight(rows[focus]);
-        ArcBand(dl, cpx, rpx, f.U(y0 + 2.f), f.U(y1 - 2.f), f.U(f.cw) + 2.f, Col(PS4_UI_WHITE, alpha), f.U(8.f));
-        const float bx = CircleLeftX(g.c, g.r, (y0 + y1) * 0.5f) + 22.f + slide;
+        if (g_p5) {
+            const float edge = ListEdge(g, (y0 + y1) * 0.5f);
+            dl->AddQuadFilled(f.P(edge - 6.f, y0 + 6.f), f.P(f.cw + 2.f, y0 - 1.f), f.P(f.cw + 2.f, y1 - 1.f), f.P(edge + 4.f, y1 + 1.f),
+                              Col(PS4_UI_P5_RED, alpha));
+        } else {
+            ArcBand(dl, cpx, rpx, f.U(y0 + 2.f), f.U(y1 - 2.f), f.U(f.cw) + 2.f, Col(PS4_UI_WHITE, alpha), f.U(8.f));
+        }
+        const float bx = ListEdge(g, (y0 + y1) * 0.5f) + 22.f + slide;
         dl->AddRectFilled(f.P(bx, y0 + 12.f), f.P(bx + 6.f, y1 - 12.f), Col(PS4_UI_INK, alpha), f.U(3.f));
     }
     const ImU32 white = Col(PS4_UI_WHITE, alpha);
@@ -1851,14 +1936,14 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         if (y1 < g.top - 2.f || y0 > g.bottom + 2.f) {
             continue;
         }
-        const float arc = CircleLeftX(g.c, g.r, cy);
+        const float arc = ListEdge(g, cy);
         if (arc > 1e29f) {
             continue;
         }
         const bool focused = static_cast<int>(i) == focus && g_ui.band >= 0.f && std::fabs(g_ui.band - ys[i]) < h * 0.5f;
         const float lx = arc + 44.f + slide, xr = g.value_r + slide;
         const float fade = (r.dim || r.locked) ? 0.5f : 1.f;
-        const ImU32 text = Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha * fade);
+        const ImU32 text = Col(focused ? OnBand() : PS4_UI_WHITE, alpha * fade);
         const int index = static_cast<int>(i);
         if (Focusable(r) && !Modal() && y0 >= g.top - 4.f && y1 <= g.bottom + 4.f) {
             g_ui.hits.push_back({f.P(arc, y0), f.P(xr, y1), HitKind::Row, index});
@@ -1883,7 +1968,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             const float w = f.TextW(size, r.label.c_str()) + 36.f;
             dl->AddRectFilled(f.P(lx - 14.f, cy - 19.f), f.P(lx - 14.f + w, cy + 19.f), Col(PS4_UI_ORANGE, alpha), f.U(6.f));
             if (focused) {
-                dl->AddRect(f.P(lx - 17.f, cy - 22.f), f.P(lx - 11.f + w, cy + 22.f), Col(PS4_UI_ROW, alpha), f.U(8.f), 0,
+                dl->AddRect(f.P(lx - 17.f, cy - 22.f), f.P(lx - 11.f + w, cy + 22.f), Col(OnBand(), alpha), f.U(8.f), 0,
                             f.U(3.f));
             }
             f.Label(size, lx + 4.f, ty, Col(PS4_UI_INK, alpha), r.label.c_str(), true);
@@ -1918,7 +2003,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
                 const float right = xr - (r.kind == RowKind::Action ? 26.f : 0.f);
                 const float vw = std::min(f.TextW(vs, v.c_str()), std::max(0.f, room));
                 TextFit(dl, f.font, f.U(vs), f.P(right - vw, cy - vs * 0.64f),
-                        Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, (focused ? 1.f : 0.9f) * alpha * (r.dim ? 0.5f : 1.f)),
+                        Col(focused ? OnBand() : PS4_UI_WHITE, (focused ? 1.f : 0.9f) * alpha * (r.dim ? 0.5f : 1.f)),
                         v.c_str(), f.U(std::max(0.f, room)));
                 value_left = right - vw;
             }
@@ -1929,7 +2014,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             const char* buffer = r.field == 0 ? g_save_edit : g_dlc_edit;
             const float x0 = std::max(lx + f.TextW(size, r.label.c_str()) + (r.locked ? 58.f : 30.f), xr - 600.f);
             const ImVec2 a = f.P(x0, cy - 19.f), b = f.P(xr, cy + 19.f);
-            dl->AddRectFilled(a, b, editing ? Col(PS4_UI_WHITE, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_INK, (focused ? 0.12f : 0.35f) * alpha),
+            dl->AddRectFilled(a, b, editing ? Col(PS4_UI_WHITE, alpha) : Col(focused ? BandFill() : g_p5 ? PS4_UI_P5_SMOKE : PS4_UI_INK, (focused ? 0.12f : g_p5 ? 1.f : 0.35f) * alpha),
                               f.U(6.f));
             if (editing) {
                 dl->AddRect(f.P(x0 - 3.f, cy - 22.f), f.P(xr + 3.f, cy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
@@ -1938,7 +2023,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             const bool empty = buffer[0] == '\0';
             std::string shown = empty && !editing ? r.value : FitPath(f, vs, buffer, room - 6.f);
             const ImU32 col = editing ? Col(PS4_UI_INK, alpha)
-                                      : Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, (empty ? 0.7f : 1.f) * alpha * fade);
+                                      : Col(focused ? OnBand() : PS4_UI_WHITE, (empty ? 0.7f : 1.f) * alpha * fade);
             TextFit(dl, f.font, f.U(vs), f.P(x0 + 12.f, cy - vs * 0.64f), col, shown.c_str(), f.U(room));
             if (editing) {
                 const float cx = x0 + 12.f + std::min(room, f.TextW(vs, shown.c_str())) + 2.f;
@@ -1954,7 +2039,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
                 const float cx0 = xr - (2 - d) * cell_w - (1 - d) * 12.f, cx1 = cx0 + cell_w;
                 const bool cell_focus = focused && g_ui.bind_col == d;
                 const ImVec2 a = f.P(cx0, cy - 19.f), b = f.P(cx1, cy + 19.f);
-                dl->AddRectFilled(a, b, cell_focus ? Col(PS4_UI_ROW, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_INK, (focused ? 0.1f : 0.3f) * alpha),
+                dl->AddRectFilled(a, b, cell_focus ? Col(BandFill(), alpha) : Col(focused ? BandFill() : g_p5 ? PS4_UI_P5_SMOKE : PS4_UI_INK, (focused ? 0.1f : g_p5 ? 1.f : 0.3f) * alpha),
                                   f.U(6.f));
                 if (cell_focus) {
                     dl->AddRect(f.P(cx0 - 3.f, cy - 22.f), f.P(cx1 + 3.f, cy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
@@ -1964,7 +2049,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
                     Warning(dl, f.P(tx + 9.f, cy), f.U(18.f));
                     tx += 26.f;
                 }
-                const ImU32 col = cell_focus ? Col(PS4_UI_WHITE, alpha) : Col(focused ? PS4_UI_ROW : PS4_UI_WHITE, alpha);
+                const ImU32 col = cell_focus ? Col(PS4_UI_WHITE, alpha) : Col(focused ? OnBand() : PS4_UI_WHITE, alpha);
                 TextFit(dl, f.font, f.U(18.f), f.P(tx, cy - 18.f * 0.64f), col, v.binding[d], f.U(cx1 - tx - 8.f));
                 g_ui.hits.push_back({a, b, HitKind::Cell, index, d});
             }
@@ -1983,7 +2068,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             continue;
         }
         const float y0 = base + ys[i], cy = y0 + kBindHeaderH * 0.5f;
-        const float arc = CircleLeftX(g.c, g.r, cy);
+        const float arc = ListEdge(g, cy);
         if (arc > 1e29f) {
             break;
         }
@@ -2148,8 +2233,8 @@ struct DialogSpec {
     std::string ring_text;
 };
 
-// A dialogue box over a dimmed screen: PAPER, a slanted ROW name tag, buttons in a row (the primary amber).
-// Adds a DialogButton hit per button. prompts: the box's own prompt line (the quit question over the game).
+// A dialogue box over a dimmed screen: PAPER, a slanted ROW name tag, buttons in a row (the primary amber,
+// red in Persona 5's look). Adds a DialogButton hit per button. prompts: the box's own prompt line (the quit question over the game).
 void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, const std::vector<Prompt>* prompts) {
     ImDrawList* dl = f.dl;
     const float k = EaseOut(static_cast<float>((g_ui_time - opened) / 0.15));
@@ -2167,9 +2252,14 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
     const float scale = 0.94f + 0.06f * k;
     const float cx = f.cw * 0.5f, cy = f.ch * 0.5f;
     const float x0 = cx - w * 0.5f * scale, y0 = cy - h * 0.5f * scale, x1 = cx + w * 0.5f * scale, y1 = cy + h * 0.5f * scale;
-    dl->AddRectFilled(f.P(x0 + 6.f, y0 + 8.f), f.P(x1 + 6.f, y1 + 8.f), Col(PS4_UI_INK, 0.5f * k), f.U(10.f));
-    dl->AddRectFilled(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_PAPER, k), f.U(10.f));
-    dl->AddRect(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_WHITE, k), f.U(10.f), 0, f.U(3.f));
+    if (g_p5) {
+        CrookedBox(dl, f.P(x0 - 14.f, y0 - 10.f), f.P(x1 + 16.f, y1 + 12.f), f.U(12.f), Col(PS4_UI_P5_BLACK, k));
+        CrookedBox(dl, f.P(x0 - 6.f, y0 - 2.f), f.P(x1 + 8.f, y1 + 5.f), f.U(8.f), Col(PS4_UI_WHITE, k));
+    } else {
+        dl->AddRectFilled(f.P(x0 + 6.f, y0 + 8.f), f.P(x1 + 6.f, y1 + 8.f), Col(PS4_UI_INK, 0.5f * k), f.U(10.f));
+        dl->AddRectFilled(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_PAPER, k), f.U(10.f));
+        dl->AddRect(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_WHITE, k), f.U(10.f), 0, f.U(3.f));
+    }
     // Name tag over the top edge.
     const float ts = 22.f, tw = f.TextW(ts, d.title.c_str()) + 44.f;
     NameTag(dl, f.P(x0 + 24.f, y0 - 22.f), f.P(x0 + 24.f + tw, y0 + 20.f), Col(PS4_UI_ROW, k));
@@ -2206,11 +2296,20 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
             fill = PS4_UI_ROW;
             ink = PS4_UI_WHITE;
         }
-        dl->AddRectFilled(p0, p1, Col(fill, k), f.U(8.f));
-        if (!primary && !focused) {
+        if (g_p5) {
+            fill = primary ? PS4_UI_P5_RED : focused ? PS4_UI_P5_BLACK : PS4_UI_WHITE;
+            ink = primary || focused ? PS4_UI_WHITE : PS4_UI_P5_BLACK;
+            // The focused button stands on a black shadow.
+            CrookedBox(dl, f.P(a + (focused ? 5.f : -2.f), y + (focused ? 6.f : -2.f)), f.P(b + (focused ? 6.f : 2.f), y + btn_h + (focused ? 7.f : 2.f)),
+                       f.U(7.f), Col(PS4_UI_P5_BLACK, k));
+        }
+        Box(dl, p0, p1, Col(fill, k), f.U(8.f));
+        if (!g_p5 && !primary && !focused) {
             dl->AddRect(p0, p1, Col(PS4_UI_PAPER_LINE, k), f.U(8.f), 0, f.U(2.f));
         }
-        if (focused && f.source != Source::Touch) {
+        if (g_p5 && focused && f.source != Source::Touch) {
+            Sparkle(dl, f.P(a + 18.f, y + btn_h * 0.5f), f.U(8.f), Col(PS4_UI_YELLOW, k));
+        } else if (focused && f.source != Source::Touch) {
             dl->AddRect(f.P(a - 4.f, y - 4.f), f.P(b + 4.f, y + btn_h + 4.f), Col(primary ? PS4_UI_ROW : PS4_UI_ORANGE, k), f.U(10.f),
                         0, f.U(3.f));
             Sparkle(dl, f.P(a + 14.f, y + btn_h * 0.5f), f.U(7.f), Col(primary ? PS4_UI_ROW : PS4_UI_ORANGE, k));
@@ -2263,6 +2362,7 @@ void BuildUi(vk::Extent2D extent) {
         g_requested_page = -1;
     }
     Frame f = MakeFrame(extent);
+    g_p5 = LookIsP5(host);
     // Snapshots of the host's views: the prompts follow the controller labels, a capture or question shows
     // on every page.
     g_controls_valid = false;
@@ -2544,6 +2644,7 @@ void BuildQuitPrompt(vk::Extent2D extent) {
             std::scoped_lock lk{g_mutex};
             host = g_host;
         }
+        g_p5 = LookIsP5(host);
         f.style = PadStyle(host);
     }
     Input in = ReadInput(false);

@@ -124,6 +124,12 @@ One menu for macOS, Linux, iPhone and iPad, drawn with Dear ImGui draw lists by 
 navigation: rows, values, focus and input are the menu's own, so every platform gets the same look and
 rules. It follows the game's CONFIG and song list screens, drawn from scratch.
 
+**Look.** The menu and its dialogs have the look of the game's menus of this run (`[display] menuLook`): the
+description below is Persona 3's. `ps4gpu_draw::Tone` gives Persona 5's colour for each token. In its look the
+backdrop is red with shards, black cracks and stars; SETTINGS is in cut-out letters; the disc is a black
+panel with a slanted edge on torn white paper; the focused row is a red band with white text; ON is cyan;
+tabs, tags, dialogs and their buttons are crooked boxes, the primary answer red.
+
 **Layout.** Laid out in units on a canvas at least 1280 units wide or 720 high (the drawable scaled to fit;
 on touch screens a unit is never smaller than 0.85 points, so rows stay at least 44 points high). The
 canvas keeps clear of the side insets the host reports.
