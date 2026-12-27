@@ -78,7 +78,7 @@ Recomp.app"`) builds the first game when it has to and starts it, so the first-l
 `~/Library/Application Support/PS4Recomp/launcher.json` with `{"folders": {"CUSA12636": "<path>"}}` to skip
 adding the game. With `HOME` set to an empty folder it leaves your own settings and saves alone. Run the game only while holding the project's game lock (`tools/with_game_lock.py`).
 
-A copy unzipped from a download keeps the quarantine attribute, and macOS then runs it translocated
+A copy from a downloaded disk image keeps the quarantine attribute, and macOS then runs it translocated
 (from `/private/var/folders/.../AppTranslocation/`, started again by LaunchServices): environment
 variables such as `HOME` and `PS4RECOMP_LAUNCHER_AUTOPLAY` are dropped and the real home folder is used.
 Run `xattr -dr com.apple.quarantine <app>` on a test copy before starting it with a custom environment.

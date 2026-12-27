@@ -5,13 +5,12 @@ with [your game files](game-files.md) for what the app needs from your copy of t
 
 ## The app will not open
 
-macOS refuses the first start because the app is not notarized. Right-click (Control-click) the app
-and choose Open, or open System Settings, Privacy & Security, and click "Open Anyway" for Persona
-Dancing Recomp (once).
+macOS refuses the first start because the app is not notarized. Open System
+Settings, Privacy & Security, and click "Open Anyway" for Persona Dancing Recomp (once).
 
 ## The app shows an App Translocation hint, or says its build tool was blocked
 
-The app still carries the quarantine mark of the downloaded zip, so macOS runs it from a temporary
+The app still carries the quarantine mark of the downloaded disk image, so macOS runs it from a temporary
 read-only copy (App Translocation) or blocks its helper tools. Move the app to Applications with
 Finder and open it from there, or run this in Terminal and open the app again (details in
 [the macOS app guide](macos-app.md#quarantine-and-app-translocation)):
