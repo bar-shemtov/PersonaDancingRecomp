@@ -1933,6 +1933,73 @@
       "function": "p3d_menu_voice",
       "expect": "push rbp",
       "reason": "Persona 4: what character edi says in the song select (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xf5b20",
+      "function": "p3d_dancer_known",
+      "expect": "push rbp",
+      "reason": "Persona 4: COLLECTION and the save know character edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xdb470",
+      "function": "p3d_voice_list",
+      "expect": "push rbp",
+      "reason": "Persona 4: COLLECTION's viewer lists the voices of character esi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xdb5b0",
+      "function": "p3d_pose_list",
+      "expect": "push rbp",
+      "reason": "Persona 4: COLLECTION's viewer lists the poses (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xdc610",
+      "function": "p3d_viewer_voice",
+      "expect": "push rbp",
+      "reason": "Persona 4: COLLECTION's viewer plays a voice (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xdb9bc",
+      "function": "p3d_hook_viewer_poses",
+      "expect": "mov rdi, qword ptr [rbx+0x8]",
+      "reason": "Persona 4: COLLECTION's viewer rbx makes its list of poses (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xfbf40",
+      "function": "p3d_score_list",
+      "expect": "push rbp",
+      "reason": "Persona 4: its songs in COLLECTION's SCORE (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xf5bb0",
+      "function": "p3d_dancer_new",
+      "expect": "push rbp",
+      "reason": "Persona 4: is character edi NEW in COLLECTION (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xf5b10",
+      "function": "p3d_dancer_seen",
+      "expect": "xor eax, eax",
+      "reason": "Persona 4: character edi was seen in COLLECTION (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xe8f3d",
+      "function": "p3d_hook_collection_place",
+      "expect": "call 0xf7b70",
+      "reason": "Persona 4: where its dancer ebx stands beside COLLECTION's list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xf2dc0",
+      "function": "p3d_hook_collection_place",
+      "expect": "call 0xf7b70",
+      "reason": "Persona 4: where its dancer ebx stands beside COLLECTION's list (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }

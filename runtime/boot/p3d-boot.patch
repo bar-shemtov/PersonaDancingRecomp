@@ -14892,10 +14892,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..9388b1b
+index 0000000..d42411c
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2472 @@
+@@ -0,0 +1,2764 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14949,8 +14949,16 @@ index 0000000..9388b1b
 +void orig_p3d_partner_type(GuestContext *ctx);
 +void orig_p3d_voice_caster(GuestContext *ctx);
 +void orig_p3d_menu_voice(GuestContext *ctx);
++void orig_p3d_dancer_known(GuestContext *ctx);
++void orig_p3d_dancer_new(GuestContext *ctx);
++void orig_p3d_dancer_seen(GuestContext *ctx);
++void orig_p3d_voice_list(GuestContext *ctx);
++void orig_p3d_pose_list(GuestContext *ctx);
++void orig_p3d_viewer_voice(GuestContext *ctx);
++void orig_p3d_score_list(GuestContext *ctx);
 +void orig_p3d_outfit_voice(GuestContext *ctx);
 +static uint32_t own_item(uint32_t item);
++static uint64_t static_text(GuestContext *ctx, int which);
 +void orig_p3d_play_record(GuestContext *ctx);
 +void orig_p3d_equip_table(GuestContext *ctx);
 +void orig_p3d_cast_place(GuestContext *ctx);
@@ -15159,7 +15167,8 @@ index 0000000..9388b1b
 +    return out;
 +}
 +
-+static Bytes archive_file(FILE *f, const Bytes *toc, uint64_t base, const char *path) {
++// The file as it is in the archive, up to "most" bytes.
++static Bytes archive_part(FILE *f, const Bytes *toc, uint64_t base, const char *path, uint64_t most) {
 +    const uint32_t count = be32(toc->data + 28);
 +    const char *slash = strrchr(path, '/'), *file = slash ? slash + 1 : path; // some are in no folder
 +    const size_t length = slash ? (size_t)(slash - path) : 0;
@@ -15170,9 +15179,13 @@ index 0000000..9388b1b
 +        utf_cell(toc, i, "DirName", NULL, &folder);
 +        if (strlen(folder) != length || strncmp(folder, path, length)) continue;
 +        if (!utf_cell(toc, i, "FileOffset", &offset, NULL) || !utf_cell(toc, i, "FileSize", &size, NULL)) continue;
-+        return decompress(read_at(f, base + offset, size));
++        return read_at(f, base + offset, size < most ? size : most);
 +    }
 +    return (Bytes){0};
++}
++
++static Bytes archive_file(FILE *f, const Bytes *toc, uint64_t base, const char *path) {
++    return decompress(archive_part(f, toc, base, path, UINT64_MAX));
 +}
 +
 +// ---- its tables ----
@@ -15259,6 +15272,32 @@ index 0000000..9388b1b
 +static uint8_t g_faces_of[DANCERS + 1][COSTUMES]; // the number of the face in the names of its files
 +static uint32_t g_heights[DANCERS + 1][COSTUMES]; // how far its shoes lift the dancer, a float
 +
++// The poses COLLECTION offers for its dancers: 1 is the step all menus show, then those of P4D's own viewer, which are
++// their dances, and at last the pose they call their persona with.
++enum { MOST_POSES = 8, CALLS_PERSONA = 0xff };
++static uint8_t g_poses[P3D_FACES + 1][MOST_POSES], g_pose_count[P3D_FACES + 1]; // the song of the dance
++static uint32_t g_posing; // the dancer COLLECTION shows
++
++static void add_pose(const char *file) {
++    unsigned dancer, song = CALLS_PERSONA;
++    int end = 0;
++    if ((sscanf(file, "pc%3u_%2u.GAP%n", &dancer, &song, &end) != 2 || !end) && (end = 0, sscanf(file, "pc%3u_ps.GAP%n", &dancer, &end), !end)) return;
++    if (!dancer || dancer > P3D_FACES || file[end]) return;
++    uint8_t *poses = g_poses[dancer], n = 0;
++    while (n < g_pose_count[dancer] && poses[n] < song) n++;
++    if (g_pose_count[dancer] == MOST_POSES || (n < g_pose_count[dancer] && poses[n] == song)) return;
++    memmove(poses + n + 1, poses + n, g_pose_count[dancer]++ - n);
++    poses[n] = (uint8_t)song;
++}
++
++// P3D's viewer has room for three after the step.
++enum { VIEWER_POSES = 3 };
++static uint32_t poses_of(uint32_t id) { return g_pose_count[id] < VIEWER_POSES ? g_pose_count[id] : VIEWER_POSES; }
++static uint32_t pose_of(uint32_t id, uint32_t place) {
++    const uint8_t last = g_pose_count[id] ? g_poses[id][g_pose_count[id] - 1] : 0;
++    return place >= poses_of(id) ? 0 : place == VIEWER_POSES - 1 && last == CALLS_PERSONA ? last : g_poses[id][place];
++}
++
 +static void read_accessories(GuestContext *ctx, FILE *f, const Bytes *toc, uint64_t base) {
 +    for (unsigned dancer = 1; dancer <= P3D_FACES; dancer++) {
 +        char name[64];
@@ -15279,6 +15318,7 @@ index 0000000..9388b1b
 +        if (utf_cell(toc, i, "FileName", NULL, &name) && sscanf(name, "pc%3u_%2u_exhair01.dds", &dancer, &costume) == 2 &&
 +            dancer <= DANCERS && costume < 64 && strlen(name) == strlen("pc001_00_exhair01.dds"))
 +            g_wig_costumes[dancer] |= 1ULL << costume;
++        add_pose(name);
 +    }
 +    // One table: its name, a size, 0x10 bytes and 8 for each costume: u8 face, u8, u8 dancer, u8 costume, float height.
 +    const Bytes info = archive_file(f, toc, base, "dance/table/costume_info_table.arc");
@@ -15467,11 +15507,57 @@ index 0000000..9388b1b
 +    return found;
 +}
 +
++// The lines its own viewer offers for the first eleven dancers, each list up to a 0.
++#define EBOOT_VOICES (0x3bddc0u - EBOOT_TEXT_BIAS)
++#define MOST_VOICES 300u
++static uint16_t g_voice_lines[DANCERS + 1][MOST_VOICES];
++static uint32_t g_voice_count[DANCERS + 1];
++
++static void load_voices(FILE *f) {
++    static const uint32_t kLists[] = {0, 0x460, 0x8d0, 0xd40, 0x11b0, 0x1620, 0x1a90, 0x1f10, 0x2380, 0x27a0, 0x2bb0};
++    for (uint32_t id = 1; id <= 11; id++) {
++        const Bytes t = eboot_table(f, EBOOT_VOICES + kLists[id - 1], MOST_VOICES * 4);
++        uint32_t line, *n = &g_voice_count[id];
++        while (t.data && *n < MOST_VOICES && (line = le32(t.data + 4 * *n)) && line < 1000) g_voice_lines[id][(*n)++] = (uint16_t)line;
++        free(t.data);
++    }
++}
++
++// The add-ons' dancers have no list there. Theirs is Yu's without the lines that are silent: 1000 for each of them in the
++// archives, whose heads say how long each is. "AFS2", u8, u8 4, u8 2, u8, u32 count, u32 alignment, u16 id[], u32 offset[].
++static void load_more_voices(const char *path) {
++    enum { YU = 1, LINES = 1000, HEAD = 16, MOST = HEAD + 6 * 4000, SILENT = 700 };
++    static const struct { const char *file; uint32_t first; uint8_t dancer; } kMore[] = {
++        {"sound/dance/dcommon2.awb", 0, 12}, {"sound/dance/dcommon2.awb", LINES, 13}, {"sound/dance/dcommon3.awb", 0, 14}};
++    FILE *f = fopen(path, "rb");
++    if (!f) return;
++    uint64_t base = 0;
++    const Bytes toc = archive_list(f, &base);
++    for (unsigned i = 0; toc.data && i < sizeof kMore / sizeof kMore[0]; i++) {
++        const Bytes head = archive_part(f, &toc, base, kMore[i].file, MOST);
++        const uint32_t count = head.size >= HEAD && !memcmp(head.data, "AFS2", 4) ? le32(head.data + 8) : 0, id = kMore[i].dancer;
++        if (count && count < 4000 && HEAD + 6 * (size_t)count + 4 <= head.size && head.data[5] == 4 && head.data[6] == 2) {
++            uint8_t speaks[LINES] = {0};
++            const uint8_t *ends = head.data + HEAD + 2 * (size_t)count;
++            for (uint32_t k = 0; k < count; k++) {
++                const uint32_t line = (head.data[HEAD + 2 * k] | (uint32_t)head.data[HEAD + 2 * k + 1] << 8) - kMore[i].first;
++                if (line < LINES) speaks[line] = le32(ends + 4 * k + 4) - le32(ends + 4 * k) > SILENT;
++            }
++            for (uint32_t k = 0; k < g_voice_count[YU]; k++)
++                if (speaks[g_voice_lines[YU][k]]) g_voice_lines[id][g_voice_count[id]++] = g_voice_lines[YU][k];
++        }
++        free(head.data);
++    }
++    free(toc.data);
++    fclose(f);
++}
++
 +static int load_outfits(const char *path) {
 +    FILE *f = fopen(path, "rb");
 +    if (!f) return 0;
 +    const Bytes t = eboot_table(f, EBOOT_OUTFITS, OUTFITS * OUTFIT_SIZE), names = eboot_table(f, EBOOT_OUTFIT_NAMES, OUTFITS * 8);
 +    if (!t.data) { fclose(f); return 0; }
++    load_voices(f);
 +    for (uint32_t i = 1; i < OUTFITS; i++) {
 +        const uint8_t *r = t.data + i * OUTFIT_SIZE;
 +        Outfit *o = &g_outfits[i];
@@ -15807,6 +15893,8 @@ index 0000000..9388b1b
 +    const int outfits = load_outfits(path);
 +    if (!outfits) { fprintf(stderr, "[persona4] no outfits in %s; ignored\n", path); return; }
 +    load_accessories(path);
++    snprintf(path, sizeof path, "%s/data/ps4.cpk", folder);
++    load_more_voices(path);
 +    if (ps4_vfs_mount(MOUNT_POINT, folder)) return;
 +    const char *japanese = chosen_folder(PS4_PERSONA4_JAPANESE);
 +    if (japanese) {
@@ -16106,6 +16194,113 @@ index 0000000..9388b1b
 +    answer(ctx, 0);
 +}
 +
++// ---- COLLECTION ----
++
++static uint64_t g_face_sheet; // once the game has loaded it
++
++static void find_faces(GuestContext *ctx) {
++    if (!g_face_sheet && g_has_face) g_face_sheet = call(ctx, 0xd8a80, static_text(ctx, 3), 0, 0, 0);
++}
++
++// Replaces 0xf5b20: the save knows character edi, who is not "???" then. It has no room for Persona 4's.
++void p3d_dancer_known(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 1);
++    else orig_p3d_dancer_known(ctx);
++}
++
++// Replaces 0xf5bb0: is the character edi NEW in the lists of COLLECTION. Replaces 0xf5b10: it no longer is, or is again.
++void p3d_dancer_new(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_dancer_new(ctx);
++}
++void p3d_dancer_seen(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_dancer_seen(ctx);
++}
++
++void p3d_persona4_collection(GuestContext *ctx) {
++    if (!g_ready) return;
++    const uint64_t list = MEM_U64(ctx->r14);
++    find_faces(ctx);
++    for (uint32_t id = 1; id <= P3D_FACES; id++)
++        if (g_outfits[g_outfit[id]].offered) call(ctx, 0xdaa70, list, id, 0, 0); // (list, character, only when known, select it)
++}
++
++// A list of the viewer: {number, text} for each entry.
++static void add_numbered(GuestContext *ctx, uint64_t list, uint32_t number, uint32_t shown) {
++    const uint64_t entry = call(ctx, 0x200990, call(ctx, 0x200620, list, 0x24, 0, 0), 0, 0, 0);
++    memset(ctx->mem_base + entry, 0, 0x24);
++    MEM_U32(entry) = number;
++    snprintf((char *)ctx->mem_base + entry + 4, 0x20, "%03u\n", shown);
++}
++
++// Replaces 0xdb470: the voices of character esi go into the list rdi. They have none in the running title.
++void p3d_voice_list(GuestContext *ctx) {
++    const uint64_t list = ctx->rdi;
++    const uint32_t id = (uint32_t)ctx->rsi;
++    if (!own_dancer(id)) { orig_p3d_voice_list(ctx); return; }
++    for (uint32_t i = 0; i < g_voice_count[id]; i++) add_numbered(ctx, list, g_voice_lines[id][i], i);
++    if (!g_voice_count[id]) add_numbered(ctx, list, 61, 0); // the viewer cannot do without one: "a song is chosen"
++    answer(ctx, 0);
++}
++
++// Replaces 0xdc610: the viewer rdi = {characters, voices, ...} plays the chosen voice.
++void p3d_viewer_voice(GuestContext *ctx) {
++    const uint64_t viewer = ctx->rdi;
++    uint32_t chosen[2];
++    for (int i = 0; i < 2; i++) {
++        const uint64_t entry = call(ctx, 0x200790, MEM_U64(viewer + 8 * i), 0, 0, 0);
++        chosen[i] = MEM_U32(call(ctx, 0x200990, entry, 0, 0, 0));
++    }
++    if (own_dancer(chosen[0])) {
++        say(ctx, chosen[0], chosen[1]);
++        answer(ctx, 0);
++        return;
++    }
++    ctx->rdi = viewer;
++    orig_p3d_viewer_voice(ctx);
++}
++
++// Before 0xdb9bc `mov rdi, qword ptr [rbx + 0x8]`: the viewer rbx makes the list of poses.
++void p3d_hook_viewer_poses(GuestContext *ctx) {
++    const uint64_t entry = call(ctx, 0x200790, MEM_U64(ctx->rbx), 0, 0, 0);
++    const uint32_t id = MEM_U32(call(ctx, 0x200990, entry, 0, 0, 0));
++    g_posing = own_dancer(id) && id <= P3D_FACES ? id : 0;
++}
++
++// Replaces 0xdb5b0: the poses go into the list rdi, and the shown one is chosen.
++void p3d_pose_list(GuestContext *ctx) {
++    const uint64_t list = ctx->rdi;
++    if (!g_posing) { orig_p3d_pose_list(ctx); return; }
++    const uint32_t shown = (uint32_t)call(ctx, 0xf77a0, call(ctx, 0xf70d0, 0, 0, 0, 0), 0, 0, 0);
++    const uint32_t count = 1 + poses_of(g_posing);
++    for (uint32_t i = 0; i < count; i++) add_numbered(ctx, list, i, i + 1);
++    call(ctx, 0x2017e0, call(ctx, 0x200940, list, 0, 0, 0), shown < count ? shown : 0, 0, 0);
++    answer(ctx, 0);
++}
++
++// Replaces 0xfbf40: the songs of title esi, 0 or 1, go into the list of SCORE rdi, with the records of difficulty edx from 1 on
++// or the best of all four. The game asks for both titles and then sorts by the number at +0x0c. Persona 4's come last.
++void p3d_score_list(GuestContext *ctx) {
++    enum { ENTRY = 0x18, SCORE = 8, AFTER_ALL = 100000, KINDS = 0x434c10 };
++    const uint64_t list = ctx->rdi;
++    const uint32_t title = (uint32_t)ctx->rsi, difficulty = (uint32_t)ctx->rdx;
++    orig_p3d_score_list(ctx);
++    if (title != 1 || difficulty > 4) return;
++    for (uint32_t song = 1; song <= SONGS; song++) {
++        if (!p3d_persona4_song_listed(song)) continue;
++        uint32_t best = difficulty ? difficulty : 1;
++        uint64_t record = 0;
++        for (uint32_t d = difficulty ? difficulty : 1; d <= (difficulty ? difficulty : 4); d++) {
++            const uint64_t r = call(ctx, 0x170290, MEM_U32(KINDS + 4 * (d - 1)), song, 0, 0);
++            if (!record || MEM_U32(r + SCORE) >= MEM_U32(record + SCORE)) record = r, best = d;
++        }
++        const uint64_t entry = call(ctx, 0x200990, call(ctx, 0x200620, list, ENTRY, 0, 0), 0, 0, 0);
++        MEM_U32(entry) = song, MEM_U32(entry + 4) = MEM_U32(record + SCORE), MEM_U32(entry + 8) = best;
++        MEM_U32(entry + 0x0c) = AFTER_ALL + song, MEM_U64(entry + 0x10) = record;
++    }
++}
++
 +// ---- the song list of the menus ----
 +//
 +// The task that shows the list makes it from the numbers 0 to 0x19fab0, each with its song (0x19f9c0). Persona 4's
@@ -16233,12 +16428,84 @@ index 0000000..9388b1b
 +    return id < sizeof as_tall ? as_tall[id] : id;
 +}
 +
++// Before 0xe8f3d and 0xf2dc0 `call 0xf7b70`: beside COLLECTION's list everyone stands at (xmm0, xmm1), xmm2 away. Those of
++// Persona 4 who are much shorter get what the other menus change for them. ebx = character.
++void p3d_hook_collection_place(GuestContext *ctx) {
++    enum { ANYONE = 1 };
++    const uint32_t id = (uint32_t)ctx->rbx;
++    if (!own_dancer(id)) return;
++    float place[2], usual[2];
++    memcpy(place, ctx->mem_base + MENU_PLACES + 12 * menu_place(ctx, id) + 4, sizeof place);
++    memcpy(usual, ctx->mem_base + MENU_PLACES + 12 * ANYONE + 4, sizeof usual);
++    ctx->xmm[1].f32[0] += place[0] - usual[0], ctx->xmm[2].f32[0] += place[1] - usual[1];
++}
++
++// What the game saves for a character is at a fixed distance from its save, 4 bytes for each place in the cast, and
++// Persona 4's dancers have the numbers of others there. Theirs is in a block of the port instead: the place in the game's
++// table that is there.
++//
++// The favorites (0xc3d20-0xc4840) are 8 of {costume, hair, two accessories, lenses, wig}, each for 33 places. Which
++// costumes someone has worn (0xc4840) counts for SOCIAL and is kept nowhere for them.
++enum { SAVE = 0x7e9118, PLACES = 33, FAVORITES = 8, FAVORITE_ITEMS = 6, FAVORITES_AT = 0x10b94, WORN_AT = 0x12464 };
++typedef struct { uint32_t item[FAVORITES][FAVORITE_ITEMS][PLACES]; } Favorites;
++static uint64_t g_favorites; // Favorites and then the costumes worn: in memory of the game's heap, taken when first asked for
++static Favorites g_favorites_host, *g_favorites_now = &g_favorites_host; // where they are until then
++
++static uint64_t heap_block(GuestContext *ctx, uint32_t size) {
++    const uint64_t heap = call(ctx, 0x1d8fa0, 0, 0, 0, 0), class = call(ctx, 0x1d9280, size, 0, 0, 0);
++    ctx->r8 = 0x449570, ctx->r9 = 0; // the source file it keeps with the memory
++    MEM_U32((ctx->rsp - 0x100) & ~15ULL) = 1; // on the stack of the call
++    const uint64_t at = call(ctx, 0x1d8c00, heap, class, size, 8);
++    if (!at || at + size > ctx->mem_size) fail("the game has no memory left", at);
++    return at;
++}
++
++static uint32_t place_of(GuestContext *ctx, uint64_t block, uint32_t table, uint32_t id) {
++    const uint64_t there = MEM_U64(SAVE) + table;
++    if (block < there || (block - there) % 4 || (block - there) / 4 > UINT32_MAX - PLACES) fail("saved items out of reach", block);
++    return (uint32_t)((block - there) / 4) + id;
++}
++
++static void place_favorites(GuestContext *ctx) {
++    enum { SIZE = sizeof(Favorites) + 4 * PLACES };
++    if (g_favorites) return;
++    uint64_t at = 0;
++    for (uint32_t size = SIZE; at < MEM_U64(SAVE) + WORN_AT && size < 64 * SIZE; size *= 2) at = heap_block(ctx, size); // behind the save
++    memset(ctx->mem_base + at, 0, SIZE);
++    memcpy(ctx->mem_base + at, &g_favorites_host, sizeof g_favorites_host);
++    g_favorites = at, g_favorites_now = (Favorites *)(ctx->mem_base + at);
++}
++
++// Before they had a block, a dancer's favorites replaced those of the character with the same place. They go where they belong.
++static void rescue_favorites(GuestContext *ctx) {
++    Favorites *game = (Favorites *)(ctx->mem_base + MEM_U64(SAVE) + FAVORITES_AT), *own = g_favorites_now;
++    for (int n = 0; n < FAVORITES; n++)
++        for (uint32_t id = 1; id <= DANCERS; id++) {
++            if (!own_item(game->item[n][0][id])) continue;
++            const int empty = !own->item[n][0][id];
++            for (int i = 0; i < FAVORITE_ITEMS; i++) {
++                if (empty) own->item[n][i][id] = game->item[n][i][id];
++                game->item[n][i][id] = 0;
++            }
++        }
++}
++
 +void p3d_cast_place(GuestContext *ctx) {
-+    enum { MENU_DANCER = 0x172400, MENU_DANCER_END = 0x176000 };
++    enum { MENU_DANCER = 0x172400, MENU_DANCER_END = 0x176000, FAVORITE = 0xc3d20, WORE = 0xc4840, WORE_END = 0xc4940 };
 +    const uint32_t id = (uint32_t)ctx->rdi;
-+    if (!own_dancer(id)) { orig_p3d_cast_place(ctx); return; }
 +    const uint64_t from = MEM_U64(ctx->rsp);
-+    answer(ctx, from >= MENU_DANCER && from < MENU_DANCER_END ? menu_place(ctx, id) : id);
++    const int favorite = from >= FAVORITE && from < WORE, wore = from >= WORE && from < WORE_END;
++    if (g_ready && (favorite || (wore && own_dancer(id)))) {
++        place_favorites(ctx);
++        ctx->rdi = id;
++    }
++    if (g_ready && favorite) {
++        rescue_favorites(ctx);
++        if (own_dancer(id)) { answer(ctx, place_of(ctx, g_favorites, FAVORITES_AT, id)); return; }
++    }
++    if (!own_dancer(id)) { orig_p3d_cast_place(ctx); return; }
++    if (wore) answer(ctx, place_of(ctx, g_favorites + sizeof(Favorites), WORN_AT, id));
++    else answer(ctx, from >= MENU_DANCER && from < MENU_DANCER_END ? menu_place(ctx, id) : id);
 +}
 +
 +// ---- what is saved ----
@@ -16260,7 +16527,9 @@ index 0000000..9388b1b
 +    uint16_t worn[SONGS + 1][DANCERS + 1][SLOTS];
 +    uint32_t banned[ACCESSORIES / 32 + 1];
 +} SaveTail;
-+static const char kTailMagic[8] = "P4WEAR1";
++typedef struct { char magic[8]; Favorites favorites; } SaveFavorites; // after that. Older ones end before
++static const char kTailMagic[8] = "P4WEAR1", kFavoritesMagic[8] = "P4FAVO1";
++static SaveFavorites g_hidden; // those with an outfit whose add-on is not there: saved again
 +static SaveTail g_extra;
 +static const char kSaveMagic[8] = "P4SAVE1";
 +static uint32_t g_flags[FLAGS / 32];
@@ -16283,6 +16552,8 @@ index 0000000..9388b1b
 +    memset(g_worn, 0, sizeof g_worn);
 +    memset(g_banned, 0, sizeof g_banned);
 +    memset(&g_extra, 0, sizeof g_extra);
++    memset(&g_hidden, 0, sizeof g_hidden);
++    memset(g_favorites_now, 0, sizeof *g_favorites_now);
 +    memset(g_records_host, 0, RECORDS_SIZE);
 +    memset(g_replays_now, 0, REPLAYS_SIZE);
 +    FILE *f = fopen(path, "rb");
@@ -16292,8 +16563,14 @@ index 0000000..9388b1b
 +                      fread(g_records_host, RECORDS_SIZE, 1, f) == 1 && fread(g_replays_now, REPLAYS_SIZE, 1, f) == 1;
 +    if (known && (fread(&g_extra, sizeof g_extra, 1, f) != 1 || memcmp(g_extra.magic, kTailMagic, 8)))
 +        memset(&g_extra, 0, sizeof g_extra);
++    if (known && (fread(&g_hidden, sizeof g_hidden, 1, f) != 1 || memcmp(g_hidden.magic, kFavoritesMagic, 8)))
++        memset(&g_hidden, 0, sizeof g_hidden);
 +    fclose(f);
 +    if (known) {
++        for (int n = 0; n < FAVORITES; n++)
++            for (uint32_t id = 1; id <= DANCERS; id++)
++                for (int i = 0; i < FAVORITE_ITEMS && g_outfits[own_item(g_hidden.favorites.item[n][0][id])].offered; i++)
++                    g_favorites_now->item[n][i][id] = g_hidden.favorites.item[n][i][id];
 +        memcpy(g_flags, head.flags, sizeof g_flags);
 +        memcpy(g_worn, head.outfits, sizeof g_worn);
 +        memcpy(g_banned, head.banned, sizeof g_banned);
@@ -16314,11 +16591,20 @@ index 0000000..9388b1b
 +    memcpy(head.outfits, g_worn, sizeof g_worn);
 +    memcpy(head.banned, g_banned, sizeof g_banned);
 +    memcpy(g_extra.magic, kTailMagic, 8);
++    SaveFavorites last = {.favorites = *g_favorites_now};
++    memcpy(last.magic, kFavoritesMagic, 8);
++    for (int n = 0; n < FAVORITES; n++)
++        for (uint32_t id = 1; id <= DANCERS; id++) {
++            const uint32_t outfit = own_item(g_hidden.favorites.item[n][0][id]);
++            for (int i = 0; i < FAVORITE_ITEMS && outfit && !g_outfits[outfit].offered && !g_favorites_now->item[n][0][id]; i++)
++                last.favorites.item[n][i][id] = g_hidden.favorites.item[n][i][id];
++        }
 +    char next[1200];
 +    if (snprintf(next, sizeof next, "%s.new", path) >= (int)sizeof next) return;
 +    FILE *f = fopen(next, "wb");
 +    int written = f && fwrite(&head, sizeof head, 1, f) == 1 && fwrite(g_records_host, RECORDS_SIZE, 1, f) == 1 &&
-+                  fwrite(g_replays_now, REPLAYS_SIZE, 1, f) == 1 && fwrite(&g_extra, sizeof g_extra, 1, f) == 1;
++                  fwrite(g_replays_now, REPLAYS_SIZE, 1, f) == 1 && fwrite(&g_extra, sizeof g_extra, 1, f) == 1 &&
++                  fwrite(&last, sizeof last, 1, f) == 1;
 +    if (f && fclose(f)) written = 0;
 +    if (!written || rename(next, path)) fprintf(stderr, "[persona4] WARNING: cannot write %s\n", path);
 +}
@@ -16356,11 +16642,7 @@ index 0000000..9388b1b
 +
 +static uint32_t replay_place(GuestContext *ctx, uint32_t song, uint32_t difficulty) {
 +    if (!g_replays) {
-+        const uint64_t heap = call(ctx, 0x1d8fa0, 0, 0, 0, 0), class = call(ctx, 0x1d9280, REPLAYS_SIZE, 0, 0, 0);
-+        ctx->r8 = 0x449570, ctx->r9 = 0; // the source file it keeps with the memory
-+        MEM_U32((ctx->rsp - 0x100) & ~15ULL) = 1; // on the stack of the call
-+        g_replays = call(ctx, 0x1d8c00, heap, class, REPLAYS_SIZE, 8);
-+        if (!g_replays || g_replays + REPLAYS_SIZE > ctx->mem_size) fail("no memory for replays", g_replays);
++        g_replays = heap_block(ctx, REPLAYS_SIZE);
 +        memcpy(ctx->mem_base + g_replays, g_replays_host, REPLAYS_SIZE);
 +        g_replays_now = ctx->mem_base + g_replays;
 +    }
@@ -16530,10 +16812,14 @@ index 0000000..9388b1b
 +
 +// ---- file names ----
 +
++static int g_own_picture; // the last picture for the results is of a Persona 4 dancer
++
 +// dance/player/p4/... as P3D would name P4D's files -> their names on P4D's disc. Returns 0 for all others.
 +static int persona4_path(const char *path, char *to, size_t size) {
 +    unsigned number;
-+    if (sscanf(path, "dance/ui/chara/c%3u.gnf", &number) == 1 && number < 100) {
++    const int picture = sscanf(path, "dance/ui/chara/c%3u.gnf", &number) == 1;
++    if (picture) g_own_picture = number < 100;
++    if (picture && number < 100) {
 +        snprintf(to, size, "dance/ui/chara/c%03u.tga", number);
 +        return 1;
 +    }
@@ -16554,7 +16840,12 @@ index 0000000..9388b1b
 +    unsigned folder, id, song;
 +    int end = 0;
 +    if (sscanf(rest, "pose/pcp%3u_%*u%n", &id, &end) == 1 && end) { // of those lined up before the song. They have none:
-+        snprintf(to, size, "dance/player/step/pcs%03u%s", id, rest + end); // their step instead
++        unsigned pose = 0;
++        sscanf(rest, "pose/pcp%*3u_%u", &pose);
++        const uint32_t song = id && id == g_posing ? pose_of(id, pose) : 0;
++        if (!song) snprintf(to, size, "dance/player/step/pcs%03u%s", id, rest + end); // their step instead
++        else if (song == CALLS_PERSONA) snprintf(to, size, "dance/player/%03u/pc%03u_ps%s", id, id, rest + end);
++        else snprintf(to, size, "dance/player/%s%.*u/pc%03u_%02u%s", rest[end] == '.' ? "view" : "", rest[end] == '.' ? 0 : 3, rest[end] == '.' ? 0 : id, id, song, rest + end);
 +        return 1;
 +    }
 +    end = 0;
@@ -17051,6 +17342,7 @@ index 0000000..9388b1b
 +void p3d_persona4_clear_places(GuestContext *ctx, uint64_t work) {
 +    enum { WORN = 0xb90, CHOSEN_LIST = 0x7e0, LISTS = 0xb8 };
 +    if (!g_ready) return;
++    g_posing = 0; // COLLECTION is closed: they line up in their step again
 +    const uint64_t list = MEM_U64(work + LISTS + 8 * (uint64_t)(MEM_U16(work + CHOSEN_LIST) & 3));
 +    const uint64_t entry = list ? call(ctx, 0x200790, list, 0, 0, 0) : 0;
 +    const uint64_t data = entry ? call(ctx, 0x200990, entry, 0, 0, 0) : 0;
@@ -17165,7 +17457,7 @@ index 0000000..9388b1b
 +#define TITLES_ARCHIVE "P4_COMMON"
 +#define TITLES "P4_MUSIC_TITLE"
 +#define FACES "P4_FACES"
-+static uint64_t g_titles, g_face_sheet;
++static uint64_t g_titles;
 +
 +static uint64_t static_text(GuestContext *ctx, int which) {
 +    static uint64_t page;
@@ -17228,7 +17520,7 @@ index 0000000..9388b1b
 +    static const uint8_t later[] = {60, 61, 62, 79, 66, 67, 68, 69, 70, 71};
 +    if (!p3d_persona4_song(song) || song == 31 || song == 32) return 0;
 +    if (!g_titles) g_titles = call(ctx, 0xd8a80, static_text(ctx, 1), 0, 0, 0);
-+    if (!g_face_sheet && g_has_face) g_face_sheet = call(ctx, 0xd8a80, static_text(ctx, 3), 0, 0, 0);
++    find_faces(ctx);
 +    ctx->rdi = song;
 +    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[music_of(song) - 32]) : 0;
 +}
@@ -17250,7 +17542,7 @@ index 0000000..9388b1b
 +// 960x544, where the picture is half its size. Persona 4 has its middle at (708, 288) (0x3b9f64 and 0x3ba770 of its
 +// program).
 +void p3d_hook_result_picture(GuestContext *ctx) {
-+    if (!g_dancing) return;
++    if (!g_own_picture) return; // COLLECTION shows the results of songs too
 +    ctx->xmm[0].f32[0] = 708 - (uint32_t)ctx->r15 / 4.0f;
 +    ctx->xmm[1].f32[0] = 288 - (uint32_t)ctx->r14 / 4.0f;
 +}
@@ -17370,10 +17662,10 @@ index 0000000..9388b1b
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..b0ac211
+index 0000000..89029a0
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,58 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -17395,6 +17687,7 @@ index 0000000..b0ac211
 +void p3d_persona4_clear_places(GuestContext *ctx, uint64_t work); // every frame of the song select
 +int p3d_persona4_save_flag(uint32_t flag, int set); // of the flags 0xf000 to 0xf1ff: its value, -1: not one of them
 +int p3d_persona4_song_listed(uint32_t song); // the menus show it
++void p3d_persona4_collection(GuestContext *ctx); // its dancers come last in COLLECTION's list (r14 -> list)
 +
 +// Replacements (P3D's addresses).
 +void p3d_stage_index(GuestContext *ctx);        // 0x58cb0 (song) -> the index of its tables
@@ -20814,10 +21107,10 @@ index 0000000..a609049
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_records.c b/pkg/runtime/games/p3d/p3d_records.c
 new file mode 100644
-index 0000000..dda8954
+index 0000000..72a3b6a
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_records.c
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,234 @@
 +// Progress as if each title were played on its own (games/p3d/p3d_records.h).
 +//
 +// The rules of both titles are in both executables: which songs open which (P3D 0x64fb00), the partners, what
@@ -20829,6 +21122,7 @@ index 0000000..dda8954
 +// The second set is in use while the results of the other title's song are written and while a condition of
 +// one of its characters is checked. Which modifiers are unlocked stays common: there is one CUSTOMIZE menu.
 +#include "p3d_records.h"
++#include "p3d_persona4.h"
 +
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -21035,7 +21329,7 @@ index 0000000..dda8954
 +// COLLECTION lists the title's own eight dancers and then guests. r14 = {list, ...}, r15d = the entry to select, the
 +// first known one, or -1.
 +void p3d_hook_collection_characters(GuestContext *ctx) {
-+    if (!p3d_other_game_ready()) return;
++    if (!p3d_other_game_ready()) { p3d_persona4_collection(ctx); return; }
 +    const Game *g = game();
 +    const uint64_t rsp = ctx->rsp, list = MEM_U64(ctx->r14);
 +    ctx->rsp = (rsp - 8) & ~15ULL;
@@ -21049,6 +21343,7 @@ index 0000000..dda8954
 +        ctx->r15 = (uint32_t)ctx->rax - 1;
 +    }
 +    ctx->rsp = rsp;
++    p3d_persona4_collection(ctx);
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_records.h b/pkg/runtime/games/p3d/p3d_records.h
 new file mode 100644
