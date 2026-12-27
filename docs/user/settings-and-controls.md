@@ -75,9 +75,9 @@ A malformed file is reported and ignored (and never overwritten). Per-run overri
 ## Songs of the other game
 
 With your own decrypted copies of both games, P3D can play the 25 songs from P5D's disc with their
-dancers, stages, partners and movies, and P5D the 25 from P3D's. In the launcher, choose the other
-game's folder (the one with `eboot.bin`) and the folder with its DLC on the **Extras** page. Or close the
-game and write them in its `config.toml`. For P3D those are P5D's folders:
+dancers, stages, partners and movies, and P5D the 25 from P3D's. In the launcher, add both
+games and leave **Both in one** on; each game then also gets the other's DLC folder. Or close the
+game and write the folders in its `config.toml`. For P3D those are P5D's folders:
 
 ```toml
 [otherGame]

@@ -30,7 +30,7 @@ by playing and by targeted tests, not proven for every code path.
 
 1. Open the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases) and download the `…-macos-arm64.zip` from the newest release.
 2. Move `Persona Dancing Recomp.app` to Applications. Right-click it and choose **Open**.
-3. Choose your decrypted game folder. The app builds the game in about a minute, then starts it.
+3. Add your decrypted game folder, for one game or both, and click **Build**. It takes about a minute; then click **Play**.
 
 **iPhone and iPad:** the Mac app builds a personal package for your device. See the
 [iOS guide](docs/user/ios-app.md).
@@ -39,7 +39,7 @@ by playing and by targeted tests, not proven for every code path.
 
 1. Install a C compiler once, for example `sudo apt install build-essential` or `sudo dnf install gcc glibc-devel`.
 2. Download the `…-linux-x86_64.AppImage` from the same release, make it executable and run it.
-3. Choose your decrypted game folder. The launcher builds the game on your PC, then starts it.
+3. Add your decrypted game folder, for one game or both, click **Build**, then **Play**.
 
 The [Linux guide](docs/user/linux-app.md) covers other distributions and FUSE.
 

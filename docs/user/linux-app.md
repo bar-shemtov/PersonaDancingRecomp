@@ -23,8 +23,8 @@ To check the download, put `SHA256SUMS.txt` next to it and run
   - Fedora, Nobara: `sudo dnf install gcc glibc-devel`
   - Arch, Manjaro, SteamOS desktop mode with a writable system: `sudo pacman -S --needed base-devel`
   - openSUSE: `sudo zypper install gcc glibc-devel`
-- Your own decrypted dump of the supported game: the extracted folder with `eboot.bin` and
-  `sce_sys/param.sfo` (title id CUSA12636, version 01.00). [Your game files](game-files.md) explains
+- Your own decrypted dump of a supported game: the extracted folder with `eboot.bin` and
+  `sce_sys/param.sfo` (Persona 3 Dancing CUSA12636 or Persona 5 Dancing CUSA12380, version 01.00). [Your game files](game-files.md) explains
   what is needed.
 - About 2 GB of free disk space and a few minutes for the first build.
 
@@ -37,17 +37,20 @@ graphics library) is inside the AppImage.
    Properties > Permissions > "Allow executing").
 2. Run it. If it reports that FUSE is missing, install `fuse3` (or `libfuse2` on older systems), or
    start it with `--appimage-extract-and-run`.
-3. In **Game**, choose the extracted game folder. Once the checks pass, continue.
-4. In **Extras**, optionally choose a DLC folder and a save folder, and the other game's folder and its DLC to
-   [add its songs, dancers and outfits](settings-and-controls.md#songs-of-the-other-game).
-5. **Build the Game**. If the compiler is missing, the launcher says so; install it as above and
+3. Click **Add game** on Persona 3's or Persona 5's side and choose the extracted game folder, or drop the
+   folder on the window. One game is enough. With both, the switch at the bottom puts
+   [the songs, dancers and SOCIAL of both](settings-and-controls.md#songs-of-the-other-game) in either one.
+4. Optional: **Folders & options…** holds the game's DLC folder, its save folder and, with both games, whose
+   menus it shows. Changes are saved at once.
+5. Click **Build**. If the compiler is missing, the launcher says so; install it as above and
    choose Check Again.
-6. **Play**.
+6. Click **Play**.
 
 The built game, its settings, saves and logs stay in `~/.local/share/PS4Recomp` (or
 `$XDG_DATA_HOME/PS4Recomp`): `CUSA12636/app-build/current` is the game, `CUSA12636/config.toml` the
 settings, `saves/` the saves and `CUSA12636/logs/game.log` the last run's log. The game keeps working
-when the AppImage is moved or deleted; a newer AppImage suggests a Rebuild.
+when the AppImage is moved or deleted; with a newer AppImage the button says **Update** first. For Persona 5
+Dancing the folder is `CUSA12380`.
 
 ## Problems
 
@@ -55,5 +58,5 @@ when the AppImage is moved or deleted; a newer AppImage suggests a Rebuild.
 | --- | --- |
 | "Build tools needed": C compiler not found, or the probe fails to link | install the compiler as above, then Check Again |
 | The AppImage does not start: `fuse: ... not found` | install `fuse3`/`libfuse2`, or run with `--appimage-extract-and-run` |
-| The game window stays black or the game ends at start | check the Vulkan driver (`vulkaninfo --summary`); the log tail in the launcher and `logs/game.log` show the reason |
+| The game window stays black or the game ends at start | check the Vulkan driver (`vulkaninfo --summary`); the log in the launcher and `logs/game.log` show the reason |
 | No sound | the game uses PulseAudio (PipeWire desktops provide it through `pipewire-pulse`) or ALSA through SDL3; check the default output device |
