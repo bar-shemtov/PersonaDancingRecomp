@@ -158,7 +158,7 @@ def main():
     source.add_argument("--game", type=Path)
     source.add_argument("--smoke", action="store_true")
     parser.add_argument("--other-game", type=Path, help="folder of the other game, for the display of its songs and events")
-    parser.add_argument("--persona4", type=Path, help="folder of Persona 4: Dancing All Night, for its songs (P3D only)")
+    parser.add_argument("--persona4", type=Path, help="folder of Persona 4: Dancing All Night, for its songs")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check", action="store_true", help="only validate the --game folder")
     parser.add_argument("--opt", choices=("0", "1", "2", "3", "s"), default="2")

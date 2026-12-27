@@ -109,7 +109,6 @@ struct Game: Identifiable {
     var persona4 = "", persona4DLC = "", persona4Japanese = ""
 
     var short: String { look == .p3 ? "Persona 3" : "Persona 5" }
-    var takesPersona4: Bool { look == .p3 } // the builder copies its functions into Persona 3 only
     var usable: Bool { [.unbuilt, .stale, .ready, .building, .running].contains(state) }
     var supportFolder: URL { LauncherSettings.supportRoot.appendingPathComponent(id) }
 }
@@ -750,21 +749,19 @@ struct SettingsPanel: View {
             Divider()
             row("DLC", game.dlc, "One folder for each add-on. Optional.", clear: "Clear", { model.set(i, ["--clear", "dlc"]) }) { model.chooseDLC(i) }
             row("Saves", game.saves, "In the app's own folder", clear: "Clear", { model.set(i, ["--clear", "saves"]) }) { model.chooseSaves(i) }
-            if game.takesPersona4 {
-                Divider()
-                row("Persona 4", game.persona4, "Dancing All Night, US release: adds its songs, dancers and outfits. Optional.", clear: "Remove",
-                    { model.set(i, ["--clear", "persona4"]) }) {
-                    model.choosePersona4(i, "--persona4", "the decrypted folder of Persona 4: Dancing All Night, with eboot.bin and sce_sys")
+            Divider()
+            row("Persona 4", game.persona4, "Dancing All Night, US release: adds its songs, dancers and outfits. Optional.", clear: "Remove",
+                { model.set(i, ["--clear", "persona4"]) }) {
+                model.choosePersona4(i, "--persona4", "the decrypted folder of Persona 4: Dancing All Night, with eboot.bin and sce_sys")
+            }
+            if !game.persona4.isEmpty {
+                row("Persona 4 DLC", game.persona4DLC, "One folder for each add-on. Optional.", clear: "Clear",
+                    { model.set(i, ["--clear", "persona4-dlc"]) }) {
+                    model.choosePersona4(i, "--persona4-dlc", "the folder that contains the DLC folders of Persona 4")
                 }
-                if !game.persona4.isEmpty {
-                    row("Persona 4 DLC", game.persona4DLC, "One folder for each add-on. Optional.", clear: "Clear",
-                        { model.set(i, ["--clear", "persona4-dlc"]) }) {
-                        model.choosePersona4(i, "--persona4-dlc", "the folder that contains the DLC folders of Persona 4")
-                    }
-                    row("Persona 4 in Japanese", game.persona4Japanese, "A folder of the game with Japanese voices. Optional.", clear: "Clear",
-                        { model.set(i, ["--clear", "persona4-japanese"]) }) {
-                        model.choosePersona4(i, "--persona4-japanese", "a folder of Persona 4: Dancing All Night with Japanese voices")
-                    }
+                row("Persona 4 in Japanese", game.persona4Japanese, "A folder of the game with Japanese voices. Optional.", clear: "Clear",
+                    { model.set(i, ["--clear", "persona4-japanese"]) }) {
+                    model.choosePersona4(i, "--persona4-japanese", "a folder of Persona 4: Dancing All Night with Japanese voices")
                 }
             }
             Divider()

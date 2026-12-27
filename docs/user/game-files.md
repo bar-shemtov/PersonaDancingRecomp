@@ -8,7 +8,7 @@ cannot use.
 
 - A PS4 game that you own, version **01.00**: Persona 3: Dancing in Moonlight (title id **CUSA12636**) or
   Persona 5: Dancing in Starlight (**CUSA12380**). With both, each can play the other's songs.
-  Persona 4: Dancing All Night (**CUSA12112**) is optional and adds its songs to Persona 3.
+  Persona 4: Dancing All Night (**CUSA12112**) is optional and adds its songs to either game.
   Other regions, versions or games are refused by name.
 - A **decrypted, extracted** copy of the installed game: a folder, not a `.pkg` file. At the top of that
   folder are `eboot.bin` (the game's executable), the `sce_sys` folder with `param.sfo` in it, and

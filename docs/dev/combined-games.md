@@ -4,7 +4,7 @@ Each game can use the other's disc: its songs, dancers, stages, movies, outfits 
 game with the features of both. This guide says how the current state works, how to change and
 test it, and what is still missing. The user's view is in
 [Songs of the other game](../user/settings-and-controls.md#songs-of-the-other-game).
-[Persona 4's songs](persona4.md) can be added to P3D as well.
+[Persona 4's songs](persona4.md) can be added to both as well.
 
 ## Why it works
 
@@ -204,6 +204,5 @@ song and COLLECTION. What is left for one game with everything (ideas, not decis
 | Song list | The other game's songs come last, then Persona 4's | One list with a filter for P3, P4, P5 and add-ons |
 | Tutorial and trophies | Not looked at | Which of them read the title directly? |
 | One start | One launcher, two games to build | Start either game, or one base game only? |
-| P4D in P5D | P3D has its songs | [Where to start](open-work.md#persona-4-in-p5d) |
 
 Smaller things that are missing or fragile are in [open work](open-work.md).

@@ -1157,15 +1157,13 @@ void SettingsPanel(Launcher& model, int i, float width) {
     Line(width);
     folder("DLC", game.settings.dlc, "One folder for each add-on. Optional.", &SettingsChange::dlc);
     folder("Saves", game.settings.saves, "In the launcher's own folder", &SettingsChange::saves);
-    if (TakesPersona4(game.id)) {
-        Line(width);
-        folder("Persona 4", game.settings.persona4, "Dancing All Night (CUSA12112): adds its songs, dancers and outfits. Optional.",
-               &SettingsChange::persona4);
-        if (!game.settings.persona4.empty()) {
-            folder("Persona 4 DLC", game.settings.persona4Dlc, "One folder for each add-on. Optional.", &SettingsChange::persona4Dlc);
-            folder("Persona 4 in Japanese", game.settings.persona4Japanese, "A folder of the game with Japanese voices. Optional.",
-                   &SettingsChange::persona4Japanese);
-        }
+    Line(width);
+    folder("Persona 4", game.settings.persona4, "Dancing All Night (CUSA12112): adds its songs, dancers and outfits. Optional.",
+           &SettingsChange::persona4);
+    if (!game.settings.persona4.empty()) {
+        folder("Persona 4 DLC", game.settings.persona4Dlc, "One folder for each add-on. Optional.", &SettingsChange::persona4Dlc);
+        folder("Persona 4 in Japanese", game.settings.persona4Japanese, "A folder of the game with Japanese voices. Optional.",
+               &SettingsChange::persona4Japanese);
     }
     Line(width);
     const ImVec2 start = ImGui::GetCursorPos();

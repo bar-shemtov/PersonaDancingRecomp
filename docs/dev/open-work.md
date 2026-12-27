@@ -11,16 +11,7 @@ The one list of what is wrong, missing or fragile and not finished. Reviewed 202
 
 | What | What is known |
 | --- | --- |
-| Persona 4's songs in P5D | Only P3D has them. See [below](#persona-4-in-p5d) |
 | Touch in long partner lists | See [below](#touch-in-persona-5s-menus) |
-
-### Persona 4 in P5D
-
-- `p3d_persona4.c` has its hooks' addresses and about 200 guest addresses of P3D as numbers. They need a table for each
-  game, as `kGames` in `p3d_other_game.c`.
-- The 130 or so hooks need their P5D addresses: `tools/dev/port_hooks.py` proposes them, each one has to be read.
-- It needs `runtime/boot/graft-p4d-into-p5d.json` from `tools/dev/graft_profile.py`. The builders and the launcher offer the
-  folder as soon as that file exists, except `takesPersona4` in `LauncherApp.swift`, which names Persona 3.
 
 ### Touch in Persona 5's menus
 
@@ -38,7 +29,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - `PS4_MOUSE_DEBUG=1` logs each list with its caller, `touch <x> <y>` ([dev control](testing.md)) taps. Extend
   `tests/runtime/game_mouse_test.py` with each new place.
 
-## Persona 4's songs in P3D
+## Persona 4's songs
 
 - **Not tested:** two dancers with accessories at once; RANDOM and its ban for accessories; the preview of accessories on Kanji,
   Naoto, Kanami, Margaret and Adachi; accessories in a song on an iPhone.

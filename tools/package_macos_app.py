@@ -368,7 +368,7 @@ def main() -> int:
                 grafts[other.title_id] = f"graft-{other.key}.json"
                 copy(game_profiles.graft(other, game_profile), profile_dir / grafts[other.title_id])
         four, persona4 = game_profiles.PERSONA4, ""
-        if game_profiles.graft(four, game_profile).is_file():  # its songs, so far in P3D only
+        if game_profiles.graft(four, game_profile).is_file():  # its songs
             grafts[four.title_id] = f"graft-{four.key}.json"
             copy(game_profiles.graft(four, game_profile), profile_dir / grafts[four.title_id])
             copy(four.hooks, profile_dir / "persona4-hooks.json")

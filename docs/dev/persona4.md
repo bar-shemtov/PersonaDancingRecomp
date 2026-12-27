@@ -1,11 +1,14 @@
-# Persona 4's songs in Persona 3
+# Persona 4's songs
 
-With a folder of Persona 4: Dancing All Night (P4D, CUSA12112, US, version 01.00), P3D plays its songs with its dancers,
+With a folder of Persona 4: Dancing All Night (P4D, CUSA12112, US, version 01.00), P3D and P5D play its songs with its dancers,
 outfits and add-ons. P4D's story and progress are not part of it. The user's view is in
 [Persona 4's songs](../user/settings-and-controls.md#persona-4s-songs). For the two other games see
-[combining the games](combined-games.md). P5D as the base does not have this yet.
+[combining the games](combined-games.md).
 
-Nothing of P4D is in the repository: `runtime/boot/graft-p4d-into-p3d.json` holds addresses only.
+Nothing of P4D is in the repository: `runtime/boot/graft-p4d-into-p3d.json` and `graft-p4d-into-p5d.json` hold addresses only.
+
+This guide and the code name P3D's addresses. `AT` in `p3d_persona4.c` gives P5D's from `p3d_persona4_places.h`; an address that
+is not there stops the game with its number. P5D's hooks are the same ones at their places there.
 
 ## Why it works
 
@@ -80,7 +83,7 @@ Differences between the two programs that have caused faults:
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
 - Song 30's add-on was not in the dump this was made with.
 
-What was not tested or is not right yet is in [open work](open-work.md#persona-4s-songs-in-p3d).
+What was not tested or is not right yet is in [open work](open-work.md#persona-4s-songs).
 
 ## Testing
 
