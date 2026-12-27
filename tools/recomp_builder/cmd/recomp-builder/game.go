@@ -368,6 +368,12 @@ func status(gameDir, resources, support, appVersion string) int {
 	current := filepath.Join(titleDir(support, game.TitleID), "app-build", "current")
 	fields := game.fields()
 	fields["build_dir"] = current
+	if config, err := os.ReadFile(filepath.Join(titleDir(support, game.TitleID), "config.toml")); err == nil {
+		for name, key := range folderKeys {
+			fields[name] = getTOMLString(string(config), key[0], key[1])
+		}
+		fields["menus"] = getTOMLString(string(config), "display", "menuLook")
+	}
 	stamp, err := readStamp(filepath.Join(current, "stamp.json"))
 	switch {
 	case err != nil:
@@ -400,8 +406,12 @@ func staleReason(old, now map[string]any) string {
 	return "The game files changed; the game is built again."
 }
 
-// folders are the choices of set-folders; an empty one leaves its key as it is.
-type folders struct{ dlc, saves, otherGame, otherDLC string }
+// folders are the choices of set-folders; an empty one leaves its key as it is. clear names the ones to empty.
+type folders struct{ dlc, saves, otherGame, otherDLC, menus, clear string }
+
+// folderKeys are the folders' names in events and --clear, with their section and key in config.toml.
+var folderKeys = map[string][2]string{"dlc": {"dlc", "folder"}, "saves": {"saves", "folder"},
+	"other-game": {"otherGame", "folder"}, "other-dlc": {"otherGame", "dlcFolder"}}
 
 // setFolders writes the folders into the title's config.toml, the keys the in-game menu and the
 // game read: [dlc] folder, [saves] folder, [otherGame] folder and [otherGame] dlcFolder.
@@ -409,6 +419,15 @@ func setFolders(gameDir, resources, support string, chosen folders) int {
 	game, err := checkGame(gameDir, resources)
 	if err == nil && chosen.otherGame != "" {
 		err = checkOtherGame(chosen.otherGame, game.TitleID, resources)
+	}
+	if err == nil && chosen.menus != "" && chosen.menus != "auto" && chosen.menus != "p3" && chosen.menus != "p5" {
+		err = &userError{"settings", "Unknown menu style " + chosen.menus + "."}
+	}
+	cleared := strings.FieldsFunc(chosen.clear, func(r rune) bool { return r == ',' })
+	for _, name := range cleared {
+		if _, known := folderKeys[name]; err == nil && !known {
+			err = &userError{"settings", "Unknown folder " + name + "."}
+		}
 	}
 	for _, dir := range []string{chosen.dlc, chosen.otherDLC} {
 		if err == nil && dir != "" {
@@ -427,9 +446,15 @@ func setFolders(gameDir, resources, support string, chosen folders) int {
 		text = string(data)
 	}
 	for _, item := range [][3]string{{"dlc", "folder", chosen.dlc}, {"saves", "folder", chosen.saves},
-		{"otherGame", "folder", chosen.otherGame}, {"otherGame", "dlcFolder", chosen.otherDLC}} {
+		{"otherGame", "folder", chosen.otherGame}, {"otherGame", "dlcFolder", chosen.otherDLC},
+		{"display", "menuLook", chosen.menus}} {
 		if item[2] != "" {
 			text = setTOMLString(text, item[0], item[1], item[2])
+		}
+	}
+	for _, name := range cleared {
+		if key := folderKeys[name]; getTOMLString(text, key[0], key[1]) != "" {
+			text = setTOMLString(text, key[0], key[1], "")
 		}
 	}
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
