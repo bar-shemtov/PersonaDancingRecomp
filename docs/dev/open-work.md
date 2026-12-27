@@ -53,6 +53,9 @@ All lists were measured there and tapped once with P3D as the base game. What is
   the mouth can stay shut in the menus.
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
 - The hit sounds that P4D takes from its common sounds were not compared with the original by ear.
+- Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code; their strength was not
+  compared with a song of Persona 3 by numbers. In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
+- Every song was started once and song 25 was played almost to its end. Most of the others were not played to their end.
 - Song 30's add-on (`ADDCONTDLCD0000E`) was not in the dump, so that song was never played.
 - `p3d_persona4.c` does everything from tables to save files in more than 2,700 lines. Split it by the parts in
   [its guide](persona4.md#how-it-is-put-together) before P5D gets the songs.
