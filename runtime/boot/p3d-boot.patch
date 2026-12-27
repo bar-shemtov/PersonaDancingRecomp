@@ -12119,10 +12119,10 @@ index 0000000..1618947
 +void p3d_bc7_block(const uint8_t *in, uint8_t out[16][4]);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
-index 0000000..4cce242
+index 0000000..dbd5e9b
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.c
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,356 @@
 +// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
 +// (docs/decisions/0011-game-integration-layer.md).
 +//
@@ -12185,6 +12185,7 @@ index 0000000..4cce242
 +#if PS4_GPU_BACKEND_SHADPS4
 +    {P3D_ROW_HEADER, 0, 0x15, "[Settings]", NO_SETTING},
 +    // Keep the actions last. The mouse layer counts back from the end because game rows can be hidden.
++    {P3D_ROW_ACTION, 0, 0x15, "Games  >", PS4GPU_MENU_PAGE_GAMES},
 +    {P3D_ROW_ACTION, 0, 0x15, "Display  >", PS4GPU_MENU_PAGE_DISPLAY},
 +    {P3D_ROW_ACTION, 0, 0x15, "System and saves  >", PS4GPU_MENU_PAGE_SYSTEM},
 +    {P3D_ROW_ACTION, 0, 0x15, "Progress  >", PS4GPU_MENU_PAGE_PROGRESS},
@@ -12480,7 +12481,7 @@ index 0000000..4cce242
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.h b/pkg/runtime/games/p3d/p3d_config_menu.h
 new file mode 100644
-index 0000000..c3443b9
+index 0000000..6447ebd
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.h
 @@ -0,0 +1,32 @@
@@ -12506,7 +12507,7 @@ index 0000000..c3443b9
 +
 +enum { P3D_ROW_SPLIT = 0, P3D_ROW_FLAG = 1, P3D_ROW_VALUE = 2, P3D_ROW_TAB = 3, P3D_ROW_HEADER = 4, P3D_ROW_ACTION = 5 };
 +
-+#define P3D_CONFIG_ACTIONS 5
++#define P3D_CONFIG_ACTIONS 6
 +#define P3D_CONFIG_ROWS 28
 +#define P3D_CONFIG_LANGUAGE 0x906620ULL // u32; 1..4 select the first four tables, others the English one
 +
@@ -12518,7 +12519,7 @@ index 0000000..c3443b9
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..ff7c4ba
+index 0000000..f8b533f
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
 @@ -0,0 +1,395 @@
@@ -12862,13 +12863,13 @@ index 0000000..ff7c4ba
 +        else if (p3d_progress_request(action)) finish(NULL); // else once a save is loaded
 +#if PS4_GPU_BACKEND_SHADPS4
 +    } else if (!strcmp(text, "settings")) {
-+        static const char *const kPages[PS4GPU_MENU_PAGE_COUNT] = {"display", "system", "progress", "controls", "dlc"};
++        static const char *const kPages[PS4GPU_MENU_PAGE_COUNT] = {"games", "display", "system", "progress", "controls", "dlc"};
 +        int page = -1;
 +        for (int i = 0; i < PS4GPU_MENU_PAGE_COUNT; i++)
 +            if (!strcmp(argument, kPages[i])) page = i;
 +        if (page < 0) ps4gpu_menu_set_open(0);
 +        else ps4gpu_menu_open_page(page);
-+        finish(page < 0 && strcmp(argument, "close") ? "display, system, progress, controls, dlc or close?" : NULL);
++        finish(page < 0 && strcmp(argument, "close") ? "games, display, system, progress, controls, dlc or close?" : NULL);
 +#endif
 +    } else if (!strcmp(text, "play")) {
 +        if (start) {
@@ -13341,6 +13342,92 @@ index 0000000..60ccf89
 +// Starts a sheet (SPR6) of one group with a part for each dancer, all clear. Returns its size.
 +enum { P3D_FACE_SHEET = 0x650 + 18 + 1024 + 1024 * 512 };
 +size_t p3d_face_sheet(uint8_t *sheet);
+diff --git a/pkg/runtime/games/p3d/p3d_games_menu.c b/pkg/runtime/games/p3d/p3d_games_menu.c
+new file mode 100644
+index 0000000..b83815d
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_games_menu.c
+@@ -0,0 +1,80 @@
++// The Games and DLC pages of the settings menu: which of the three games this run has, and the add-ons it found
++// (ps4gpu.h, Ps4GpuGamesView).
++#include "p3d_other_game.h"
++#include "p3d_persona4.h"
++
++#if PS4_GPU_BACKEND_SHADPS4
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "ps4_addcont.h"
++#include "ps4_config.h"
++#include "ps4_game.h"
++#include "ps4gpu.h"
++
++#define DISC_SONGS 25 // of Persona 3 and of Persona 5
++
++static const char *environment(const char *name) { return getenv(name); }
++
++static void add_on(const Ps4AddcontEntry *entry, int valid, const char *why, void *user) {
++    (void)why;
++    Ps4GpuDlcView *view = user;
++    if (!valid) {
++        view->skipped_count++;
++        return;
++    }
++    view->entry_count++;
++    if (view->shown == PS4GPU_DLC_MAX_ENTRIES) return;
++    const int i = view->shown++;
++    snprintf(view->entries[i].title, sizeof view->entries[i].title, "%s", entry->title);
++    snprintf(view->entries[i].content_id, sizeof view->entries[i].content_id, "%s", entry->content_id);
++}
++
++static void add_ons(Ps4GpuDlcView *view, int folder_set) {
++    view->folder_exists = folder_set > 0 && ps4_addcont_scan(view->folder, add_on, view) == 0;
++}
++
++// Present thread, when the menu opens. What is there was decided when the game bound its archives.
++static void menu_view(Ps4GpuGamesView *view) {
++    const Ps4Config *config = ps4_config_get();
++    const int persona5 = !strcmp(ps4_game->title_id, "CUSA12380");
++    const int running = persona5 ? PS4GPU_GAME_PERSONA5 : PS4GPU_GAME_PERSONA3;
++    const int other = persona5 ? PS4GPU_GAME_PERSONA3 : PS4GPU_GAME_PERSONA5;
++    char folder[1024];
++
++    view->games[running].state = PS4GPU_GAME_RUNNING;
++    view->games[running].songs = DISC_SONGS;
++    Ps4GpuDlcView *dlc = &view->games[running].dlc;
++    Ps4DlcFolderSource source;
++    add_ons(dlc, ps4_config_dlc_folder(config, environment, dlc->folder, sizeof dlc->folder, &source) == 0);
++
++    if (p3d_other_game_ready()) {
++        view->games[other].state = PS4GPU_GAME_ADDED;
++        view->games[other].songs = DISC_SONGS;
++        dlc = &view->games[other].dlc;
++        add_ons(dlc, ps4_config_other_dlc_folder(config, environment, dlc->folder, sizeof dlc->folder));
++    } else {
++        view->games[other].state =
++            ps4_config_other_game_folder(config, environment, folder, sizeof folder) ? PS4GPU_GAME_NOT_USABLE : PS4GPU_GAME_NOT_CHOSEN;
++    }
++
++    const int four = PS4GPU_GAME_PERSONA4;
++    if (p3d_persona4_ready()) {
++        view->games[four].state = PS4GPU_GAME_ADDED;
++        view->games[four].songs = p3d_persona4_disc_songs();
++        if (p3d_persona4_japanese()) snprintf(view->games[four].note, sizeof view->games[four].note, "Japanese voices too");
++        dlc = &view->games[four].dlc;
++        add_ons(dlc, ps4_config_persona4_folder(config, environment, PS4_PERSONA4_DLC, dlc->folder, sizeof dlc->folder));
++    } else {
++        view->games[four].state = persona5 ? PS4GPU_GAME_UNSUPPORTED
++                                  : ps4_config_persona4_folder(config, environment, PS4_PERSONA4_GAME, folder, sizeof folder)
++                                      ? PS4GPU_GAME_NOT_USABLE
++                                      : PS4GPU_GAME_NOT_CHOSEN;
++    }
++}
++
++void p3d_games_menu(void) { ps4gpu_menu_set_games(menu_view); }
++#else
++void p3d_games_menu(void) {}
++#endif
 diff --git a/pkg/runtime/games/p3d/p3d_graft.c b/pkg/runtime/games/p3d/p3d_graft.c
 new file mode 100644
 index 0000000..b2c9921
@@ -14417,10 +14504,10 @@ index 0000000..2f61059
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..1ea07c5
+index 0000000..f23206e
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,478 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -14684,6 +14771,9 @@ index 0000000..1ea07c5
 +    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
 +        if (!strcmp(ps4_game->title_id, kGames[i].base)) g_other = &kGames[i];
 +    p3d_persona4_mount(ctx);
++#if PS4_GPU_BACKEND_SHADPS4
++    p3d_games_menu();
++#endif
 +    if (!mount_other_game()) return;
 +    const uint32_t media = bind_archive(ctx, MOUNT_POINT "/data/ps4.cpk");
 +    const uint32_t data = bind_archive(ctx, MOUNT_POINT "/data/data.cpk");
@@ -14898,10 +14988,10 @@ index 0000000..1ea07c5
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.h b/pkg/runtime/games/p3d/p3d_other_game.h
 new file mode 100644
-index 0000000..df626a3
+index 0000000..d26776a
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +// P3D (CUSA12636 01.00) and P5D (CUSA12380 01.00): playing the other game's songs. Addresses are P3D's. The two discs are one code tree with the same
 +// tables; this mounts the other disc's archives and lets its songs into the game's own lists.
 +#pragma once
@@ -14910,6 +15000,7 @@ index 0000000..df626a3
 +
 +// The other disc's archives are mounted: its songs, dancers and outfits can be loaded.
 +int p3d_other_game_ready(void);
++void p3d_games_menu(void); // tells the settings menu which games there are (p3d_games_menu.c)
 +// It is one of the 25 on the other disc, and that is mounted.
 +int p3d_other_game_song(uint32_t song);
 +
@@ -14939,10 +15030,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..792187e
+index 0000000..d08cfd4
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2814 @@
+@@ -0,0 +1,2818 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -15099,6 +15190,9 @@ index 0000000..792187e
 +}
 +
 +int p3d_persona4_ready(void) { return g_ready; }
++static int g_disc_songs;
++int p3d_persona4_disc_songs(void) { return g_disc_songs; }
++int p3d_persona4_japanese(void) { return g_japanese_there; }
 +int p3d_persona4_song(uint32_t song) { return g_ready && song >= 1 && song <= SONGS; }
 +
 +// P4D has two numbers for a song. Its place in the table is that of its motions, notes and events, and the one used here;
@@ -15955,6 +16049,7 @@ index 0000000..792187e
 +    if (media) call(ctx, 0x3ab020, media, (uint32_t)-2, 0, 0); // below the other game's
 +    if (data) call(ctx, 0x3ab020, data, (uint32_t)-2, 0, 0);
 +    g_ready = media && data;
++    for (uint32_t song = 1; song <= SONGS; song++) g_disc_songs += p3d_persona4_song_listed(song);
 +    if (g_ready) bind_song_packs(ctx);
 +    prepare_save(ctx);
 +    add_items(ctx);
@@ -17759,10 +17854,10 @@ index 0000000..792187e
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..0e44569
+index 0000000..920e393
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -17777,6 +17872,8 @@ index 0000000..0e44569
 +int p3d_persona4_wipe_tour(GuestContext *ctx);
 +int p3d_persona4_wipe_covers(GuestContext *ctx);
 +int p3d_persona4_ready(void);
++int p3d_persona4_disc_songs(void); // that can be played, without add-ons
++int p3d_persona4_japanese(void);   // there is a copy with the Japanese voices
 +int p3d_persona4_song(uint32_t song);
 +// Answers for the saved costume and hair of a character edi, or returns 0: not one of Persona 4's.
 +int p3d_persona4_saved_costume(GuestContext *ctx);

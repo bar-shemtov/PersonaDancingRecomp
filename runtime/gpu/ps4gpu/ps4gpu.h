@@ -235,6 +235,7 @@ typedef struct Ps4GpuMenuSettings {
 } Ps4GpuMenuSettings;
 
 enum {
+    PS4GPU_MENU_PAGE_GAMES,
     PS4GPU_MENU_PAGE_DISPLAY,
     PS4GPU_MENU_PAGE_SYSTEM,
     PS4GPU_MENU_PAGE_PROGRESS,
@@ -357,6 +358,26 @@ typedef struct Ps4GpuProgressView {
 /* Game, any thread, once a save is loaded; before it the page says there is none. */
 void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView *view), void (*run)(int item));
 
+/* Games and DLC pages: the games this run has and the add-ons it found. The game fills the view (present
+ * thread, when the menu opens). Without it the menu knows the running game only. */
+enum { PS4GPU_GAME_PERSONA3, PS4GPU_GAME_PERSONA5, PS4GPU_GAME_PERSONA4, PS4GPU_GAMES };
+enum {
+    PS4GPU_GAME_NOT_CHOSEN,  /* no folder is set */
+    PS4GPU_GAME_NOT_USABLE,  /* a folder is set, but the game could not be used (the log says why) */
+    PS4GPU_GAME_UNSUPPORTED, /* cannot be added to the running game */
+    PS4GPU_GAME_ADDED,       /* its songs are in the running game */
+    PS4GPU_GAME_RUNNING
+};
+typedef struct Ps4GpuGamesView {
+    struct {
+        int state;       /* PS4GPU_GAME_* */
+        int songs;       /* on its disc, that this run can play */
+        char note[64];   /* one more fact, e.g. "Japanese voices" ("" = none) */
+        Ps4GpuDlcView dlc; /* the add-ons in its folder: counts, shown and entries only */
+    } games[PS4GPU_GAMES];
+} Ps4GpuGamesView;
+void ps4gpu_menu_set_games(void (*view)(Ps4GpuGamesView *view));
+
 typedef struct Ps4GpuMenuHost {
     Ps4GpuMenuSettings settings; /* values in effect now */
     int ps4_pro_at_launch;       /* value the running game was given */
@@ -409,7 +430,7 @@ typedef struct Ps4GpuMenuHost {
  * that no host settings are attached. */
 void ps4gpu_menu_configure(const Ps4GpuMenuHost *host);
 void ps4gpu_menu_set_open(int open);
-/* Open from the game's CONFIG screen. Returns zero if another modal owns input or the host is absent. */
+/* Open at a page, or go to it when the menu is open. Returns zero if a question owns the input or the host is absent. */
 int ps4gpu_menu_open_page(int page);
 void ps4gpu_menu_toggle(void);
 /* Host, Escape key down (not a repeat). With the settings menu open it closes the menu; with the

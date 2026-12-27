@@ -20,6 +20,7 @@
 #define PS4_UI_CYAN 0x35D4F5       /* rings and ornaments only */
 #define PS4_UI_WHITE 0xFFFFFF      /* the selected band; text on blue */
 #define PS4_UI_MUTED 0xCFE0FF      /* secondary text on blue */
+#define PS4_UI_PALE 0x9DA6E6       /* the settings menu's pages that are not open, on its backdrop */
 #define PS4_UI_PAPER 0xF0F3FA      /* dialogue boxes */
 #define PS4_UI_PAPER_LINE 0xA9B4CC /* edges of white pills */
 #define PS4_UI_INK 0x141A33        /* text on light and on amber; text shadows */
@@ -43,6 +44,9 @@
 #define PS4_UI_P5_SMOKE 0x2A272B   /* rows on black */
 #define PS4_UI_P5_MUTED 0xD9D2D4   /* secondary text on black */
 #define PS4_UI_P5_CYAN 0x6CF0EE    /* switches that are on, ornaments */
+/* Persona 4's part of the settings menu's Games page: yellow with black text. */
+#define PS4_UI_P4_YELLOW 0xFFD21E  /* its strip and mark; only black text on it */
+#define PS4_UI_P4_SHADE 0xF2A900   /* dots on the strip */
 
 /* Spacing and shape. Rows and buttons are nearly square boxes; only name tags lean (horizontal run per
  * unit of height, about 11 degrees). Headings are heavy upright capitals with a hard drop shadow. */

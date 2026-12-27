@@ -152,7 +152,7 @@ if(APPLE)
 endif()
 target_link_libraries(ps4gpu_video PUBLIC ps4gpu_recompiler ${HASH_LIBRARIES})
 
-# --- Dear ImGui (settings menu): core, shadPS4's Vulkan renderer, embedded NotoSans (OFL-1.1) ---
+# --- Dear ImGui (settings menu): core, shadPS4's Vulkan renderer, embedded Barlow and NotoSans (OFL-1.1) ---
 set(IMGUI_CONFIG_DEFINE IMGUI_USER_CONFIG="${SRC}/imgui/imgui_config.h" IMGUI_DISABLE_DEMO_WINDOWS
     IMGUI_DISABLE_DEBUG_TOOLS)
 if(PS4GPU_IOS)
@@ -161,19 +161,25 @@ else()
     add_executable(ps4gpu_font_embed ${PS4GPU_IMGUI_DIR}/misc/fonts/binary_to_compressed_c.cpp)
     set(FONT_EMBED ps4gpu_font_embed)
 endif()
-set(MENU_FONT ${SRC}/imgui/renderer/fonts/NotoSans-Regular.ttf)
-set(MENU_FONT_CPP ${CMAKE_BINARY_DIR}/generated/ps4gpu_menu_font.g.cpp)
-add_custom_command(
-    OUTPUT ${MENU_FONT_CPP}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
-    COMMAND ${FONT_EMBED} -u8 -nostatic ${MENU_FONT} ps4gpu_menu_font > ${MENU_FONT_CPP}
-    DEPENDS ${FONT_EMBED} ${MENU_FONT}
-    VERBATIM)
+set(MENU_FONT_font ${SRC}/imgui/renderer/fonts/NotoSans-Regular.ttf)
+set(MENU_FONT_heading ${GPU}/ps4gpu/fonts/BarlowCondensed-Black.ttf)
+set(MENU_FONT_text ${GPU}/ps4gpu/fonts/BarlowSemiCondensed-SemiBold.ttf)
+set(MENU_FONT_CPP "")
+foreach(name font heading text)
+    set(out ${CMAKE_BINARY_DIR}/generated/ps4gpu_menu_${name}.g.cpp)
+    add_custom_command(
+        OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+        COMMAND ${FONT_EMBED} -u8 -nostatic ${MENU_FONT_${name}} ps4gpu_menu_${name} > ${out}
+        DEPENDS ${FONT_EMBED} ${MENU_FONT_${name}}
+        VERBATIM)
+    list(APPEND MENU_FONT_CPP ${out})
+endforeach()
 add_library(ps4gpu_imgui STATIC
     ${PS4GPU_IMGUI_DIR}/imgui.cpp ${PS4GPU_IMGUI_DIR}/imgui_draw.cpp
     ${PS4GPU_IMGUI_DIR}/imgui_tables.cpp ${PS4GPU_IMGUI_DIR}/imgui_widgets.cpp
     ${SRC}/imgui/renderer/imgui_impl_vulkan.cpp ${GPU}/ps4gpu/menu_font.cpp)
-set_source_files_properties(${GPU}/ps4gpu/menu_font.cpp PROPERTIES OBJECT_DEPENDS ${MENU_FONT_CPP})
+set_source_files_properties(${GPU}/ps4gpu/menu_font.cpp PROPERTIES OBJECT_DEPENDS "${MENU_FONT_CPP}")
 target_include_directories(ps4gpu_imgui PUBLIC ${PS4GPU_IMGUI_DIR}
                            PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(ps4gpu_imgui PUBLIC ${IMGUI_CONFIG_DEFINE})
