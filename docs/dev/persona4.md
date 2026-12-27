@@ -40,7 +40,8 @@ Differences between the two programs that have caused faults:
 - **Two song numbers.** P4D's song record has two: the first for motions, notes, events and stage, the second for the music and the
   title. They are the same up to 31; then song 32 has music 42 and the ones after it have the number before (34 "Break Out Of..."
   has `mns034` and `music033`). The port uses the first one everywhere and `music_of` for the other. With one number for both,
-  the add-ons' songs had the next one's music and title. The stage tables hold the second one too; it is replaced when they are read.
+  the add-ons' songs had the next one's music and title, and the song list played the next one's excerpt (`p3d_hook_excerpt`; it is
+  number 78000 and the second number in all three games). The stage tables hold the second one too; it is replaced when they are read.
 - **Voices.** P4D's are in three files that go on from 22000 and 24000, by who speaks. P3D's results only know the first.
 - **Settings of a song.** Modifiers from `0x10000` on are one bit higher in P4D. P3D's later ones (AUTO SCRATCH, AUTO GAUGE and
   others) do not exist there.

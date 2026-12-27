@@ -1838,6 +1838,12 @@
       "reason": "Persona 4: the names of a song's music files (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
+      "address": "0x1c2c23",
+      "function": "p3d_hook_excerpt",
+      "expect": "call 0x1f55e0",
+      "reason": "Persona 4: the excerpt of its song in the song list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
       "address": "0x20c614",
       "function": "p3d_hook_file_read",
       "expect": "mov dword ptr [r14+0x4], 0x12",
