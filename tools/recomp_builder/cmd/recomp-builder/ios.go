@@ -315,6 +315,14 @@ func buildIOS(ctx context.Context, gameDir, resources, support, output string, j
 	if err := os.Rename(filepath.Join(work, "guest_image.bin"), filepath.Join(app, "guest_image.bin")); err != nil {
 		return failed(err)
 	}
+	// The shaders the game met on this Mac (docs/dev/pipeline-cache.md), so the iPhone builds them while the
+	// game starts. The app checks that they fit its version and graphics device.
+	pipelines := filepath.Join(titleDir(support, game.TitleID), "pipelines.bin")
+	if _, err := os.Stat(pipelines); err == nil {
+		if err := copyFile(pipelines, filepath.Join(app, "pipelines.bin"), 0o644); err != nil {
+			return failed(err)
+		}
+	}
 	plist := filepath.Join(app, "Info.plist")
 	if err := copyFile(filepath.Join(iosTC, "Info.plist"), plist, 0o644); err != nil {
 		return failed(err)

@@ -1914,18 +1914,60 @@ index b3acd6e..db63224 100644
      const std::size_t num_physical_devices = static_cast<u16>(physical_devices.size());
      ASSERT_MSG(num_physical_devices > 0, "No physical devices found");
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index 8c63126..38b2cde 100644
+index 8c63126..4c196c1 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-@@ -3,6 +3,7 @@
+@@ -1,8 +1,12 @@
+ // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
  
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
  #include <ranges>
  
 +#include "guest_memory.h"
  #include "common/hash.h"
  #include "common/io_file.h"
  #include "common/path_util.h"
-@@ -246,8 +247,9 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
+@@ -13,7 +17,6 @@
+ #include "shader_recompiler/recompiler.h"
+ #include "shader_recompiler/runtime_info.h"
+ #include "video_core/amdgpu/liverpool.h"
+-#include "video_core/cache_storage.h"
+ #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
+ #include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
+@@ -28,6 +31,28 @@ using Shader::SwStage;
+ 
+ constexpr static auto SpirvVersion1_6 = 0x00010600U;
+ 
++// ps4gpu: PS4GPU_PIPELINE_TIMES=1 prints what a draw had to wait for, with the time since the first
++// line and the duration in ms.
++class BuildTimer {
++public:
++    explicit BuildTimer(const char* what_) : what{what_} {}
++    ~BuildTimer() {
++        static const bool enabled = std::getenv("PS4GPU_PIPELINE_TIMES") != nullptr;
++        if (enabled) {
++            static const auto first = start;
++            const auto now = Clock::now();
++            std::fprintf(stderr, "[pipe] %.0f %c %.1f\n",
++                         std::chrono::duration<double, std::milli>(start - first).count(), *what,
++                         std::chrono::duration<double, std::milli>(now - start).count());
++        }
++    }
++
++private:
++    using Clock = std::chrono::steady_clock;
++    const char* what;
++    Clock::time_point start{Clock::now()};
++};
++
+ constexpr static std::array DescriptorHeapSizes = {
+     vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 512},
+     vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 8192},
+@@ -246,8 +271,9 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(HwStage stage, SwStag
          info.sw.vs.vertex_sgpr_offset = draw_indirect_params.vertex_sgpr_offset;
          info.sw.vs.instance_sgpr_offset = draw_indirect_params.instance_sgpr_offset;
          info.sw.vs.tess_emulated_primitive =
@@ -1937,7 +1979,49 @@ index 8c63126..38b2cde 100644
          break;
      case SwStage::TessellationControl: {
          info.sw.tcs.num_input_control_points = regs.ls_hs_config.hs_input_control_points;
-@@ -407,7 +409,8 @@ bool PipelineCache::RefreshGraphicsKey() {
+@@ -327,16 +353,13 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
+         .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
+         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
+     };
+-    WarmUp();
+-
+     auto [cache_result, cache] = instance.GetDevice().createPipelineCacheUnique({});
+     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
+                vk::to_string(cache_result));
+     pipeline_cache = std::move(cache);
++    WarmUp(); // ps4gpu: after the Vulkan cache, which the builders use
+ }
+ 
+-PipelineCache::~PipelineCache() = default;
+-
+ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectParams params) {
+     draw_indirect_params = params;
+     if (!RefreshGraphicsKey()) {
+@@ -344,6 +367,11 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
+     }
+     const auto [it, is_new] = graphics_pipelines.try_emplace(graphics_key);
+     if (is_new) {
++        const BuildTimer timer{"graphics pipeline"};
++        if (auto known = TakeKnown(graphics_key)) {
++            it.value() = std::move(known);
++            return it->second.get();
++        }
+         const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(graphics_key);
+         LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
+ 
+@@ -373,6 +401,11 @@ const ComputePipeline* PipelineCache::GetComputePipeline() {
+     }
+     const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
+     if (is_new) {
++        const BuildTimer timer{"compute pipeline"};
++        if (auto known = TakeKnown(compute_key)) {
++            it.value() = std::move(known);
++            return it->second.get();
++        }
+         const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
+         LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
+ 
+@@ -407,7 +440,8 @@ bool PipelineCache::RefreshGraphicsKey() {
      key.depth_clip_enable = regs.clipper_control.ZclipEnable();
      key.clip_space = regs.clipper_control.clip_space;
      key.provoking_vtx_last = regs.polygon_control.provoking_vtx_last;
@@ -1947,7 +2031,7 @@ index 8c63126..38b2cde 100644
      key.polygon_mode = regs.polygon_control.PolyMode();
      key.patch_control_points =
          regs.stage_enable.hs_en ? regs.ls_hs_config.hs_input_control_points : 0;
-@@ -508,7 +511,7 @@ bool PipelineCache::RefreshGraphicsStages() {
+@@ -508,7 +542,7 @@ bool PipelineCache::RefreshGraphicsStages() {
          }
  
          const auto* pgm = regs.ProgramForStage(stage_in_idx);
@@ -1956,7 +2040,7 @@ index 8c63126..38b2cde 100644
              key.stage_hashes[stage_out_idx] = 0;
              infos[stage_out_idx] = nullptr;
              return false;
-@@ -586,7 +589,11 @@ bool PipelineCache::RefreshGraphicsStages() {
+@@ -586,7 +620,11 @@ bool PipelineCache::RefreshGraphicsStages() {
          }
          break;
      case AmdGpu::ShaderStageEnable::VgtStages::Vs:
@@ -1969,11 +2053,79 @@ index 8c63126..38b2cde 100644
          break;
      default:
          LOG_WARNING(Render_Vulkan, "unimplemented shader stage {}", (u32)regs.stage_enable.raw);
+@@ -623,6 +661,7 @@ bool PipelineCache::RefreshComputeKey() {
+ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
+                                               const std::span<const u32>& code, size_t perm_idx,
+                                               Shader::Backend::Bindings& binding) {
++    const BuildTimer timer{"shader"};
+     LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
+              perm_idx != 0 ? "(permutation)" : "");
+     DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");
+@@ -642,7 +681,6 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
+         module = CompileSPV(spv, instance.GetDevice());
+     }
+ 
+-    RegisterShaderBinary(std::move(spv), info.pgm_hash, perm_idx);
+ 
+     const auto name = GetShaderName(info.hw_stage, info.pgm_hash, perm_idx);
+     Vulkan::SetObjectName(instance.GetDevice(), module, name);
+@@ -650,6 +688,7 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
+         DebugState.CollectShader(name, info.sw_stage, module, spv, code,
+                                  patch ? *patch : std::span<const u32>{}, is_patched);
+     }
++    last_spirv = std::move(spv); // ps4gpu: RegisterShader stores it with the permutation
+     return module;
+ }
+ 
+@@ -666,7 +705,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
+         auto spec = Shader::StageSpecialization(program->info, runtime_info, profile, start);
+         const auto perm_hash = HashCombine(params.hash, 0);
+ 
+-        RegisterShaderMeta(program->info, spec.fetch_shader_data, spec, perm_hash, 0);
++        RegisterShader(program->info, spec, perm_hash, 0, last_spirv);
+         program->AddPermut(module, std::move(spec));
+         if (auto& fetch = program->modules[0].spec.fetch_shader_data; !fetch.Empty()) {
+             fetch_shader = &fetch;
+@@ -691,7 +730,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
+         auto new_info = Shader::Info(hw_stage, sw_stage, params);
+         module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
+ 
+-        RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
++        RegisterShader(info, spec, perm_hash, perm_idx, last_spirv);
+         program->AddPermut(module, std::move(spec));
+     } else {
+         info.AddBindings(binding);
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.h b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
-index edd9737..17e8528 100644
+index edd9737..9f21fbd 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
-@@ -84,6 +84,18 @@ public:
+@@ -3,6 +3,12 @@
+ 
+ #pragma once
+ 
++#include <chrono>
++#include <condition_variable>
++#include <map>
++#include <mutex>
++#include <thread>
++#include <unordered_map>
+ #include <variant>
+ #include <tsl/robin_map.h>
+ #include "shader_recompiler/profile.h"
+@@ -75,15 +81,26 @@ public:
+                            AmdGpu::Liverpool* liverpool, u32 sparse_page_shift);
+     ~PipelineCache();
+ 
++    // ps4gpu: reads the shaders and pipelines of earlier runs and starts building the pipelines on
++    // other threads (docs/dev/pipeline-cache.md).
+     void WarmUp();
+-    void Sync();
+-
+-    bool LoadComputePipeline(Serialization::Archive& ar);
+-    bool LoadGraphicsPipeline(Serialization::Archive& ar);
+-    bool LoadPipelineStage(Serialization::Archive& ar, size_t stage);
++    // Stops the building threads after the pipelines they are at, and waits for that; or continues.
++    void PauseBuilding(bool pause);
  
      const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {});
  
@@ -1992,7 +2144,41 @@ index edd9737..17e8528 100644
      const ComputePipeline* GetComputePipeline();
  
      using Result = std::tuple<const Shader::Info*, vk::ShaderModule, u64>;
-@@ -128,6 +140,8 @@ private:
+@@ -118,6 +135,33 @@ private:
+         return num_new_pipelines > 0;
+     }
+ 
++    // ps4gpu: a shader permutation of an earlier run. The info is a copy as it was when the
++    // permutation was translated, so building reads nothing that draws change.
++    struct KnownStage {
++        Shader::Info info{};
++        Shader::RuntimeInfo runtime_info{};
++        Shader::Gcn::FetchShaderData fetch_shader{};
++        vk::ShaderModule module{};
++        const Shader::Info* program_info{};
++    };
++    // A pipeline of an earlier run: built by a worker, or by the draw that needs it first.
++    struct KnownPipeline {
++        enum class State : u8 { Waiting, Building, Done };
++        State state{State::Waiting};
++        std::variant<GraphicsPipelineKey, ComputePipelineKey> key;
++        GraphicsPipeline::SerializationSupport graphics_data{};
++        std::array<const KnownStage*, MaxShaderStages> stages{};
++        std::unique_ptr<GraphicsPipeline> graphics;
++        std::unique_ptr<ComputePipeline> compute;
++    };
++    bool LoadKnownStages();
++    bool LoadKnownPipeline(std::vector<u8> data);
++    void Build(KnownPipeline& known);
++    void BuildLoop();
++    std::unique_ptr<KnownPipeline> TakeKnownPipeline(size_t position);
++    std::unique_ptr<GraphicsPipeline> TakeKnown(const GraphicsPipelineKey& key);
++    std::unique_ptr<ComputePipeline> TakeKnown(const ComputePipelineKey& key);
++
+ private:
+     const Instance& instance;
+     Scheduler& scheduler;
+@@ -128,6 +172,8 @@ private:
      Shader::Profile profile{};
      Shader::Pools pools;
      DrawIndirectParams draw_indirect_params{};
@@ -2001,11 +2187,705 @@ index edd9737..17e8528 100644
      tsl::robin_map<size_t, std::unique_ptr<Program>> program_cache;
      tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
      tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
+@@ -139,6 +185,23 @@ private:
+     ComputePipelineKey compute_key{};
+     u32 num_new_pipelines{}; // new pipelines added to the cache since the game start
+ 
++    // ps4gpu: std::map keeps the addresses that the known pipelines and the workers use.
++    std::map<u64, KnownStage> known_stages; // by permutation hash
++    std::vector<std::unique_ptr<KnownPipeline>> known_pipelines; // in the order of first use
++    std::unordered_map<GraphicsPipelineKey, size_t> known_graphics; // position in known_pipelines
++    std::unordered_map<ComputePipelineKey, size_t> known_compute;
++    std::vector<u32> last_spirv; // of the module that CompileModule built last, for its record
++    std::mutex build_mutex;
++    std::condition_variable build_done;
++    size_t next_build{}; // workers go through known_pipelines from here
++    size_t num_built{};
++    size_t num_taken_early{};
++    std::chrono::steady_clock::time_point build_start{};
++    bool stop_building{};
++    bool pause_building{};
++    u32 num_building{}; // by the building threads, now
++    std::vector<std::thread> builders;
++
+     // Only if Config::collectShadersForDebug()
+     tsl::robin_map<vk::ShaderModule,
+                    std::vector<std::variant<GraphicsPipelineKey, ComputePipelineKey>>>
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_common.h b/src/video_core/renderer_vulkan/vk_pipeline_common.h
+index 00ca80c..9305fc8 100644
+--- a/src/video_core/renderer_vulkan/vk_pipeline_common.h
++++ b/src/video_core/renderer_vulkan/vk_pipeline_common.h
+@@ -57,6 +57,12 @@ public:
+         return is_compute;
+     }
+ 
++    /// ps4gpu: a pipeline built ahead of its first draw read copies of the shader infos; draws use
++    /// the infos of the program cache, whose user data is current.
++    void SetStage(Shader::SwStage stage, const Shader::Info* info) noexcept {
++        stages[u32(stage)] = info;
++    }
++
+     using DescriptorWrites = std::vector<vk::WriteDescriptorSet>;
+     void BindResources(DescriptorWrites& set_writes, const Shader::PushData& push_data) const;
+ 
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp b/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
-index 7485d73..0f8e3fa 100644
+index 7485d73..b0a9115 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_serialization.cpp
-@@ -423,25 +423,27 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
+@@ -1,119 +1,94 @@
+ // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#ifdef __APPLE__
++#include <pthread.h>
++#else
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#endif
++
+ #include "common/serdes.h"
+-#include "core/emulator_settings.h"
++#include "ps4gpu_cache_id.h" // PS4GPU_CACHE_ID: hash of the sources that decide what is stored
+ #include "shader_recompiler/frontend/fetch_shader.h"
+ #include "shader_recompiler/info.h"
+-#include "video_core/cache_storage.h"
++#include "video_core/pipeline_store.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
+ #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
++#include "video_core/renderer_vulkan/vk_pipeline_serialization.h"
+ #include "video_core/renderer_vulkan/vk_shader_util.h"
+ 
+-namespace Serialization {
+-/* You should increment versions below once corresponding serialization scheme is changed. */
+-static constexpr u32 ShaderBinaryVersion = 7u;
+-static constexpr u32 ShaderMetaVersion = 6u;
+-static constexpr u32 PipelineKeyVersion = 3u;
+-} // namespace Serialization
++// ps4gpu: this file differs from upstream (docs/dev/pipeline-cache.md). Records go to one
++// append-only file, all shaders are read before any pipeline, and the pipelines are built on other
++// threads while the game starts.
+ 
+ namespace Vulkan {
+ 
++namespace {
++
++enum RecordType : u32 { ProfileRecord = 1, ShaderRecord, GraphicsRecord, ComputeRecord };
++
++Storage::PipelineStore& Store() {
++    static Storage::PipelineStore store;
++    return store;
++}
++
++// The runtime info of geometry stages holds a pointer to the copy shader, and tessellation reads
++// guest memory while a permutation is matched. Such shaders are translated in every run.
++bool CanBeStored(Shader::HwStage hw_stage, Shader::SwStage sw_stage) {
++    return (sw_stage == Shader::SwStage::Vertex && hw_stage == Shader::HwStage::Vertex) ||
++           sw_stage == Shader::SwStage::Fragment || sw_stage == Shader::SwStage::Compute;
++}
++
++double Milliseconds(std::chrono::steady_clock::time_point since) {
++    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since)
++        .count();
++}
++
++} // namespace
++
+ void RegisterPipelineData(const ComputePipelineKey& key,
+                           ComputePipeline::SerializationSupport& sdata) {
+-    if (!Storage::DataBase::Instance().IsOpened()) {
++    if (!Store().IsOpen()) {
+         return;
+     }
+-
+     Serialization::Archive ar{};
+-    Serialization::Writer pldata{ar};
+-
+-    pldata.Write(Serialization::PipelineKeyVersion);
+-    pldata.Write(u32{1}); // compute
+-
+     key.Serialize(ar);
+     sdata.Serialize(ar);
+-
+-    Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
+-                                       fmt::format("c_{:#018x}", key.value), ar.TakeOff());
++    Store().Append(ComputeRecord, fmt::format("{:016x}", key.value), ar.TakeOff());
+ }
+ 
+ void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
+                           GraphicsPipeline::SerializationSupport& sdata) {
+-    if (!Storage::DataBase::Instance().IsOpened()) {
++    if (!Store().IsOpen() || key.stage_hashes[u32(Shader::SwStage::Geometry)] ||
++        key.stage_hashes[u32(Shader::SwStage::TessellationControl)] ||
++        key.stage_hashes[u32(Shader::SwStage::TessellationEval)]) {
+         return;
+     }
+-
+     Serialization::Archive ar{};
+-    Serialization::Writer pldata{ar};
+-
+-    pldata.Write(Serialization::PipelineKeyVersion);
+-    pldata.Write(u32{0}); // graphics
+-
+     key.Serialize(ar);
+     sdata.Serialize(ar);
+-
+-    Storage::DataBase::Instance().Save(Storage::BlobType::PipelineKey,
+-                                       fmt::format("g_{:#018x}", hash), ar.TakeOff());
++    Store().Append(GraphicsRecord, fmt::format("{:016x}", hash), ar.TakeOff());
+ }
+ 
+-void RegisterShaderMeta(const Shader::Info& info,
+-                        const std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
+-                        const Shader::StageSpecialization& spec, size_t perm_hash,
+-                        size_t perm_idx) {
+-    if (!Storage::DataBase::Instance().IsOpened()) {
++void RegisterShader(const Shader::Info& info, const Shader::StageSpecialization& spec,
++                    size_t perm_hash, size_t perm_idx, std::span<const u32> spirv) {
++    if (!Store().IsOpen() || !CanBeStored(info.hw_stage, info.sw_stage)) {
+         return;
+     }
+-
+-    Serialization::Archive ar;
+-    Serialization::Writer meta{ar};
+-
+-    meta.Write(Serialization::ShaderMetaVersion);
+-    meta.Write(Serialization::ShaderBinaryVersion);
+-
+-    meta.Write(perm_hash);
+-    meta.Write(perm_idx);
+-
++    Serialization::Archive ar{};
++    Serialization::Writer record{ar};
++    record.Write(perm_hash);
++    record.Write(perm_idx);
+     spec.Serialize(ar);
+     info.Serialize(ar);
+-
+-    Storage::DataBase::Instance().Save(Storage::BlobType::ShaderMeta,
+-                                       fmt::format("{:#018x}", perm_hash), ar.TakeOff());
+-}
+-
+-void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx) {
+-    if (!Storage::DataBase::Instance().IsOpened()) {
+-        return;
+-    }
+-
+-    Storage::DataBase::Instance().Save(Storage::BlobType::ShaderBinary,
+-                                       fmt::format("{:#018x}_{}", pgm_hash, perm_idx),
+-                                       std::move(spv));
+-}
+-
+-bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
+-                    Shader::StageSpecialization& spec, size_t& perm_idx) {
+-    Serialization::Reader meta{ar};
+-
+-    u32 meta_version{};
+-    meta.Read(meta_version);
+-    if (meta_version != Serialization::ShaderMetaVersion) {
+-        return false;
+-    }
+-
+-    u32 binary_version{};
+-    meta.Read(binary_version);
+-    if (binary_version != Serialization::ShaderBinaryVersion) {
+-        return false;
+-    }
+-
+-    u64 perm_hash_ar{};
+-    meta.Read(perm_hash_ar);
+-    meta.Read(perm_idx);
+-
+-    spec.Deserialize(ar);
+-    info.Deserialize(ar);
+-    return true;
++    record.Write(spirv.size());
++    record.Write(spirv.data(), spirv.size_bytes());
++    Store().Append(ShaderRecord, fmt::format("{:016x}", perm_hash), ar.TakeOff());
+ }
+ 
+ void ComputePipelineKey::Serialize(Serialization::Archive& ar) const {
+@@ -137,38 +112,6 @@ bool ComputePipeline::SerializationSupport::Deserialize(Serialization::Archive&
+     return true;
+ }
+ 
+-bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
+-    compute_key.Deserialize(ar);
+-
+-    ComputePipeline::SerializationSupport sdata{};
+-    sdata.Deserialize(ar);
+-
+-    std::vector<u8> meta_blob;
+-    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderMeta,
+-                                       fmt::format("{:#018x}", compute_key.value), meta_blob);
+-    if (meta_blob.empty()) {
+-        return false;
+-    }
+-
+-    Serialization::Archive meta_ar{std::move(meta_blob)};
+-
+-    if (!LoadPipelineStage(meta_ar, 0)) {
+-        return false;
+-    }
+-
+-    const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
+-    ASSERT(is_new);
+-
+-    it.value() =
+-        std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile, *pipeline_cache,
+-                                          compute_key, *infos[0], modules[0], sdata, true);
+-
+-    infos.fill(nullptr);
+-    modules.fill(nullptr);
+-
+-    return true;
+-}
+-
+ void GraphicsPipelineKey::Serialize(Serialization::Archive& ar) const {
+     Serialization::Writer key{ar};
+ 
+@@ -191,6 +134,7 @@ void GraphicsPipeline::SerializationSupport::Serialize(Serialization::Archive& a
+     sdata.Write(multisampling);
+     sdata.Write(tcs);
+     sdata.Write(tes);
++    sdata.Write(fragment);
+ }
+ 
+ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive& ar) {
+@@ -202,183 +146,271 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
+     sdata.Read(multisampling);
+     sdata.Read(tcs);
+     sdata.Read(tes);
++    sdata.Read(fragment);
+     return true;
+ }
+ 
+-bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
+-    graphics_key.Deserialize(ar);
+-
+-    GraphicsPipeline::SerializationSupport sdata{};
+-    sdata.Deserialize(ar);
+-
+-    for (int stage_idx = 0; stage_idx < MaxShaderStages; ++stage_idx) {
+-        const auto& hash = graphics_key.stage_hashes[stage_idx];
+-        if (!hash) {
++bool PipelineCache::LoadKnownStages() {
++    const vk::Device device = instance.GetDevice();
++    for (const auto& record : Store().Records()) {
++        if (record.type != ShaderRecord) {
+             continue;
+         }
+-
+-        std::vector<u8> meta_blob;
+-        Storage::DataBase::Instance().Load(Storage::BlobType::ShaderMeta,
+-                                           fmt::format("{:#018x}", hash), meta_blob);
+-        if (meta_blob.empty()) {
+-            return false;
++        Serialization::Archive ar{std::vector<u8>{record.data}};
++        Serialization::Reader reader{ar};
++        size_t perm_hash{};
++        size_t perm_idx{};
++        reader.Read(perm_hash);
++        reader.Read(perm_idx);
++        Shader::StageSpecialization spec{};
++        spec.Deserialize(ar);
++        const auto [it, is_new] = known_stages.try_emplace(perm_hash);
++        KnownStage& known = it->second;
++        known.info.Deserialize(ar);
++        size_t words{};
++        reader.Read(words);
++        std::vector<u32> spirv(words);
++        reader.Read(spirv.data(), words * sizeof(u32));
++
++        // A permutation is known by its position, so all of them must be there, in order.
++        const auto [it_pgm, new_program] = program_cache.try_emplace(known.info.pgm_hash);
++        if (new_program) {
++            it_pgm.value() = std::make_unique<Program>();
++            it_pgm.value()->info = known.info;
+         }
+-
+-        Serialization::Archive meta_ar{std::move(meta_blob)};
+-
+-        if (!LoadPipelineStage(meta_ar, stage_idx)) {
++        Program& program = *it_pgm.value();
++        if (!is_new || perm_idx != program.modules.size() || words == 0) {
+             return false;
+         }
++        known.runtime_info = spec.runtime_info;
++        known.fetch_shader = spec.fetch_shader_data;
++        known.module = CompileSPV(spirv, device);
++        known.program_info = &program.info;
++        spec.info = &program.info;
++        program.AddPermut(known.module, std::move(spec));
+     }
+-
+-    const auto [it, is_new] = graphics_pipelines.try_emplace(graphics_key);
+-    ASSERT(is_new);
+-
+-    it.value() = std::make_unique<GraphicsPipeline>(
+-        instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
+-        runtime_infos, fetch_shader, modules, sdata, true);
+-
+-    infos.fill(nullptr);
+-    modules.fill(nullptr);
+-    fetch_shader = nullptr;
+-
+     return true;
+ }
+ 
+-bool PipelineCache::LoadPipelineStage(Serialization::Archive& ar, size_t stage) {
+-    auto program = std::make_unique<Program>();
+-    Shader::StageSpecialization spec{};
+-    spec.info = &program->info;
+-    size_t perm_idx{};
+-    if (!LoadShaderMeta(ar, program->info, spec, perm_idx)) {
+-        return false;
+-    }
+-
+-    std::vector<u32> spv{};
+-    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderBinary,
+-                                       fmt::format("{:#018x}_{}", program->info.pgm_hash, perm_idx),
+-                                       spv);
+-    if (spv.empty()) {
+-        return false;
+-    }
+-
+-    // Permutation hash depends on shader variation index. To prevent collisions, we need insert it
+-    // at the exact position rather than append
+-
+-    vk::ShaderModule module{};
+-
+-    auto [it_pgm, new_program] = program_cache.try_emplace(program->info.pgm_hash);
+-    if (new_program) {
+-        module = CompileSPV(spv, instance.GetDevice());
+-        it_pgm.value() = std::move(program);
+-    } else {
+-        const auto& it = std::ranges::find(it_pgm.value()->modules, spec, &Program::Module::spec);
+-        if (it != it_pgm.value()->modules.end()) {
+-            // A matching permutation is valid only at its original index. A different index means
+-            // the store holds entries from more than one cache generation, so this pipeline is
+-            // left to compile at runtime.
+-            const auto idx = std::distance(it_pgm.value()->modules.begin(), it);
+-            if (perm_idx != idx) {
+-                LOG_WARNING(Render_Vulkan,
+-                            "Cached permutation {} of {}_{:x} conflicts with index {}, skipping "
+-                            "preload",
+-                            perm_idx, program->info.hw_stage, program->info.pgm_hash, idx);
+-                return false;
+-            }
+-            module = it->module;
+-        } else {
+-            module = CompileSPV(spv, instance.GetDevice());
++bool PipelineCache::LoadKnownPipeline(std::vector<u8> data) {
++    Serialization::Archive ar{std::move(data)};
++    auto known = std::make_unique<KnownPipeline>();
++    GraphicsPipelineKey key{};
++    key.Deserialize(ar);
++    known->graphics_data.Deserialize(ar);
++    for (u32 stage = 0; stage < MaxShaderStages; ++stage) {
++        if (!key.stage_hashes[stage]) {
++            continue;
++        }
++        const auto it = known_stages.find(key.stage_hashes[stage]);
++        if (it == known_stages.end()) {
++            return false;
+         }
++        known->stages[stage] = &it->second;
+     }
+-    it_pgm.value()->InsertPermut(module, std::move(spec), perm_idx);
+-
+-    infos[stage] = &it_pgm.value()->info;
+-    modules[stage] = module;
+-    if (auto& fetch = it_pgm.value()->modules[perm_idx].spec.fetch_shader_data; !fetch.Empty()) {
+-        fetch_shader = &fetch;
++    known->key = key;
++    if (known_graphics.try_emplace(key, known_pipelines.size()).second) {
++        known_pipelines.push_back(std::move(known));
+     }
+-
+     return true;
+ }
+ 
+ void PipelineCache::WarmUp() {
+-    if (!EmulatorSettings.IsPipelineCacheEnabled()) {
++    const auto start = std::chrono::steady_clock::now();
++    const std::string identity =
++        fmt::format("{} {} {} {} {}", PS4GPU_CACHE_ID, sizeof(Shader::InfoPersistent),
++                    sizeof(Shader::RuntimeInfo), sizeof(GraphicsPipelineKey), sizeof(profile));
++    if (!Storage::OpenPipelineStore(Store(), identity)) {
++        std::fprintf(stderr, "[ps4gpu] pipeline cache: off (%s)\n", Store().Note().c_str());
+         return;
+     }
+ 
+-    Storage::DataBase::Instance().Open();
+-
+-    // Check if cache is compatible
+-    std::vector<u8> profile_data{};
+-    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
+-    if (profile_data.empty()) {
+-        Storage::DataBase::Instance().FinishPreload();
+-
+-        profile_data.resize(sizeof(profile));
+-        std::memcpy(profile_data.data(), &profile, sizeof(profile));
+-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
+-                                           std::move(profile_data));
+-        return;
++    const auto* saved_profile = Store().Find(ProfileRecord, "profile");
++    bool usable = saved_profile && saved_profile->data.size() == sizeof(Shader::Profile);
++    if (usable) {
++        Shader::Profile known{};
++        std::memcpy(&known, saved_profile->data.data(), sizeof(known));
++        usable = known == profile;
++    }
++    if (usable && !LoadKnownStages()) {
++        usable = false;
++        known_stages.clear();
++        program_cache.clear();
+     }
+-    if (profile_data.size() != sizeof(Shader::Profile)) {
+-        LOG_WARNING(Render,
+-                    "Pipeline cache profile has unexpected size ({} != {}). Ignoring the cache",
+-                    profile_data.size(), sizeof(Shader::Profile));
+-        Storage::DataBase::Instance().Close();
++    size_t missing = 0;
++    if (usable) {
++        for (const auto& record : Store().Records()) {
++            if (record.type == GraphicsRecord) {
++                missing += !LoadKnownPipeline(record.data);
++            } else if (record.type == ComputeRecord) {
++                Serialization::Archive ar{std::vector<u8>{record.data}};
++                ComputePipelineKey key{};
++                key.Deserialize(ar);
++                const auto it = known_stages.find(key.value);
++                if (it == known_stages.end()) {
++                    ++missing;
++                } else if (known_compute.try_emplace(key, known_pipelines.size()).second) {
++                    auto known = std::make_unique<KnownPipeline>();
++                    known->key = key;
++                    known->stages[0] = &it->second;
++                    known_pipelines.push_back(std::move(known));
++                }
++            }
++        }
++    } else {
++        if (!Store().Records().empty()) {
++            std::fprintf(stderr, "[ps4gpu] pipeline cache: made for another graphics device or "
++                                 "damaged; started again\n");
++            Store().Reset();
++        }
++        std::vector<u8> bytes(sizeof(profile));
++        std::memcpy(bytes.data(), &profile, sizeof(profile));
++        Store().Append(ProfileRecord, "profile", std::move(bytes));
++    }
++    Store().ForgetContents();
++    std::fprintf(stderr,
++                 "[ps4gpu] pipeline cache: %zu pipelines of %zu shaders read in %.0f ms%s%s%s\n",
++                 known_pipelines.size(), known_stages.size(), Milliseconds(start),
++                 missing ? ", some records skipped" : "", Store().Note().empty() ? "" : "; ",
++                 Store().Note().c_str());
++    if (known_pipelines.empty()) {
+         return;
+     }
++    const u32 count = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
++    build_start = std::chrono::steady_clock::now();
++    for (u32 i = 0; i < count; ++i) {
++        builders.emplace_back(&PipelineCache::BuildLoop, this);
++    }
++}
+ 
+-    Shader::Profile cached_profile{};
+-    std::memcpy(&cached_profile, profile_data.data(), sizeof(cached_profile));
+-    if (cached_profile != profile) {
+-        LOG_WARNING(Render,
+-                    "Pipeline cache isn't compatible with current system. Ignoring the cache");
+-        Storage::DataBase::Instance().Close();
++void PipelineCache::Build(KnownPipeline& known) {
++    std::array<const Shader::Info*, MaxShaderStages> stage_infos{};
++    std::array<vk::ShaderModule, MaxShaderStages> stage_modules{};
++    if (const auto* compute = std::get_if<ComputePipelineKey>(&known.key)) {
++        ComputePipeline::SerializationSupport sdata{};
++        known.compute = std::make_unique<ComputePipeline>(
++            instance, scheduler, desc_heap, profile, *pipeline_cache, *compute,
++            known.stages[0]->info, known.stages[0]->module, sdata, true);
+         return;
+     }
+-
+-    u32 num_pipelines{};
+-    u32 num_total_pipelines{};
+-
+-    Storage::DataBase::Instance().ForEachBlob(
+-        Storage::BlobType::PipelineKey, [&](std::vector<u8>&& data) {
+-            ++num_total_pipelines;
+-
+-            Serialization::Archive ar{std::move(data)};
+-            Serialization::Reader pldata{ar};
+-
+-            u32 version{};
+-            pldata.Read(version);
+-            if (version != Serialization::PipelineKeyVersion) {
+-                return;
++    std::array<Shader::RuntimeInfo, MaxShaderStages> stage_runtime{};
++    const Shader::Gcn::FetchShaderData* fetch{};
++    for (u32 stage = 0; stage < MaxShaderStages; ++stage) {
++        if (const KnownStage* from = known.stages[stage]) {
++            stage_infos[stage] = &from->info;
++            stage_modules[stage] = from->module;
++            stage_runtime[stage] = from->runtime_info;
++            if (!from->fetch_shader.Empty()) {
++                fetch = &from->fetch_shader;
+             }
++        }
++    }
++    known.graphics = std::make_unique<GraphicsPipeline>(
++        instance, scheduler, desc_heap, profile, std::get<GraphicsPipelineKey>(known.key),
++        *pipeline_cache, stage_infos, stage_runtime, fetch, stage_modules, known.graphics_data,
++        true);
++}
+ 
+-            u32 is_compute{};
+-            pldata.Read(is_compute);
++void PipelineCache::BuildLoop() {
++    // Below the game's own threads: a song may already be running.
++#ifdef __APPLE__
++    pthread_setname_np("ps4gpu pipelines");
++    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
++#else
++    pthread_setname_np(pthread_self(), "gpu pipelines");
++    setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
++#endif
++    std::unique_lock lock{build_mutex};
++    for (;;) {
++        build_done.wait(lock, [this] { return !pause_building || stop_building; });
++        while (next_build < known_pipelines.size() &&
++               (!known_pipelines[next_build] ||
++                known_pipelines[next_build]->state != KnownPipeline::State::Waiting)) {
++            ++next_build;
++        }
++        if (stop_building || next_build >= known_pipelines.size()) {
++            return;
++        }
++        KnownPipeline& known = *known_pipelines[next_build];
++        known.state = KnownPipeline::State::Building;
++        ++num_building;
++        lock.unlock();
++        Build(known);
++        lock.lock();
++        --num_building;
++        known.state = KnownPipeline::State::Done;
++        build_done.notify_all();
++        if (++num_built + num_taken_early == known_pipelines.size()) {
++            std::fprintf(stderr,
++                         "[ps4gpu] pipeline cache: ready after %.1f s (%zu built ahead, %zu by the "
++                         "draw that needed it)\n",
++                         Milliseconds(build_start) / 1000, num_built, num_taken_early);
++        }
++    }
++}
+ 
+-            bool result{};
+-            if (is_compute) {
+-                result = LoadComputePipeline(ar);
+-            } else {
+-                result = LoadGraphicsPipeline(ar);
+-            }
++void PipelineCache::PauseBuilding(bool pause) {
++    std::unique_lock lock{build_mutex};
++    pause_building = pause;
++    if (pause) {
++        build_done.wait(lock, [this] { return num_building == 0; });
++    } else {
++        build_done.notify_all();
++    }
++}
+ 
+-            if (result) {
+-                ++num_pipelines;
+-            }
+-        });
++std::unique_ptr<PipelineCache::KnownPipeline> PipelineCache::TakeKnownPipeline(size_t position) {
++    std::unique_lock lock{build_mutex};
++    KnownPipeline& known = *known_pipelines[position];
++    if (known.state == KnownPipeline::State::Waiting) {
++        known.state = KnownPipeline::State::Building;
++        ++num_taken_early;
++        lock.unlock();
++        Build(known);
++        lock.lock();
++        known.state = KnownPipeline::State::Done;
++    } else {
++        build_done.wait(lock, [&] { return known.state == KnownPipeline::State::Done; });
++    }
++    return std::move(known_pipelines[position]);
++}
+ 
+-    LOG_INFO(Render, "Preloaded {} pipelines", num_pipelines);
+-    if (num_total_pipelines > num_pipelines) {
+-        LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",
+-                    num_total_pipelines - num_pipelines);
++std::unique_ptr<GraphicsPipeline> PipelineCache::TakeKnown(const GraphicsPipelineKey& key) {
++    const auto it = known_graphics.find(key);
++    if (it == known_graphics.end()) {
++        return nullptr;
++    }
++    auto known = TakeKnownPipeline(it->second);
++    known_graphics.erase(it);
++    for (u32 stage = 0; stage < MaxShaderStages; ++stage) {
++        if (known->stages[stage]) {
++            known->graphics->SetStage(Shader::SwStage(stage), known->stages[stage]->program_info);
++        }
+     }
++    return std::move(known->graphics);
++}
+ 
+-    Storage::DataBase::Instance().FinishPreload();
++std::unique_ptr<ComputePipeline> PipelineCache::TakeKnown(const ComputePipelineKey& key) {
++    const auto it = known_compute.find(key);
++    if (it == known_compute.end()) {
++        return nullptr;
++    }
++    auto known = TakeKnownPipeline(it->second);
++    known_compute.erase(it);
++    known->compute->SetStage(Shader::SwStage::Compute, known->stages[0]->program_info);
++    return std::move(known->compute);
+ }
+ 
+-void PipelineCache::Sync() {
+-    Storage::DataBase::Instance().Close();
++PipelineCache::~PipelineCache() {
++    {
++        std::scoped_lock lock{build_mutex};
++        stop_building = true;
++    }
++    build_done.notify_all();
++    for (auto& builder : builders) {
++        builder.join();
++    }
++    Store().Close();
+ }
+ 
+ } // namespace Vulkan
+@@ -390,6 +422,8 @@ void Info::Serialize(Serialization::Archive& ar) const {
+ 
+     info.Write(this, sizeof(InfoPersistent));
+     info.Write(flattened_ud_buf);
++    info.Write(loads);
++    info.Write(stores); // ps4gpu: EmitsRectAsList reads them for every draw
+     srt_info.Serialize(ar);
+ }
+ 
+@@ -398,6 +432,8 @@ bool Info::Deserialize(Serialization::Archive& ar) {
+ 
+     info.Read(this, sizeof(Shader::InfoPersistent));
+     info.Read(flattened_ud_buf);
++    info.Read(loads);
++    info.Read(stores);
+ 
+     return srt_info.Deserialize(ar);
+ }
+@@ -423,25 +459,27 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
      return true;
  }
  
@@ -2042,6 +2922,23 @@ index 7485d73..0f8e3fa 100644
      return true;
  }
  
+diff --git a/src/video_core/renderer_vulkan/vk_pipeline_serialization.h b/src/video_core/renderer_vulkan/vk_pipeline_serialization.h
+index 31ea4e3..e58387a 100644
+--- a/src/video_core/renderer_vulkan/vk_pipeline_serialization.h
++++ b/src/video_core/renderer_vulkan/vk_pipeline_serialization.h
+@@ -13,9 +13,8 @@ void RegisterPipelineData(const ComputePipelineKey& key,
+                           ComputePipeline::SerializationSupport& sdata);
+ void RegisterPipelineData(const GraphicsPipelineKey& key, u64 hash,
+                           GraphicsPipeline::SerializationSupport& sdata);
+-void RegisterShaderMeta(const Shader::Info& info,
+-                        const std::optional<Shader::Gcn::FetchShaderData>& fetch_shader_data,
+-                        const Shader::StageSpecialization& spec, size_t perm_hash, size_t perm_idx);
+-void RegisterShaderBinary(std::vector<u32>&& spv, u64 pgm_hash, size_t perm_idx);
++// ps4gpu: one record holds the permutation and its SPIR-V, so neither can be stored without the other.
++void RegisterShader(const Shader::Info& info, const Shader::StageSpecialization& spec,
++                    size_t perm_hash, size_t perm_idx, std::span<const u32> spirv);
+ 
+ } // namespace Vulkan
 diff --git a/src/video_core/renderer_vulkan/vk_platform.cpp b/src/video_core/renderer_vulkan/vk_platform.cpp
 index 864a7ca..c42edc0 100644
 --- a/src/video_core/renderer_vulkan/vk_platform.cpp

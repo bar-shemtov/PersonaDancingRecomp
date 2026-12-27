@@ -205,7 +205,7 @@ jobs:
           print(f"bundle-scan ok: {scan['files']} files, {len(scan.get('warnings') or [])} warnings; iOS libraries included")
           EOF
           # Defense in depth next to bundle-scan: no game-like or IPA file names in the zip.
-          if unzip -Z1 "build/macos-app/$ZIP" | grep -Ei '(^|/)(eboot\.[^/]*|[^/]*\.(sfo|prx|sprx|pkg|ipa|at9)|guest_image\.bin|code_[0-9]+\.c)$'; then
+          if unzip -Z1 "build/macos-app/$ZIP" | grep -Ei '(^|/)(eboot\.[^/]*|[^/]*\.(sfo|prx|sprx|pkg|ipa|at9)|guest_image\.bin|pipelines\.bin|code_[0-9]+\.c)$'; then
             echo "::error::the zip contains game-like file names"; exit 1
           fi
 

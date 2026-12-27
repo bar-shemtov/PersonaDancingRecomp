@@ -28341,10 +28341,10 @@ index 0000000..44f3f27
 +#endif /* PS4_GPU_REPLAY_H */
 diff --git a/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c b/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c
 new file mode 100644
-index 0000000..ed8dcfa
+index 0000000..f4a53b0
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceGnmDriver/ps4_gpu_shadps4.c
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,283 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// shadPS4 GPU backend glue (see ps4_gpu_shadps4.h).
 +#include "ps4_gpu_shadps4.h"
@@ -28352,6 +28352,7 @@ index 0000000..ed8dcfa
 +#if PS4_GPU_BACKEND_SHADPS4
 +
 +#include "ps4_address_layout.h"
++#include "ps4_config.h"
 +#include "ps4_equeue.h"
 +#include "ps4_host_pause.h"
 +#include "ps4_metal_screen.h"
@@ -28438,6 +28439,20 @@ index 0000000..ed8dcfa
 +    ps4gpu_resume(offset_ns);
 +}
 +
++static const char *environment(const char *name) { return getenv(name); }
++
++// The shaders and pipelines of earlier runs (docs/dev/pipeline-cache.md): PS4_PIPELINE_CACHE names the
++// file, "off" turns it off; by default pipelines.bin next to config.toml. Nonzero: no cache.
++static int pipeline_cache_path(char *path, size_t size) {
++    const char *set = getenv("PS4_PIPELINE_CACHE");
++    if (set && strcmp(set, "off") == 0) return -1;
++    if (set && *set) return snprintf(path, size, "%s", set) < (int)size ? 0 : -1;
++    if (ps4_config_default_path(path, size, environment) != 0) return -1;
++    char *slash = strrchr(path, '/');
++    char *name = slash ? slash + 1 : path;
++    return snprintf(name, size - (size_t)(name - path), "pipelines.bin") < (int)(size - (size_t)(name - path)) ? 0 : -1;
++}
++
 +void ps4_gpu_shadps4_init(GuestContext *ctx) {
 +    pthread_mutex_lock(&g_init_mutex);
 +    if (g_ready) {
@@ -28483,6 +28498,9 @@ index 0000000..ed8dcfa
 +    cfg.vo_label_addr = labels;
 +    cfg.on_irq = on_irq;
 +    cfg.on_flip = on_flip;
++    char pipelines[1024];
++    if (pipeline_cache_path(pipelines, sizeof(pipelines)) == 0) cfg.pipeline_cache_path = pipelines;
++    cfg.pipeline_cache_seed = getenv("PS4_PIPELINE_CACHE_SEED"); // the iOS app: the copy in the bundle
 +    rc = ps4gpu_init(&cfg);
 +    if (rc != 0) gpu_fatal("ps4gpu_init", rc);
 +
@@ -34727,10 +34745,10 @@ index 0000000..973dc09
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..d1d40db
+index 0000000..ca9c034
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1348 @@
+@@ -0,0 +1,1353 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -34936,7 +34954,12 @@ index 0000000..d1d40db
 +    // guest_image.bin, or a game folder used in place), so the GPU layer's cache and dump folder
 +    // (default ./ps4gpu-user) lives in Documents. Set here, before anything can ask the GPU layer
 +    // for it: it reads the variable once.
-+    setenv("PS4GPU_USER_DIR", [documents stringByAppendingPathComponent:@"ps4gpu-user"].fileSystemRepresentation, 0);
++    NSString *gpu = [documents stringByAppendingPathComponent:@"ps4gpu-user"];
++    setenv("PS4GPU_USER_DIR", gpu.fileSystemRepresentation, 0);
++    // Shaders and pipelines of earlier runs, and those the app was built with (docs/dev/pipeline-cache.md).
++    setenv("PS4_PIPELINE_CACHE", [gpu stringByAppendingPathComponent:@"pipelines.bin"].fileSystemRepresentation, 0);
++    NSString *seed = [NSBundle.mainBundle pathForResource:@"pipelines" ofType:@"bin"];
++    if (seed) setenv("PS4_PIPELINE_CACHE_SEED", seed.fileSystemRepresentation, 0);
 +}
 +
 +// Returns nil when the guest can start, else the message for the user.
