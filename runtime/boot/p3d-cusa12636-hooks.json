@@ -1229,6 +1229,13 @@
     },
     {
       "kind": "replace",
+      "address": "0x1f60a0",
+      "function": "p3d_play_music",
+      "expect": "push rbp",
+      "reason": "Persona 4: the music of the personas at the end of its songs is in its own sheet (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
       "address": "0x1f58f0",
       "function": "p3d_find_player",
       "expect": "push rbp",
@@ -1266,10 +1273,130 @@
       "reason": "Persona 4: the place of dancer edi in the tables of the cast (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
-      "address": "0x1950e2",
-      "function": "p3d_hook_caption",
-      "expect": "cmp ebx, eax",
-      "reason": "Persona 4: the song's name, dancer and logo when it starts, in place of Persona 3's caption (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "kind": "replace",
+      "address": "0x188940",
+      "function": "p3d_display_create",
+      "expect": "push rbp",
+      "reason": "Persona 4: creates the display of a song; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x189990",
+      "function": "p3d_display_loaded",
+      "expect": "push rbp",
+      "reason": "Persona 4: are the display's files loaded; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1899a0",
+      "function": "p3d_display_time",
+      "expect": "push rbp",
+      "reason": "Persona 4: the time of the song; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x189b50",
+      "function": "p3d_display_show",
+      "expect": "push rbp",
+      "reason": "Persona 4: the display is shown or hidden; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x189b80",
+      "function": "p3d_display_restart",
+      "expect": "push rbp",
+      "reason": "Persona 4: the display starts again with the settings rsi; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x189f90",
+      "function": "p3d_display_start",
+      "expect": "push rbp",
+      "reason": "Persona 4: the display starts; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a120",
+      "function": "p3d_display_note_count",
+      "expect": "push rbp",
+      "reason": "Persona 4: number of notes; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a140",
+      "function": "p3d_display_results",
+      "expect": "push rbp",
+      "reason": "Persona 4: copies the results to rsi; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a1b0",
+      "function": "p3d_display_result_task",
+      "expect": "push rbp",
+      "reason": "Persona 4: the results task it was given; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a1d0",
+      "function": "p3d_display_cleared",
+      "expect": "push rbp",
+      "reason": "Persona 4: is the gauge high enough; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a230",
+      "function": "p3d_display_share",
+      "expect": "push rbp",
+      "reason": "Persona 4: share of the best judgements; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a270",
+      "function": "p3d_display_finish",
+      "expect": "push rbp",
+      "reason": "Persona 4: the song is over; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a280",
+      "function": "p3d_display_hide_a",
+      "expect": "push rbp",
+      "reason": "Persona 4: switches a part of the display; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a2b0",
+      "function": "p3d_display_hide_b",
+      "expect": "push rbp",
+      "reason": "Persona 4: switches a part of the display; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a2e0",
+      "function": "p3d_display_give_results",
+      "expect": "push rbp",
+      "reason": "Persona 4: gets the tasks of the results; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a360",
+      "function": "p3d_display_has_results",
+      "expect": "push rbp",
+      "reason": "Persona 4: has it tasks of the results; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a380",
+      "function": "p3d_display_drop_results",
+      "expect": "push rbp",
+      "reason": "Persona 4: deletes the tasks of the results; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x18a3f0",
+      "function": "p3d_display_recording",
+      "expect": "push rbp",
+      "reason": "Persona 4: the recorded play; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "address": "0x9e486",
