@@ -28,6 +28,7 @@ void orig_p3d_main_menu_open(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_main_menu_task(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_main_menu_create(GuestContext *ctx) { (void)ctx, own++; }
 void orig_p3d_help_window_create(GuestContext *ctx) { (void)ctx, own++; }
+void orig_p3d_results_close(GuestContext *ctx) { (void)ctx, assert(p3d_title_look() == song); }
 void orig_p3d_pause_menu_close(GuestContext *ctx) { (void)ctx, assert(p3d_title_look() == song); }
 
 static uint64_t ask(GuestContext *ctx, uint64_t from) {
@@ -124,9 +125,14 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     assert(calls == 2 && called[0] == game()->dance_song && called[1] == game()->legend_place && ctx->rsp == 0x8008);
     assert(ctx->rdi == 1 && ctx->rsi == 2 && ctx->rdx == 3);
     assert(p3d_title_look() == number && ask(ctx, menus) == own_answer && p3d_title_menu_look() == 8 - number);
-    assert(ask(ctx, 0x71bd0 + social) != own_answer); // the results
-    p3d_pause_menu_close(ctx), song = 0;
-    assert(calls == 3 && called[2] == game()->legend_place && ctx->rsp == 0x8008);
+    // The results, with a pause menu of their own, keep it until both have closed.
+    MEM_U64(ctx->rsp) = number == 5 ? 0x74c8f : 0x71b4f, p3d_title_pause_open(ctx);
+    assert(ask(ctx, 0x71bd0 + social) == own_answer && ask(ctx, 0x732f5 + social) != own_answer);
+    MEM_U64(0x4078) = 9, p3d_pause_menu_close(ctx); // the results' own
+    MEM_U64(0x4078) = 3, p3d_pause_menu_close(ctx); // the song's
+    assert(p3d_title_look() == number && calls == 4);
+    p3d_results_close(ctx), song = 0;
+    assert(calls == 5 && called[4] == game()->legend_place && ctx->rsp == 0x8008);
     // The button legend gets the pictures of the other look first, then its own as the game asks for them.
     calls = 0, ctx->rsp = 0x8000, ctx->rdi = 0x5000, ctx->rsi = 0xf5, ctx->rdx = 0x100000, ctx->rcx = 0x200000;
     p3d_title_legend_load(ctx);

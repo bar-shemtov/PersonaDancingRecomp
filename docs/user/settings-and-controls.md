@@ -23,9 +23,9 @@ Mobile groups save imports and DLC under **Saves & DLC**.
 
 **CONFIG → PORT → System and saves → Menus** chooses whose menus you see, in either game: this game's, Persona 3's
 or Persona 5's. It applies when the game restarts. The main menu, song list, outfits, CONFIG, COLLECTION, TUTORIAL,
-SOCIAL and results follow it, and so do the menus' music and clicks. The title screen stays that of the game you started.
-Songs and SOCIAL events look like their own game with either choice: a Persona 5 song has Persona 5's display and pause
-menu, a Persona 5 event its text box. The QUIT row of the main menu is only in P3D with Persona 3's menus.
+and SOCIAL follow it, and so do the menus' music and clicks. The title screen stays that of the game you started.
+Songs and SOCIAL events look like their own game with either choice: a Persona 5 song has Persona 5's display, pause
+menu and results, a Persona 5 event its text box. The QUIT row of the main menu is only in P3D with Persona 3's menus.
 
 SOCIAL opens with that game's characters. Press **Square** on the list of characters to change to the other game's,
 which look as they do there. Your save keeps the progress of the two SOCIALs apart. COLLECTION lists the dancers of both games.

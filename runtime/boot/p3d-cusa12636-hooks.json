@@ -1001,6 +1001,13 @@
       "function": "p3d_title_legend_load",
       "expect": "call 0x203a40",
       "reason": "menu look: button legend (keyHelp.c): the pictures of both looks, as a song's pause menu can have the other one (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x756b0",
+      "function": "p3d_results_close",
+      "expect": "push rbp",
+      "reason": "menu look: the results' task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c)"
     }
   ]
 }

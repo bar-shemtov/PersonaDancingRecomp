@@ -14977,10 +14977,10 @@ index 0000000..04a4c79
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..6ae3102
+index 0000000..2a64016
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,356 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -15009,6 +15009,7 @@ index 0000000..6ae3102
 +void orig_p3d_menu_next_dancer(GuestContext *ctx);
 +void orig_p3d_help_window_create(GuestContext *ctx);
 +void orig_p3d_pause_menu_close(GuestContext *ctx);
++void orig_p3d_results_close(GuestContext *ctx);
 +
 +// The functions that follow the look, in program order: from the first to the end of the last. Left out are
 +// the callers with rules: datGame.c and datItem.c (0xc4940..0xc8610), datCollection.c (0xf5810), the score lists
@@ -15048,10 +15049,10 @@ index 0000000..6ae3102
 +    RANGE(c, 0x1c33b0, 0x1c3d40), /* song list: which songs, in which order */ \
 +}
 +
-+// Shown while a song is loaded or ends, so its pause menu exists, but parts of the menus before and after it.
++// Shown while a song's pause menu exists, but parts of the menus before and after it.
 +#define MENUS 2
 +#define MENU_RANGES(a, b) { \
-+    RANGE(a, 0x71bc0, 0x78ce0),   /* result.c */ \
++    RANGE(a, 0x732f0, 0x73304),   /* result.c: a picture of Persona 3's menu background goes */ \
 +    {0x13ff60 + (a), 0x140970 + (b)}, /* loadingMain.c */ \
 +}
 +
@@ -15079,6 +15080,8 @@ index 0000000..6ae3102
 +    // the old one, so there it only stops drawing: (task) -> its data, which begins with its state.
 +    uint64_t own_background_close, own_background_data;
 +    uint64_t song_pause;       // where a starting song returns to after creating its pause menu
++    uint64_t results_pause;    // the same for the results
++    uint64_t task_data;        // (task) -> its data
 +    uint64_t dance_song;       // (dance) -> its song
 +    uint64_t legend_place;     // () puts the button legend where the look has it
 +    uint64_t load_sprites;     // (loader, kind, name, path, 0)
@@ -15087,10 +15090,10 @@ index 0000000..6ae3102
 +} TitleGame;
 +
 +static const TitleGame kGames[] = {
-+    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x151b00, {0x151b10, 0x151b60}, 0x14f0a0, 0, 0x1f2b20, 0x5cc96, 0x19f9c0, 0x13f910, 0x203a40,
++    {"CUSA12636", 3, 0x1410f0, 0x1446a0, 0x1446b0, 0x13e540, 0x151910, 0x151b00, {0x151b10, 0x151b60}, 0x14f0a0, 0, 0x1f2b20, 0x5cc96, 0x71b4f, 0x1f2b20, 0x19f9c0, 0x13f910, 0x203a40,
 +     LOOK_RANGES(0, 0, 0),
 +     RULE_RANGES(0, 0, 0), MENU_RANGES(0, 0), SUBJECT_CALLS(0, 0)},
-+    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x152360, {0x152b80, 0x1527d0}, 0x154dc0, 0x154d80, 0, 0x5fdd6, 0x1a24b0, 0x142a50, 0x206530,
++    {"CUSA12380", 5, 0x156cf0, 0x158ab0, 0x158ac0, 0x1412f0, 0x152260, 0x152360, {0x152b80, 0x1527d0}, 0x154dc0, 0x154d80, 0, 0x5fdd6, 0x74c8f, 0x1f5610, 0x1a24b0, 0x142a50, 0x206530,
 +     LOOK_RANGES(0x3140, 0x32c0, 0x2af0), RULE_RANGES(0x3140, 0x32c0, 0x2af0), MENU_RANGES(0x3140, 0x32c0),
 +     SUBJECT_CALLS(0x3140, 0x2af0)},
 +};
@@ -15115,9 +15118,15 @@ index 0000000..6ae3102
 +int p3d_title_menu_look(void) { return p3d_other_game_ready() ? chosen_look() : game()->title; }
 +static int g_look; // 0: the menus' own
 +void p3d_title_set_look(int title) { g_look = title; }
-+static int g_pause; // the title of the song that has a pause menu (all the time, open or not), or 0
++// A song's pause menu exists from its start, open or not, and through its results, which have another one.
++static struct {
++    int look;       // the title of the song, or 0 without one
++    uint64_t dance; // whose pause menu it is, until it closes
++    int results;    // they are shown
++} g_song;
++#define PAUSE_OWNER 0x78u // in a pause menu's data: what was given to its create function
 +static int p3d_title_own_look(void) { return g_look ? g_look : p3d_title_menu_look(); }
-+int p3d_title_look(void) { return g_pause ? g_pause : p3d_title_own_look(); }
++int p3d_title_look(void) { return g_song.look ? g_song.look : p3d_title_own_look(); }
 +
 +// Set for a while: the title everything is about, and the one whose rules apply. 0: not set.
 +static _Thread_local int t_title, t_rules;
@@ -15281,24 +15290,43 @@ index 0000000..6ae3102
 +
 +void p3d_title_pause_open(GuestContext *ctx) {
 +    const TitleGame *g = game();
-+    if (MEM_U64(ctx->rsp) != g->song_pause || !p3d_graft_ready()) return;
++    const uint64_t from = MEM_U64(ctx->rsp);
++    if (from == g->results_pause) g_song.results = 1;
++    if (from != g->song_pause || !p3d_graft_ready()) return;
 +    const uint64_t rsp = ctx->rsp, kind = ctx->rdi, chosen = ctx->rsi, data = ctx->rdx;
 +    ctx->rsp = rsp - 8;
 +    ctx->rdi = ctx->r14; // the dance, as for the song's display a few calls later
 +    recomp_call_guest(ctx, g->dance_song);
-+    g_pause = (uint32_t)ctx->rax >= 200 ? 5 : 3;
++    g_song.look = (uint32_t)ctx->rax >= 200 ? 5 : 3;
++    g_song.dance = data;
 +    recomp_call_guest(ctx, g->legend_place);
 +    ctx->rsp = rsp;
 +    ctx->rdi = kind, ctx->rsi = chosen, ctx->rdx = data;
 +}
-+void p3d_pause_menu_close(GuestContext *ctx) {
-+    orig_p3d_pause_menu_close(ctx);
-+    if (!g_pause) return;
-+    g_pause = 0;
++
++// After a task of the song has ended: the menus have their own look again when it was the last one.
++static void song_ended(GuestContext *ctx) {
++    if (!g_song.look || g_song.dance || g_song.results) return;
++    g_song.look = 0;
 +    const uint64_t rsp = ctx->rsp, result = ctx->rax;
 +    ctx->rsp = (rsp - 8) & ~15ull;
 +    recomp_call_guest(ctx, game()->legend_place);
 +    ctx->rsp = rsp, ctx->rax = result;
++}
++void p3d_pause_menu_close(GuestContext *ctx) {
++    const uint64_t rsp = ctx->rsp, task = ctx->rdi;
++    ctx->rsp = rsp - 8;
++    recomp_call_guest(ctx, game()->task_data);
++    const int song = g_song.dance && MEM_U64(ctx->rax + PAUSE_OWNER) == g_song.dance;
++    ctx->rsp = rsp, ctx->rdi = task;
++    orig_p3d_pause_menu_close(ctx);
++    if (song) g_song.dance = 0;
++    song_ended(ctx);
++}
++void p3d_results_close(GuestContext *ctx) {
++    orig_p3d_results_close(ctx);
++    g_song.results = 0;
++    song_ended(ctx);
 +}
 +
 +// Boot, where the game creates its own background: the other title's too.
@@ -15311,10 +15339,10 @@ index 0000000..6ae3102
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_title.h b/pkg/runtime/games/p3d/p3d_title.h
 new file mode 100644
-index 0000000..3fee809
+index 0000000..38d0992
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,37 @@
 +// One program for both games: whose menus and rules are used where (games/p3d/p3d_title.c).
 +#ifndef P3D_TITLE_H
 +#define P3D_TITLE_H
@@ -15328,10 +15356,11 @@ index 0000000..3fee809
 +// set back to 0. p3d_title_menu_look is the menus' own throughout.
 +void p3d_title_set_look(int title);
 +int p3d_title_menu_look(void);
-+// Where a pause menu is created and where its task ends: the one of a song, with what is opened from it, has
-+// the look of the song.
++// Where a pause menu is created and where its task and that of the results end: a song's pause menu, with what
++// is opened from it, and its results have the look of the song.
 +void p3d_title_pause_open(GuestContext *ctx);
 +void p3d_pause_menu_close(GuestContext *ctx);
++void p3d_results_close(GuestContext *ctx);
 +void p3d_title_legend_load(GuestContext *ctx); // the button legend asks for its pictures
 +// Answer every question with this title (3 or 5), or only those about rules (songs, unlocks), until it is
 +// called again with what it returned. For the calling thread; 0 for the usual answers.
