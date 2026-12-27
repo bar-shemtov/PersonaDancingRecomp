@@ -13626,10 +13626,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..1917d67
+index 0000000..71302cb
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,462 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -13681,6 +13681,7 @@ index 0000000..1917d67
 +void orig_p3d_sprite_record(GuestContext *ctx);
 +
 +#define MOUNT_POINT "/other0"
++#define OTHER_SONGS 43u              // of one title, DLC included: the most a title sheet has
 +#define SONG_LANGUAGES 5
 +#define SONG_SIZE 0x38ULL
 +#define SONG_FLAGS 0x8ULL
@@ -13985,9 +13986,11 @@ index 0000000..1917d67
 +    p3d_guest_return(ctx);
 +}
 +
++// The running game's own sheet has the other title's DLC songs too, after its own (0xc4d90 adds 18). But the song's
++// display from the other executable asks for its own sheet by name, so all songs of a title use that title's sheet.
 +void p3d_song_title_part(GuestContext *ctx) {
-+    const uint32_t song = (uint32_t)ctx->rdi;
-+    if (!p3d_other_game_song(song) || !g_names) {
++    const uint32_t song = (uint32_t)ctx->rdi, first = 100u * g_other->group;
++    if (!g_songs_enabled || song <= first || song > first + OTHER_SONGS || !g_names) {
 +        orig_p3d_song_title_part(ctx);
 +        return;
 +    }
@@ -14009,7 +14012,7 @@ index 0000000..1917d67
 +}
 +
 +static int marked_part(uint32_t part) {
-+    return g_title_sheet && part > TITLE_PART_MARK && part <= TITLE_PART_MARK + OTHER_BASE_SONGS;
++    return g_title_sheet && part > TITLE_PART_MARK && part <= TITLE_PART_MARK + OTHER_SONGS;
 +}
 +
 +void p3d_sprite_record(GuestContext *ctx) {
