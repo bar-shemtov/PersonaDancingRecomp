@@ -35,7 +35,8 @@ If no release is listed yet, the app can be built from source
    folder on the window. One game is enough. With both, the switch at the bottom puts
    [the songs, dancers and SOCIAL of both](settings-and-controls.md#songs-of-the-other-game) in either one.
 4. Optional: **Folders & options…** holds the game's DLC folder (one subfolder per add-on), its save folder and,
-   with both games, whose menus it shows. Changes are saved at once.
+   with both games, whose menus it shows. On Persona 3's side you can also add
+   [Persona 4's songs](settings-and-controls.md#persona-4s-songs). Changes are saved at once.
 5. Click **Build**. **Details** shows the log. Cancel keeps any earlier build.
 6. Click **Play**. The launcher quits once the game is running and has opened its window (or after 20 s
    without the game ending); the game's output goes on into `logs/game.log`. If the game ends right
@@ -43,7 +44,7 @@ If no release is listed yet, the app can be built from source
    runs or fails, including the iPhone/iPad build.
 
 Later starts check the game files and return to **Play**. The button says **Update** when the game has to be
-built again: the app was updated, the other game was added or the game files changed (the app compares SHA-256 hashes of `eboot.bin`, `param.sfo` and
+built again: the app was updated, another game was added or the game files changed (the app compares SHA-256 hashes of `eboot.bin`, `param.sfo` and
 the `sce_module` files).
 
 ## Quarantine and App Translocation

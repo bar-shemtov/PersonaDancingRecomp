@@ -67,10 +67,12 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs, 240 has not been tested on a 240 Hz screen), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox), `menuLook` ([whose menus](#menus-of-either-game): auto, p3, p5; next launch) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
 | `[otherGame]` | `folder`: your folder of the other game, `dlcFolder`: its DLC; [both are added to this game](#songs-of-the-other-game) (next launch) |
+| `[persona4]` | `folder`: your folder of Persona 4: Dancing All Night, `dlcFolder`: its DLC, `japaneseFolder`: a copy with Japanese voices; [Persona 3 only](#persona-4s-songs) (next launch) |
 | `[input]` | `controller` (auto, keyboard, device), `controllerName`, `mouse`; `[input.keyboard]` and `[input.pad]` bindings by action |
 
 A malformed file is reported and ignored (and never overwritten). Per-run overrides include
-`PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR`, `PS4_SAVEDATA_DIR`, `PS4_OTHER_GAME_DIR` and `PS4_OTHER_ADDCONT_DIR`.
+`PS4_METAL_HUD=1`, `PS4_PERF_OVERLAY=1`, `PS4_ADDCONT_DIR`, `PS4_SAVEDATA_DIR`, `PS4_OTHER_GAME_DIR`, `PS4_OTHER_ADDCONT_DIR`,
+`PS4_PERSONA4_DIR`, `PS4_PERSONA4_DLC_DIR` and `PS4_PERSONA4_JAPANESE_DIR`.
 
 ## Songs of the other game
 
@@ -96,6 +98,19 @@ box of its conversations are part of its program.
 
 The other folders are only read. Remove the lines to hide the songs again; the outfits and results stay in
 the save.
+
+## Persona 4's songs
+
+Persona 3 can also play the songs of Persona 4: Dancing All Night, with your own decrypted copy of its US release
+(CUSA12112, version 01.00). In the launcher, open **Folders & options…** on Persona 3's side and choose the folder under
+**Persona 4**, then build the game again. Its DLC folder is a choice of its own.
+
+The songs come with their dancers, outfits, partners and voices, the notes and FEVER of Persona 4, its logo at the start and
+the personas at the end. They are open from the start. Its story is not included. Scores, outfits and replays are saved in
+`persona4.bin` next to the game's save; copy both when you move a save.
+
+The voices follow the language set in CONFIG. The US release has English voices only, so Japanese ones need a second copy of the
+game that has them, chosen under **Persona 4 in Japanese**. On iPhone and iPad copy it into the app's folder as `persona4-japanese`.
 
 ## Shortcuts
 

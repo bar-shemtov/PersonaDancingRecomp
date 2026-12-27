@@ -41,7 +41,8 @@ graphics library) is inside the AppImage.
    folder on the window. One game is enough. With both, the switch at the bottom puts
    [the songs, dancers and SOCIAL of both](settings-and-controls.md#songs-of-the-other-game) in either one.
 4. Optional: **Folders & options…** holds the game's DLC folder, its save folder and, with both games, whose
-   menus it shows. Changes are saved at once.
+   menus it shows. On Persona 3's side you can also add [Persona 4's songs](settings-and-controls.md#persona-4s-songs).
+   Changes are saved at once.
 5. Click **Build**. If the compiler is missing, the launcher says so; install it as above and
    choose Check Again.
 6. Click **Play**.

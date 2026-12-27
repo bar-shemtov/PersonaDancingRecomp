@@ -19,8 +19,10 @@ You need your own copy of each game you want to play. This repository contains n
 | iPhone Duo | Playable open and closed, with a two-screen portrait layout and an editable pad |
 | Linux x86-64 | New: P5D played by hand; P3D has had less testing |
 | Both games together | Each game can play the other's 25 songs with its dancers, outfits and DLC, if you have both; [how to add it](docs/user/settings-and-controls.md#songs-of-the-other-game) |
+| Persona 4: Dancing All Night | Optional: Persona 3 can also play its songs with their dancers, outfits and DLC; [how to add it](docs/user/settings-and-controls.md#persona-4s-songs) |
 
-Only the US releases, version 01.00, are supported: P3D (CUSA12636) and P5D (CUSA12380). Code the port does
+Only the US releases, version 01.00, are supported: P3D (CUSA12636) and P5D (CUSA12380), and
+Persona 4: Dancing All Night (CUSA12112) for its songs. Code the port does
 not handle stops the game with an error instead of being skipped. Correctness is checked
 by playing and by targeted tests, not proven for every code path.
 
