@@ -15030,10 +15030,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..84d0223
+index 0000000..fd409e8
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2956 @@
+@@ -0,0 +1,2972 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -15061,6 +15061,8 @@ index 0000000..84d0223
 +#include <sys/stat.h>
 +
 +#include "p3d_config_menu.h"
++#include "p3d_persona4_places.h"
++#include "ps4_game.h"
 +#include "ps4_config.h"
 +#include "ps4_savedata.h"
 +#include "ps4_sfo.h"
@@ -15071,6 +15073,20 @@ index 0000000..84d0223
 +void ps4_hook_p3d_scratch_option(GuestContext *ctx);
 +void ps4_hook_p3d_replay_input(GuestContext *ctx);
 +void p3d_hook_note_clock(GuestContext *ctx); // ps4_frame_time.c
++
++// The address in the running game of what is at this one in P3D. The addresses in this file and its comments are P3D's.
++static uint64_t AT(uint64_t p3d) {
++    static int p5d = -1;
++    if (p5d < 0) p5d = !strcmp(ps4_game->title_id, "CUSA12380");
++    if (!p5d) return p3d;
++    for (size_t low = 0, high = sizeof kPlaces / sizeof kPlaces[0]; low < high;) {
++        const size_t middle = (low + high) / 2;
++        if (kPlaces[middle][0] == p3d) return kPlaces[middle][1];
++        if (kPlaces[middle][0] < p3d) low = middle + 1; else high = middle;
++    }
++    fprintf(stderr, "FATAL: [persona4] no address in Persona 5 for 0x%llx\n", (unsigned long long)p3d);
++    abort();
++}
 +
 +static void prepare_save(GuestContext *ctx);
 +static void add_items(GuestContext *ctx);
@@ -15766,7 +15782,7 @@ index 0000000..84d0223
 +    ctx->rsp -= 0x100;
 +    const uint64_t text = ctx->rsp;
 +    memcpy(ctx->mem_base + text, path, strlen(path) + 1);
-+    const uint32_t id = (uint32_t)call(ctx, 0x20b930, text, 0, 0, 0);
++    const uint32_t id = (uint32_t)call(ctx, AT(0x20b930), text, 0, 0, 0);
 +    ctx->rsp += 0x100;
 +    return id;
 +}
@@ -15799,15 +15815,15 @@ index 0000000..84d0223
 +    uint64_t *binder = &g_binders[g_japanese];
 +    if (*binder) return g_own_binder = *binder;
 +    const uint64_t at = guest_block(ctx, 0x4000, "persona4 sounds");
-+    if ((int32_t)call(ctx, 0x3a7f30, at, 0, 0, 0) || !MEM_U64(at)) {
++    if ((int32_t)call(ctx, AT(0x3a7f30), at, 0, 0, 0) || !MEM_U64(at)) {
 +        fprintf(stderr, "[persona4] no binder left for the sounds\n");
 +        return 0;
 +    }
-+    const uint64_t shared = MEM_U64(FILE_BINDER);
-+    MEM_U64(FILE_BINDER) = MEM_U64(at);
++    const uint64_t shared = MEM_U64(AT(FILE_BINDER));
++    MEM_U64(AT(FILE_BINDER)) = MEM_U64(at);
 +    const uint32_t media = bind(ctx, g_japanese ? JAPANESE_MOUNT_POINT "/data/ps4.cpk" : MOUNT_POINT "/data/ps4.cpk");
 +    const uint32_t data = bind(ctx, MOUNT_POINT "/data/data.cpk");
-+    MEM_U64(FILE_BINDER) = shared;
++    MEM_U64(AT(FILE_BINDER)) = shared;
 +    if (media && data) *binder = MEM_U64(at);
 +    else fail("too many archives", media);
 +    return g_own_binder = *binder;
@@ -15821,16 +15837,16 @@ index 0000000..84d0223
 +    const uint64_t rsp = ctx->rsp;
 +    ctx->rsp = (rsp - 0x400) & ~15ULL;
 +    const uint64_t request = ctx->rsp, one = request + 0x240, two = request + 0x2c0;
-+    const uint64_t sheet = call(ctx, 0x1f4530, 0, 0, 0, 0);
++    const uint64_t sheet = call(ctx, AT(0x1f4530), 0, 0, 0, 0);
 +    if (bank) {
 +        ctx->r8 = 0; // told when it is done: nobody
-+        call(ctx, 0x213500, MEM_U32(sheet + 8), request, text(ctx, one, bank), text(ctx, two, stream));
++        call(ctx, AT(0x213500), MEM_U32(sheet + 8), request, text(ctx, one, bank), text(ctx, two, stream));
 +    } else {
-+        call(ctx, 0x213590, MEM_U32(sheet + 8), request, text(ctx, two, stream), 0);
++        call(ctx, AT(0x213590), MEM_U32(sheet + 8), request, text(ctx, two, stream), 0);
 +    }
-+    call(ctx, 0x2132d0, request, 0, 0, 0);
-+    const uint64_t made = call(ctx, 0x1f4ab0, text(ctx, one, name), 0, kind, sheet);
-+    call(ctx, 0x1f4ca0, made, offset, first, last);
++    call(ctx, AT(0x2132d0), request, 0, 0, 0);
++    const uint64_t made = call(ctx, AT(0x1f4ab0), text(ctx, one, name), 0, kind, sheet);
++    call(ctx, AT(0x1f4ca0), made, offset, first, last);
 +    ctx->rsp = rsp;
 +    return made;
 +}
@@ -15883,7 +15899,7 @@ index 0000000..84d0223
 +}
 +
 +// A player can be used once this was true: it is what gives it its loaded sheet.
-+static int loaded(GuestContext *ctx, uint64_t made) { return made && call(ctx, 0x1f4e30, made, 0, 0, 0) & 0xff; }
++static int loaded(GuestContext *ctx, uint64_t made) { return made && call(ctx, AT(0x1f4e30), made, 0, 0, 0) & 0xff; }
 +
 +// Before 0x211b57 `mov qword ptr [r12], rax`: the first of the game's sound players goes, rax = the next one, which keeps a
 +// pointer to it. Its own removal would write there. Persona 4's players stay while CONFIG makes the game's again.
@@ -15894,12 +15910,12 @@ index 0000000..84d0223
 +
 +// The game's setting for the voices changed since the last song: its sounds are loaded again in that language.
 +static void choose_voices(GuestContext *ctx) {
-+    const int japanese = g_japanese_there && call(ctx, 0x1fa1d0, JAPANESE_VOICES, 0, 0, 0) & 0xff;
++    const int japanese = g_japanese_there && call(ctx, AT(0x1fa1d0), JAPANESE_VOICES, 0, 0, 0) & 0xff;
 +    if (japanese == g_japanese) return;
 +    uint64_t *const all[] = {&g_events, &g_cheers, &g_voices2, &g_voices3};
 +    g_last_voices = g_menu_voice = 0; // the game stops and frees the players at its next step
 +    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
-+        if (*all[i]) call(ctx, 0x1f4c20, *all[i], 0, 0, 0);
++        if (*all[i]) call(ctx, AT(0x1f4c20), *all[i], 0, 0, 0);
 +        *all[i] = 0;
 +    }
 +    g_japanese = japanese;
@@ -15925,7 +15941,7 @@ index 0000000..84d0223
 +        if (strcmp((const char *)ctx->mem_base + name, kOwn[i].name) || !loaded(ctx, *kOwn[i].player)) continue;
 +        // The results wait for the end of one voice before the next: they get the player that has it.
 +        const uint64_t from = MEM_U64(ctx->rsp);
-+        const int waits = kOwn[i].player == &g_cheers && g_last_voices && from >= RESULTS && from < RESULTS_END;
++        const int waits = kOwn[i].player == &g_cheers && g_last_voices && from >= AT(RESULTS) && from < AT(RESULTS_END);
 +        answer(ctx, waits ? g_last_voices : *kOwn[i].player);
 +        return;
 +    }
@@ -15962,10 +15978,10 @@ index 0000000..84d0223
 +void p3d_play_music(GuestContext *ctx) {
 +    static int playing;
 +    const uint32_t id = (uint32_t)ctx->rdi;
-+    if (playing) call(ctx, 0x1f52d0, g_music, 0, 0, 0); // stops it
++    if (playing) call(ctx, AT(0x1f52d0), g_music, 0, 0, 0); // stops it
 +    playing = g_dancing && id >= MUSIC_FIRST && id <= MUSIC_LAST && loaded(ctx, g_music);
 +    if (playing) {
-+        answer(ctx, call(ctx, 0x1f51b0, g_music, id, 0, 0));
++        answer(ctx, call(ctx, AT(0x1f51b0), g_music, id, 0, 0));
 +        return;
 +    }
 +    ctx->rdi = id;
@@ -16012,7 +16028,7 @@ index 0000000..84d0223
 +        mounted = 1;
 +        snprintf(path, sizeof path, DLC_MOUNT_POINT "/%s/%s.cpk", e->d_name, id + 7);
 +        const uint32_t bound = strlen(path) < 0xf0 ? bind(ctx, path) : 0;
-+        if (bound) call(ctx, 0x3ab020, bound, (uint32_t)-2, 0, 0), find_notes(&list), count++;
++        if (bound) call(ctx, AT(0x3ab020), bound, (uint32_t)-2, 0, 0), find_notes(&list), count++;
 +        free(list.data);
 +    }
 +    closedir(d);
@@ -16055,8 +16071,8 @@ index 0000000..84d0223
 +        if (!g_japanese_there) fprintf(stderr, "[persona4] no Japanese voices in %s\n", japanese);
 +    }
 +    const uint32_t media = bind(ctx, MOUNT_POINT "/data/ps4.cpk"), data = bind(ctx, MOUNT_POINT "/data/data.cpk");
-+    if (media) call(ctx, 0x3ab020, media, (uint32_t)-2, 0, 0); // below the other game's
-+    if (data) call(ctx, 0x3ab020, data, (uint32_t)-2, 0, 0);
++    if (media) call(ctx, AT(0x3ab020), media, (uint32_t)-2, 0, 0); // below the other game's
++    if (data) call(ctx, AT(0x3ab020), data, (uint32_t)-2, 0, 0);
 +    g_ready = media && data;
 +    for (uint32_t song = 1; song <= SONGS; song++) g_disc_songs += p3d_persona4_song_listed(song);
 +    if (g_ready) bind_song_packs(ctx);
@@ -16155,8 +16171,8 @@ index 0000000..84d0223
 +    ctx->rsp = (rsp - 0x100) & ~15ULL;
 +    const uint64_t frame = ctx->rsp;
 +    ctx->rdi = data, ctx->rsi = MEM_U32(g_entry[PERSONA_EVENT][song] + 24); // the whole file: it is copied
-+    ctx->rdx = 0x5e8c0, ctx->rcx = 0x5ebc0, ctx->r8 = 0x5ec30, ctx->r9 = scene; // the callbacks of the first list
-+    recomp_call_guest(ctx, 0x57520);
++    ctx->rdx = AT(0x5e8c0), ctx->rcx = AT(0x5ebc0), ctx->r8 = AT(0x5ec30), ctx->r9 = scene; // the callbacks of the first list
++    recomp_call_guest(ctx, AT(0x57520));
 +    if (ctx->rsp != frame) fail("persona events left the stack unbalanced", ctx->rsp);
 +    ctx->rsp = rsp;
 +    MEM_U64(scene + 0x450) = ctx->rax;
@@ -16172,11 +16188,11 @@ index 0000000..84d0223
 +    ctx->rsp -= 0x100;
 +    char file[64];
 +    snprintf(file, sizeof file, "dance/persona/b%03u.GFS", g_song); // some songs have their own
-+    if (!(call(ctx, 0x66b40, text(ctx, ctx->rsp, file), 0, 0, 0) & 0xff)) {
++    if (!(call(ctx, AT(0x66b40), text(ctx, ctx->rsp, file), 0, 0, 0) & 0xff)) {
 +        snprintf(file, sizeof file, "dance/persona/c%03u_%02u.GFS", persona & 15, (persona >> 4) + 1);
 +        text(ctx, ctx->rsp, file);
 +    }
-+    call(ctx, 0x56420, ctx->rbx, 2, ctx->rsp, 0);
++    call(ctx, AT(0x56420), ctx->rbx, 2, ctx->rsp, 0);
 +    ctx->rsp += 0x100;
 +}
 +
@@ -16186,9 +16202,9 @@ index 0000000..84d0223
 +    enum { SUMMONING = 2 };
 +    if (!g_dancing) return;
 +    const uint64_t cameras = ctx->r13, wanted = MEM_U64(cameras + 0x268 + 8 * SUMMONING), camera = MEM_U64(cameras + 0x290);
-+    if (!wanted || call(ctx, 0x2655d0, camera, 0, 0, 0) == wanted) return;
-+    call(ctx, 0x265590, camera, wanted, 0, 0);
-+    MEM_U64(camera + 0x180) = 0x53230, MEM_U64(camera + 0x188) = 0; // what it does to its picture
++    if (!wanted || call(ctx, AT(0x2655d0), camera, 0, 0, 0) == wanted) return;
++    call(ctx, AT(0x265590), camera, wanted, 0, 0);
++    MEM_U64(camera + 0x180) = AT(0x53230), MEM_U64(camera + 0x188) = 0; // what it does to its picture
 +    MEM_U16(cameras + 0x298) = SUMMONING;
 +}
 +
@@ -16201,11 +16217,11 @@ index 0000000..84d0223
 +    memcpy(&now, ctx->mem_base + ctx->r12 + 0x490, 4);
 +    const uint64_t motion = MEM_U64(camera + 0x30 + 8 * 2);
 +    float length = 0;
-+    const uint64_t player = motion && MEM_U64(motion + 0x20) ? call(ctx, 0x257c70, MEM_U64(motion + 0x20), 0, 0, 0) : 0;
++    const uint64_t player = motion && MEM_U64(motion + 0x20) ? call(ctx, AT(0x257c70), MEM_U64(motion + 0x20), 0, 0, 0) : 0;
 +    if (player) { // as 0x5af10 with 0x21f9d0
 +        const uint32_t slot = MEM_U16(player + 0x66);
 +        if (MEM_U16(player + 0x64) >> (slot & 15) & 1) {
-+            call(ctx, 0x2c2bc0, MEM_U64(player + 8), MEM_U16(player + 0x24 + 16 * slot), 0, 0);
++            call(ctx, AT(0x2c2bc0), MEM_U64(player + 8), MEM_U16(player + 0x24 + 16 * slot), 0, 0);
 +            length = ctx->xmm[0].f32[0];
 +        }
 +    }
@@ -16272,9 +16288,9 @@ index 0000000..84d0223
 +
 +static void stop_voices(GuestContext *ctx) {
 +    enum { DCOMMON_NAME = 0x430a7f };
-+    const uint64_t all[] = {g_menu_voice, call(ctx, 0x1f58f0, DCOMMON_NAME, 0, 0, 0)};
++    const uint64_t all[] = {g_menu_voice, call(ctx, AT(0x1f58f0), AT(DCOMMON_NAME), 0, 0, 0)};
 +    for (int i = 0; i < 2; i++)
-+        if (all[i] && call(ctx, 0x1f5320, all[i], 0, 0, 0) & 0xff) call(ctx, 0x1f52d0, all[i], 0, 0, 0);
++        if (all[i] && call(ctx, AT(0x1f5320), all[i], 0, 0, 0) & 0xff) call(ctx, AT(0x1f52d0), all[i], 0, 0, 0);
 +    g_menu_voice = 0;
 +}
 +
@@ -16284,7 +16300,7 @@ index 0000000..84d0223
 +    const uint32_t id = kCasters[dancer] * 1000u + line;
 +    stop_voices(ctx);
 +    g_menu_voice = id >= 24000 ? g_voices3 : id >= 22000 ? g_voices2 : g_cheers;
-+    if (g_menu_voice) call(ctx, 0x1f51b0, g_menu_voice, id, 0, 0);
++    if (g_menu_voice) call(ctx, AT(0x1f51b0), g_menu_voice, id, 0, 0);
 +}
 +
 +// Replaces 0x1bc360: what character edi says when a song (esi 0) or a partner (1) is chosen, or the song starts (2).
@@ -16351,7 +16367,7 @@ index 0000000..84d0223
 +static uint64_t g_face_sheet; // once the game has loaded it
 +
 +static void find_faces(GuestContext *ctx) {
-+    if (!g_face_sheet && g_has_face) g_face_sheet = call(ctx, 0xd8a80, static_text(ctx, 3), 0, 0, 0);
++    if (!g_face_sheet && g_has_face) g_face_sheet = call(ctx, AT(0xd8a80), static_text(ctx, 3), 0, 0, 0);
 +}
 +
 +// Replaces 0xf5b20: the save knows character edi, who is not "???" then. It has no room for Persona 4's.
@@ -16375,12 +16391,12 @@ index 0000000..84d0223
 +    const uint64_t list = MEM_U64(ctx->r14);
 +    find_faces(ctx);
 +    for (uint32_t id = 1; id <= P3D_FACES; id++)
-+        if (g_outfits[g_outfit[id]].offered) call(ctx, 0xdaa70, list, id, 0, 0); // (list, character, only when known, select it)
++        if (g_outfits[g_outfit[id]].offered) call(ctx, AT(0xdaa70), list, id, 0, 0); // (list, character, only when known, select it)
 +}
 +
 +// A list of the viewer: {number, text} for each entry.
 +static void add_numbered(GuestContext *ctx, uint64_t list, uint32_t number, uint32_t shown) {
-+    const uint64_t entry = call(ctx, 0x200990, call(ctx, 0x200620, list, 0x24, 0, 0), 0, 0, 0);
++    const uint64_t entry = call(ctx, AT(0x200990), call(ctx, AT(0x200620), list, 0x24, 0, 0), 0, 0, 0);
 +    memset(ctx->mem_base + entry, 0, 0x24);
 +    MEM_U32(entry) = number;
 +    snprintf((char *)ctx->mem_base + entry + 4, 0x20, "%03u\n", shown);
@@ -16401,8 +16417,8 @@ index 0000000..84d0223
 +    const uint64_t viewer = ctx->rdi;
 +    uint32_t chosen[2];
 +    for (int i = 0; i < 2; i++) {
-+        const uint64_t entry = call(ctx, 0x200790, MEM_U64(viewer + 8 * i), 0, 0, 0);
-+        chosen[i] = MEM_U32(call(ctx, 0x200990, entry, 0, 0, 0));
++        const uint64_t entry = call(ctx, AT(0x200790), MEM_U64(viewer + 8 * i), 0, 0, 0);
++        chosen[i] = MEM_U32(call(ctx, AT(0x200990), entry, 0, 0, 0));
 +    }
 +    if (own_dancer(chosen[0])) {
 +        say(ctx, chosen[0], chosen[1]);
@@ -16415,8 +16431,8 @@ index 0000000..84d0223
 +
 +// Before 0xdb9bc `mov rdi, qword ptr [rbx + 0x8]`: the viewer rbx makes the list of poses.
 +void p3d_hook_viewer_poses(GuestContext *ctx) {
-+    const uint64_t entry = call(ctx, 0x200790, MEM_U64(ctx->rbx), 0, 0, 0);
-+    const uint32_t id = MEM_U32(call(ctx, 0x200990, entry, 0, 0, 0));
++    const uint64_t entry = call(ctx, AT(0x200790), MEM_U64(ctx->rbx), 0, 0, 0);
++    const uint32_t id = MEM_U32(call(ctx, AT(0x200990), entry, 0, 0, 0));
 +    g_posing = own_dancer(id) && id <= P3D_FACES ? id : 0;
 +}
 +
@@ -16424,10 +16440,10 @@ index 0000000..84d0223
 +void p3d_pose_list(GuestContext *ctx) {
 +    const uint64_t list = ctx->rdi;
 +    if (!g_posing) { orig_p3d_pose_list(ctx); return; }
-+    const uint32_t shown = (uint32_t)call(ctx, 0xf77a0, call(ctx, 0xf70d0, 0, 0, 0, 0), 0, 0, 0);
++    const uint32_t shown = (uint32_t)call(ctx, AT(0xf77a0), call(ctx, AT(0xf70d0), 0, 0, 0, 0), 0, 0, 0);
 +    const uint32_t count = 1 + poses_of(g_posing);
 +    for (uint32_t i = 0; i < count; i++) add_numbered(ctx, list, i, i + 1);
-+    call(ctx, 0x2017e0, call(ctx, 0x200940, list, 0, 0, 0), shown < count ? shown : 0, 0, 0);
++    call(ctx, AT(0x2017e0), call(ctx, AT(0x200940), list, 0, 0, 0), shown < count ? shown : 0, 0, 0);
 +    answer(ctx, 0);
 +}
 +
@@ -16444,10 +16460,10 @@ index 0000000..84d0223
 +        uint32_t best = difficulty ? difficulty : 1;
 +        uint64_t record = 0;
 +        for (uint32_t d = difficulty ? difficulty : 1; d <= (difficulty ? difficulty : 4); d++) {
-+            const uint64_t r = call(ctx, 0x170290, MEM_U32(KINDS + 4 * (d - 1)), song, 0, 0);
++            const uint64_t r = call(ctx, AT(0x170290), MEM_U32(AT(KINDS) + 4 * (d - 1)), song, 0, 0);
 +            if (!record || MEM_U32(r + SCORE) >= MEM_U32(record + SCORE)) record = r, best = d;
 +        }
-+        const uint64_t entry = call(ctx, 0x200990, call(ctx, 0x200620, list, ENTRY, 0, 0), 0, 0, 0);
++        const uint64_t entry = call(ctx, AT(0x200990), call(ctx, AT(0x200620), list, ENTRY, 0, 0), 0, 0, 0);
 +        MEM_U32(entry) = song, MEM_U32(entry + 4) = MEM_U32(record + SCORE), MEM_U32(entry + 8) = best;
 +        MEM_U32(entry + 0x0c) = AFTER_ALL + song, MEM_U64(entry + 0x10) = record;
 +    }
@@ -16469,12 +16485,12 @@ index 0000000..84d0223
 +
 +static int for_the_list(const GuestContext *ctx) {
 +    const uint64_t from = MEM_U64(ctx->rsp);
-+    return g_ready && from >= LIST_BUILDER && from < LIST_BUILDER_END;
++    return g_ready && from >= AT(LIST_BUILDER) && from < AT(LIST_BUILDER_END);
 +}
 +
 +void p3d_song_total(GuestContext *ctx) {
 +    if (!for_the_list(ctx)) { orig_p3d_song_total(ctx); return; }
-+    answer(ctx, call(ctx, 0x19fab0, 0, 0, 0, 0) + SONGS);
++    answer(ctx, call(ctx, AT(0x19fab0), 0, 0, 0, 0) + SONGS);
 +}
 +
 +void p3d_index_song(GuestContext *ctx) {
@@ -16482,7 +16498,7 @@ index 0000000..84d0223
 +    if (own_index(ctx, &song)) { answer(ctx, song); return; }
 +    const uint64_t index = (uint32_t)ctx->rdi;
 +    if (for_the_list(ctx)) {
-+        const uint64_t others = call(ctx, 0x19fab0, 0, 0, 0, 0);
++        const uint64_t others = call(ctx, AT(0x19fab0), 0, 0, 0, 0);
 +        if (index >= others) { answer(ctx, index - others + 1); return; }
 +        ctx->rdi = index;
 +    }
@@ -16520,7 +16536,7 @@ index 0000000..84d0223
 +    static uint64_t row;
 +    if (!row) {
 +        row = guest_block(ctx, 0x4000, "persona4 row");
-+        for (uint32_t d = 0; d < 4; d++) MEM_U16(FLAG_BASES + 2 * d) = (uint16_t)(CHOSEN_FLAGS + 0x40 * d);
++        for (uint32_t d = 0; d < 4; d++) MEM_U16(AT(FLAG_BASES) + 2 * d) = (uint16_t)(CHOSEN_FLAGS + 0x40 * d);
 +    }
 +    MEM_U32(row) = song, MEM_U32(row + 4) = 0;
 +    return row + 4;
@@ -16539,7 +16555,7 @@ index 0000000..84d0223
 +    enum { PARTNER_SEEN = 0xc5750, PARTNER_SEEN_END = 0xc5be0 };
 +    const uint32_t song = (uint32_t)ctx->rdi;
 +    const uint64_t from = MEM_U64(ctx->rsp);
-+    if (p3d_persona4_song(song) && from >= PARTNER_SEEN && from < PARTNER_SEEN_END) { // who was a partner: the save
++    if (p3d_persona4_song(song) && from >= AT(PARTNER_SEEN) && from < AT(PARTNER_SEEN_END)) { // who was a partner: the save
 +        answer(ctx, 0); // has a place for the game's own songs only, and any other number ends the program
 +        return;
 +    }
@@ -16579,7 +16595,7 @@ index 0000000..84d0223
 +    static const struct { uint32_t place; float y, distance; } kOwn[] = {{9, 600, 360}, {17, 560, 520}};
 +    static int prepared;
 +    for (unsigned i = 0; !prepared && i < 2 * sizeof kOwn / sizeof kOwn[0]; i++) {
-+        const uint64_t at = MENU_PLACES + 12 * (30 * (i & 1) + kOwn[i / 2].place);
++        const uint64_t at = AT(MENU_PLACES) + 12 * (30 * (i & 1) + kOwn[i / 2].place);
 +        memcpy(ctx->mem_base + at + 4, &kOwn[i / 2].y, 4), memcpy(ctx->mem_base + at + 8, &kOwn[i / 2].distance, 4);
 +    }
 +    prepared = 1;
@@ -16594,7 +16610,7 @@ index 0000000..84d0223
 +    enum { KANAMI = 9, NANAKO = 10, KOROMARU = 9, USUAL = 14, POSITIONS = 7 * 3, USUAL_Y = 70, HIGHER = 210 };
 +    static int prepared;
 +    for (unsigned n = 0; !prepared && n < POSITIONS; n++) {
-+        const uint64_t at = LINE_PLACES + 16 * (POSITIONS * KOROMARU + n) + 4;
++        const uint64_t at = AT(LINE_PLACES) + 16 * (POSITIONS * KOROMARU + n) + 4;
 +        float y;
 +        memcpy(&y, ctx->mem_base + at, 4);
 +        if (y == 0) continue; // no such position
@@ -16625,8 +16641,8 @@ index 0000000..84d0223
 +    const uint32_t id = (uint32_t)ctx->rbx;
 +    if (!own_dancer(id)) return;
 +    float place[2], usual[2];
-+    memcpy(place, ctx->mem_base + MENU_PLACES + 12 * menu_place(ctx, id) + 4, sizeof place);
-+    memcpy(usual, ctx->mem_base + MENU_PLACES + 12 * ANYONE + 4, sizeof usual);
++    memcpy(place, ctx->mem_base + AT(MENU_PLACES) + 12 * menu_place(ctx, id) + 4, sizeof place);
++    memcpy(usual, ctx->mem_base + AT(MENU_PLACES) + 12 * ANYONE + 4, sizeof usual);
 +    ctx->xmm[1].f32[0] += place[0] - usual[0], ctx->xmm[2].f32[0] += place[1] - usual[1];
 +}
 +
@@ -16642,16 +16658,16 @@ index 0000000..84d0223
 +static Favorites g_favorites_host, *g_favorites_now = &g_favorites_host; // where they are until then
 +
 +static uint64_t heap_block(GuestContext *ctx, uint32_t size) {
-+    const uint64_t heap = call(ctx, 0x1d8fa0, 0, 0, 0, 0), class = call(ctx, 0x1d9280, size, 0, 0, 0);
-+    ctx->r8 = 0x449570, ctx->r9 = 0; // the source file it keeps with the memory
++    const uint64_t heap = call(ctx, AT(0x1d8fa0), 0, 0, 0, 0), class = call(ctx, AT(0x1d9280), size, 0, 0, 0);
++    ctx->r8 = AT(0x449570), ctx->r9 = 0; // the source file it keeps with the memory
 +    MEM_U32((ctx->rsp - 0x100) & ~15ULL) = 1; // on the stack of the call
-+    const uint64_t at = call(ctx, 0x1d8c00, heap, class, size, 8);
++    const uint64_t at = call(ctx, AT(0x1d8c00), heap, class, size, 8);
 +    if (!at || at + size > ctx->mem_size) fail("the game has no memory left", at);
 +    return at;
 +}
 +
 +static uint32_t place_of(GuestContext *ctx, uint64_t block, uint32_t table, uint32_t id) {
-+    const uint64_t there = MEM_U64(SAVE) + table;
++    const uint64_t there = MEM_U64(AT(SAVE)) + table;
 +    if (block < there || (block - there) % 4 || (block - there) / 4 > UINT32_MAX - PLACES) fail("saved items out of reach", block);
 +    return (uint32_t)((block - there) / 4) + id;
 +}
@@ -16660,7 +16676,7 @@ index 0000000..84d0223
 +    enum { SIZE = sizeof(Favorites) + 4 * PLACES };
 +    if (g_favorites) return;
 +    uint64_t at = 0;
-+    for (uint32_t size = SIZE; at < MEM_U64(SAVE) + WORN_AT && size < 64 * SIZE; size *= 2) at = heap_block(ctx, size); // behind the save
++    for (uint32_t size = SIZE; at < MEM_U64(AT(SAVE)) + WORN_AT && size < 64 * SIZE; size *= 2) at = heap_block(ctx, size); // behind the save
 +    memset(ctx->mem_base + at, 0, SIZE);
 +    memcpy(ctx->mem_base + at, &g_favorites_host, sizeof g_favorites_host);
 +    g_favorites = at, g_favorites_now = (Favorites *)(ctx->mem_base + at);
@@ -16668,7 +16684,7 @@ index 0000000..84d0223
 +
 +// Before they had a block, a dancer's favorites replaced those of the character with the same place. They go where they belong.
 +static void rescue_favorites(GuestContext *ctx) {
-+    Favorites *game = (Favorites *)(ctx->mem_base + MEM_U64(SAVE) + FAVORITES_AT), *own = g_favorites_now;
++    Favorites *game = (Favorites *)(ctx->mem_base + MEM_U64(AT(SAVE)) + FAVORITES_AT), *own = g_favorites_now;
 +    for (int n = 0; n < FAVORITES; n++)
 +        for (uint32_t id = 1; id <= DANCERS; id++) {
 +            if (!own_item(game->item[n][0][id])) continue;
@@ -16684,7 +16700,7 @@ index 0000000..84d0223
 +    enum { MENU_DANCER = 0x172400, MENU_DANCER_END = 0x176000, LINE = 0x1a2c60, LINE_END = 0x1a4a00, FAVORITE = 0xc3d20, WORE = 0xc4840, WORE_END = 0xc4940 };
 +    const uint32_t id = (uint32_t)ctx->rdi;
 +    const uint64_t from = MEM_U64(ctx->rsp);
-+    const int favorite = from >= FAVORITE && from < WORE, wore = from >= WORE && from < WORE_END;
++    const int favorite = from >= AT(FAVORITE) && from < AT(WORE), wore = from >= AT(WORE) && from < AT(WORE_END);
 +    if (g_ready && (favorite || (wore && own_dancer(id)))) {
 +        place_favorites(ctx);
 +        ctx->rdi = id;
@@ -16695,8 +16711,8 @@ index 0000000..84d0223
 +    }
 +    if (!own_dancer(id)) { orig_p3d_cast_place(ctx); return; }
 +    if (wore) answer(ctx, place_of(ctx, g_favorites + sizeof(Favorites), WORN_AT, id));
-+    else if (from >= LINE && from < LINE_END) answer(ctx, line_place(ctx, id));
-+    else answer(ctx, from >= MENU_DANCER && from < MENU_DANCER_END ? menu_place(ctx, id) : id);
++    else if (from >= AT(LINE) && from < AT(LINE_END)) answer(ctx, line_place(ctx, id));
++    else answer(ctx, from >= AT(MENU_DANCER) && from < AT(MENU_DANCER_END) ? menu_place(ctx, id) : id);
 +}
 +
 +// ---- what is saved ----
@@ -16837,7 +16853,7 @@ index 0000000..84d0223
 +        memcpy(ctx->mem_base + g_replays, g_replays_host, REPLAYS_SIZE);
 +        g_replays_now = ctx->mem_base + g_replays;
 +    }
-+    const uint64_t at = g_replays + (difficulty * SONGS + song - 1) * REPLAY_SIZE, base = MEM_U64(GAME_REPLAYS);
++    const uint64_t at = g_replays + (difficulty * SONGS + song - 1) * REPLAY_SIZE, base = MEM_U64(AT(GAME_REPLAYS));
 +    if (!base || at < base || at - base > UINT32_MAX) fail("replays out of reach", at);
 +    return (uint32_t)(at - base);
 +}
@@ -16862,7 +16878,7 @@ index 0000000..84d0223
 +void p3d_replay_store(GuestContext *ctx) { // (replay, its description, song, difficulty)
 +    const uint32_t song = (uint32_t)ctx->rdx;
 +    if (!p3d_persona4_song(song)) { orig_p3d_replay_store(ctx); return; }
-+    answer(ctx, call(ctx, 0x19e860, ctx->rdi, ctx->rsi, replay_place(ctx, song, (uint32_t)ctx->rcx & 3), REPLAY_SIZE));
++    answer(ctx, call(ctx, AT(0x19e860), ctx->rdi, ctx->rsi, replay_place(ctx, song, (uint32_t)ctx->rcx & 3), REPLAY_SIZE));
 +}
 +
 +// ---- the display of a song (danceUiMain.c) ----
@@ -16908,11 +16924,11 @@ index 0000000..84d0223
 +        const uint32_t missed = (uint16_t)(miss - g_judged.miss);
 +        if (wanted & NOIMMUNITY && flags & IN_FEVER && missed) {
 +            call(ctx, recomp_persona4_base + LOSS, level, 0, 0, 0);
-+            gauge -= (float)missed * ctx->xmm[0].f32[0] * (1 - guest_float(ctx, FEVER_LOSSES + 4 * level));
++            gauge -= (float)missed * ctx->xmm[0].f32[0] * (1 - guest_float(ctx, AT(FEVER_LOSSES) + 4 * level));
 +        }
 +        const float gained = gauge - g_judged.gauge;
 +        if (gained > 0 && wanted & MAXGAUGE) gauge = g_judged.gauge;
-+        else if (gained > 0 && wanted & SMALLBOOST) gauge = g_judged.gauge + gained * guest_float(ctx, SMALL_BOOSTS + 4 * level);
++        else if (gained > 0 && wanted & SMALLBOOST) gauge = g_judged.gauge + gained * guest_float(ctx, AT(SMALL_BOOSTS) + 4 * level);
 +        if ((wanted & (AUTOGAUGE | MAXGAUGE)) == AUTOGAUGE && passed > 0 && passed < 1) gauge += passed / 36; // 0x18fae8
 +    }
 +    const int broken = g_judged.known && (miss != g_judged.miss || (good != g_judged.good && !(wanted & GOODCOMBO) &&
@@ -16957,14 +16973,14 @@ index 0000000..84d0223
 +    const float beat = guest_float(ctx, ctx->rsp + BEAT), bars = beat > 0 ? guest_float(ctx, ctx->r13 + TIME) / (4 * beat) : 0;
 +    if (!wants(SPEEDCHANGE) || bars < 0) return;
 +    const uint32_t bar = (uint32_t)bars;
-+    const float now = guest_float(ctx, SPEEDS + 4 * (bar / 4 % 8)), next = guest_float(ctx, SPEEDS + 4 * ((bar + 1) / 4 % 8));
++    const float now = guest_float(ctx, AT(SPEEDS) + 4 * (bar / 4 % 8)), next = guest_float(ctx, AT(SPEEDS) + 4 * ((bar + 1) / 4 % 8));
 +    ctx->xmm[0].f32[0] += g_note_time / (now + (next - now) * sinf((bars - (float)bar) * (float)M_PI_2)) - g_note_time;
 +}
 +
 +// waver moves a note aside on its way, 0 where it came from and 1 at its button: as P3D at 0x199d34.
 +enum { STARTS = 0x4483c0, ENDS = 0x448370, WAY = 0x70 }; // P3D's tables: {x, y} for each button
 +static void waver(GuestContext *ctx, uint32_t button, float way, float moved[2]) {
-+    const uint64_t start = STARTS + 8 * button, end = ENDS + 8 * button;
++    const uint64_t start = AT(STARTS) + 8 * button, end = AT(ENDS) + 8 * button;
 +    const float x = guest_float(ctx, end) - guest_float(ctx, start), y = guest_float(ctx, end + 4) - guest_float(ctx, start + 4);
 +    const float aside = (way * 70 + 30) * sinf(way * 2 * (float)M_PI) / sqrtf(x * x + y * y);
 +    moved[0] = y * aside, moved[1] = -x * aside;
@@ -17048,7 +17064,7 @@ index 0000000..84d0223
 +void p3d_display_time(GuestContext *ctx) {
 +    if (!own_display(ctx)) { orig_p3d_display_time(ctx); return; }
 +    enum { STATE = 4, RUNS = 1, REPLAYS = 0x200, TIME = 0x1d8 };
-+    const uint64_t position = ctx->rsi, c = ctx->rdx, d = ctx->rcx, data = call(ctx, TASK_DATA, g_display, 0, 0, 0);
++    const uint64_t position = ctx->rsi, c = ctx->rdx, d = ctx->rcx, data = call(ctx, AT(TASK_DATA), g_display, 0, 0, 0);
 +    const uint32_t flags = MEM_U32(data + STATE);
 +    if ((flags & (RUNS | REPLAYS)) == (RUNS | REPLAYS)) ps4_hook_p3d_replay_input(ctx);
 +    call(ctx, recomp_persona4_base + 0x11eea0, g_display, position, c, d);
@@ -17070,13 +17086,13 @@ index 0000000..84d0223
 +    if (!own_display(ctx)) { orig_p3d_display_give_results(ctx); return; }
 +    const uint64_t task = ctx->rdi, replay = ctx->rsi, results = ctx->rdx;
 +    const uint32_t count = MEM_U32(replay + 0x10), each = MEM_U32(replay) & 1 ? 2 : 1, size = HEAD + 2 * each * count;
-+    const uint64_t heap = call(ctx, HEAP, 0, 0, 0, 0), class = call(ctx, NEW_CLASS, size, 0, 0, 0);
-+    const uint64_t own = call(ctx, NEW, heap, class, size, 8);
++    const uint64_t heap = call(ctx, AT(HEAP), 0, 0, 0, 0), class = call(ctx, AT(NEW_CLASS), size, 0, 0, 0);
++    const uint64_t own = call(ctx, AT(NEW), heap, class, size, 8);
 +    if (!own) fail("no memory for a replay", size);
 +    MEM_U64(own) = own + HEAD, MEM_U32(own + 8) = each * count, MEM_U32(own + 12) = 0;
 +    const uint64_t frames = MEM_U64(replay + 8);
 +    for (uint32_t i = 0; i < each * count; i++) MEM_U16(own + HEAD + 2 * i) = MEM_U16(frames + 2 * (i / each));
-+    call(ctx, DROP_REPLAY, replay, 0, 0, 0);
++    call(ctx, AT(DROP_REPLAY), replay, 0, 0, 0);
 +    call(ctx, recomp_persona4_base + 0x11f6c0, task, own, results, 0);
 +    answer(ctx, 0);
 +}
@@ -17120,7 +17136,7 @@ index 0000000..84d0223
 +    if (!own_display(ctx)) { orig_p3d_display_share(ctx); return; }
 +    const uint64_t task = ctx->rdi;
 +    const uint32_t notes = (uint32_t)call(ctx, recomp_persona4_base + 0x11f560, task, 0, 0, 0);
-+    const uint32_t best = MEM_U32(call(ctx, TASK_DATA, task, 0, 0, 0) + DISPLAY_NOTES);
++    const uint32_t best = MEM_U32(call(ctx, AT(TASK_DATA), task, 0, 0, 0) + DISPLAY_NOTES);
 +    ctx->xmm[0].f32[0] = notes ? (float)((best & 0xffff) + (best >> 16)) / (float)notes : 0;
 +    answer(ctx, 0);
 +}
@@ -17292,7 +17308,7 @@ index 0000000..84d0223
 +    for (uint32_t i = 1; i < ACCESSORIES; i++) memcpy(ctx->mem_base + g_accessory_names + i * OUTFIT_NAME, g_accessories[i].name, OUTFIT_NAME);
 +    for (int c = 0; c < 3; c++) {
 +        const Category *category = kCategories[c];
-+        const uint64_t entry = ITEM_TABLES + 16 * category->category;
++        const uint64_t entry = AT(ITEM_TABLES) + 16 * category->category;
 +        const uint32_t count = MEM_U32(entry + 8), all = count + ACCESSORIES;
 +        if (count != category->rows) fail("accessories counted differently", count);
 +        const uint64_t at = guest_block(ctx, all * ITEM_SIZE, "persona4 accessories");
@@ -17310,12 +17326,12 @@ index 0000000..84d0223
 +        MEM_U64(entry) = at, MEM_U32(entry + 8) = all;
 +    }
 +    for (int slot = FIRST; slot < SLOTS; slot++)
-+        MEM_U32(LISTED_COSTUMES + 4 * (slot < LENSES ? LISTED_FIRST + slot : LISTED_LENSES + slot - LENSES)) = category_in(slot)->rows + ACCESSORIES;
++        MEM_U32(AT(LISTED_COSTUMES) + 4 * (slot < LENSES ? LISTED_FIRST + slot : LISTED_LENSES + slot - LENSES)) = category_in(slot)->rows + ACCESSORIES;
 +}
 +
 +static void add_items(GuestContext *ctx) {
 +    add_accessories(ctx);
-+    const uint64_t entry = ITEM_TABLES + 16, table = MEM_U64(entry);
++    const uint64_t entry = AT(ITEM_TABLES) + 16, table = MEM_U64(entry);
 +    const uint32_t count = MEM_U32(entry + 8), all = OWN_ITEM - 0x1000 + OUTFITS;
 +    if (count != OWN_ITEM - 0x1000) fail("costumes counted differently", count);
 +    const uint64_t at = guest_block(ctx, all * ITEM_SIZE + OUTFITS * OUTFIT_NAME, "persona4 outfits");
@@ -17331,7 +17347,7 @@ index 0000000..84d0223
 +        memcpy(ctx->mem_base + g_item_names + i * OUTFIT_NAME, o->name, OUTFIT_NAME);
 +    }
 +    MEM_U64(entry) = at, MEM_U32(entry + 8) = all;
-+    MEM_U32(LISTED_COSTUMES) = all;
++    MEM_U32(AT(LISTED_COSTUMES)) = all;
 +}
 +
 +// The row a dancer wears for a song.
@@ -17396,7 +17412,7 @@ index 0000000..84d0223
 +    const uint32_t id = (uint32_t)ctx->rdi, song = (uint32_t)ctx->rsi, item = (uint32_t)ctx->rdx;
 +    if (!own_dancer(id)) { as_other_movie(ctx); orig_p3d_save_costume(ctx); return; }
 +    const uint16_t row = item == ANY_COSTUME ? ANY_OUTFIT : (uint16_t)own_item(item);
-+    const int one = call(ctx, 0x1fa1d0, FOR_ONE_SONG, 0, 0, 0) & 0xff;
++    const int one = call(ctx, AT(0x1fa1d0), FOR_ONE_SONG, 0, 0, 0) & 0xff;
 +    for (uint32_t n = 1; n <= SONGS; n++)
 +        if (!one || n == song) g_worn[n][id] = row;
 +    answer(ctx, 0);
@@ -17411,7 +17427,7 @@ index 0000000..84d0223
 +static void save_worn(GuestContext *ctx, uint32_t id, uint32_t song, int slot, uint32_t item) {
 +    enum { FOR_ONE_SONG = 0x1612 };
 +    const uint16_t row = item == any_of(category_in(slot)) ? ANY_OUTFIT : (uint16_t)own_accessory(item);
-+    const int one = call(ctx, 0x1fa1d0, FOR_ONE_SONG, 0, 0, 0) & 0xff;
++    const int one = call(ctx, AT(0x1fa1d0), FOR_ONE_SONG, 0, 0, 0) & 0xff;
 +    for (uint32_t n = 1; n <= SONGS; n++)
 +        if (!one || n == song) g_extra.worn[n][id][slot] = row;
 +}
@@ -17582,7 +17598,7 @@ index 0000000..84d0223
 +    enum { FOR_LENSES = 0xccb42, TEDDIE = 8, TEDDIE_OTHER = 31 };
 +    const uint32_t id = (uint32_t)ctx->rdi, costume = (uint32_t)ctx->rsi & 0xffff;
 +    if (!own_dancer(id)) { orig_p3d_face_number(ctx); return; }
-+    if (MEM_U64(ctx->rsp) == FOR_LENSES) { answer(ctx, costume); return; }
++    if (MEM_U64(ctx->rsp) == AT(FOR_LENSES)) { answer(ctx, costume); return; }
 +    const uint32_t face = costume && costume < COSTUMES ? g_faces_of[id][costume] : 1;
 +    answer(ctx, id == TEDDIE && costume == TEDDIE_OTHER ? 3 : face ? face : 1);
 +}
@@ -17652,7 +17668,7 @@ index 0000000..84d0223
 +    const uint32_t text = row ? g_outfit_help[row] : g_accessory_help[accessory];
 +    if (row) sounds_ready(ctx); // the collection's list: the dancer says something when it is chosen
 +    if (text) answer(ctx, g_help + text);
-+    else if (row || accessory) answer(ctx, call(ctx, 0xc51a0, 0, 0xff, 0, 0)); // RANDOM's
++    else if (row || accessory) answer(ctx, call(ctx, AT(0xc51a0), 0, 0xff, 0, 0)); // RANDOM's
 +    else orig_p3d_item_help(ctx);
 +}
 +
@@ -17663,7 +17679,7 @@ index 0000000..84d0223
 +    enum { WITH_OUTFITS = 14 };
 +    const uint64_t from = MEM_U64(ctx->rsp);
 +    const uint32_t place = (uint32_t)ctx->rdi;
-+    if (g_ready && g_own_places && from > 0x1adb56 && from < 0x1adcd3) answer(ctx, place <= WITH_OUTFITS ? place : 0);
++    if (g_ready && g_own_places && from > AT(0x1adb56) && from < AT(0x1adcd3)) answer(ctx, place <= WITH_OUTFITS ? place : 0);
 +    else orig_p3d_place_character(ctx);
 +}
 +
@@ -17674,8 +17690,8 @@ index 0000000..84d0223
 +    if (!g_ready) return;
 +    g_posing = 0; // COLLECTION is closed: they line up in their step again
 +    const uint64_t list = MEM_U64(work + LISTS + 8 * (uint64_t)(MEM_U16(work + CHOSEN_LIST) & 3));
-+    const uint64_t entry = list ? call(ctx, 0x200790, list, 0, 0, 0) : 0;
-+    const uint64_t data = entry ? call(ctx, 0x200990, entry, 0, 0, 0) : 0;
++    const uint64_t entry = list ? call(ctx, AT(0x200790), list, 0, 0, 0) : 0;
++    const uint64_t data = entry ? call(ctx, AT(0x200990), entry, 0, 0, 0) : 0;
 +    if (!data) return;
 +    g_own_places = p3d_persona4_song(MEM_U32(data + 0x10));
 +    if (g_own_places) { sounds_ready(ctx); return; } // starts to load them
@@ -17685,7 +17701,7 @@ index 0000000..84d0223
 +            if (own_accessory(MEM_U32(work + kWorn[slot] + 4 * i))) MEM_U32(work + kWorn[slot] + 4 * i) = nothing(category_in(slot));
 +    for (uint32_t i = 0; i <= DANCERS; i++)
 +        if (own_item(MEM_U32(work + WORN + 4 * i)))
-+            MEM_U32(work + WORN + 4 * i) = (uint32_t)call(ctx, 0xc2970, call(ctx, 0xc8790, i, 0, 0, 0), 0, 0, 0);
++            MEM_U32(work + WORN + 4 * i) = (uint32_t)call(ctx, AT(0xc2970), call(ctx, AT(0xc8790), i, 0, 0, 0), 0, 0, 0);
 +}
 +
 +// ---- the talk during a song (danceVoiceSub.c) ----
@@ -17764,13 +17780,13 @@ index 0000000..84d0223
 +    const uint32_t flag = (uint32_t)ctx->rdi;
 +    if (flag != MORE_BUTTONS) { answer(ctx, flag != TALK_OFF); return; }
 +    ps4_hook_p3d_gameplay_input(ctx);
-+    answer(ctx, call(ctx, 0x1fa1d0, 0x1620, 0, 0, 0) & 0xff);
++    answer(ctx, call(ctx, AT(0x1fa1d0), 0x1620, 0, 0, 0) & 0xff);
 +    ps4_hook_p3d_scratch_option(ctx);
 +}
 +void p3d_persona4_value(GuestContext *ctx) {
 +    static const uint8_t kSettings[][2] = {{6, 6}, {7, 7}, {0x0d, 0x0d}, {0x0f, 0x13}, {0x10, 0x14}}; // {4's, 3's}
 +    for (size_t i = 0; i < sizeof kSettings / sizeof kSettings[0]; i++)
-+        if (kSettings[i][0] == (uint32_t)ctx->rdi) { answer(ctx, call(ctx, 0x1fa360, kSettings[i][1], 0, 0, 0)); return; }
++        if (kSettings[i][0] == (uint32_t)ctx->rdi) { answer(ctx, call(ctx, AT(0x1fa360), kSettings[i][1], 0, 0, 0)); return; }
 +    answer(ctx, 0); // 10: the chapter of the story
 +}
 +
@@ -17822,8 +17838,8 @@ index 0000000..84d0223
 +            memset(ctx->mem_base + key, 0, KEY);
 +            MEM_U16(key) = (uint16_t)(r[10] << 8 | r[11]);
 +            for (int i = 0; i < 6; i++) MEM_U32(key + 4 + 4 * i) = be32(r + 12 + 4 * i);
-+            const uint64_t shader = pixel ? call(ctx, 0x2679a0, key, block + at + RECORD, size, 2)
-+                                          : call(ctx, 0x2672d0, key, block + at + RECORD, size, 0);
++            const uint64_t shader = pixel ? call(ctx, AT(0x2679a0), key, block + at + RECORD, size, 2)
++                                          : call(ctx, AT(0x2672d0), key, block + at + RECORD, size, 0);
 +            if (shader) MEM_U8(shader) |= 1, added++;
 +            at += RECORD + size;
 +        }
@@ -17838,18 +17854,18 @@ index 0000000..84d0223
 +    add_shaders(ctx);
 +    const uint64_t list = ctx->rbx;
 +    ctx->r8 = 0;
-+    call(ctx, 0x203a40, list, 0xf8, static_text(ctx, 0), static_text(ctx, 2));
++    call(ctx, AT(0x203a40), list, 0xf8, static_text(ctx, 0), static_text(ctx, 2));
 +    ctx->r8 = 1, ctx->r9 = 0; // the second file in it
-+    call(ctx, 0x203b00, list, 0xf5, static_text(ctx, 1), static_text(ctx, 0));
++    call(ctx, AT(0x203b00), list, 0xf5, static_text(ctx, 1), static_text(ctx, 0));
 +    ctx->r8 = 0;
-+    if (g_has_face) call(ctx, 0x203a40, list, 0xf5, static_text(ctx, 3), static_text(ctx, 4));
++    if (g_has_face) call(ctx, AT(0x203a40), list, 0xf5, static_text(ctx, 3), static_text(ctx, 4));
 +}
 +
 +uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) {
 +    // As at 0x8c110 of Persona 4: 1-30 in order, then the later ones.
 +    static const uint8_t later[] = {60, 61, 62, 79, 66, 67, 68, 69, 70, 71};
 +    if (!p3d_persona4_song(song) || song == 31 || song == 32) return 0;
-+    if (!g_titles) g_titles = call(ctx, 0xd8a80, static_text(ctx, 1), 0, 0, 0);
++    if (!g_titles) g_titles = call(ctx, AT(0xd8a80), static_text(ctx, 1), 0, 0, 0);
 +    find_faces(ctx);
 +    ctx->rdi = song;
 +    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[music_of(song) - 32]) : 0;
@@ -17908,7 +17924,7 @@ index 0000000..84d0223
 +    if (!g_ready || !recomp_persona4_base) return 0;
 +    if (!sounds_ready(ctx)) return -1;
 +    g_wipe_wanted = 1;
-+    call(ctx, 0x180040, call(ctx, 0x17fb10, 0, 0, 0, 0), 0, 0, 0); // goes away by itself, as the song select's
++    call(ctx, AT(0x180040), call(ctx, AT(0x17fb10), 0, 0, 0, 0), 0, 0, 0); // goes away by itself, as the song select's
 +    g_wipe_wanted = 0;
 +    return 1;
 +}
@@ -17924,17 +17940,17 @@ index 0000000..84d0223
 +    static int left = -1;
 +    if (left < 0) left = getenv("P4_WIPE") && !strcmp(getenv("P4_WIPE"), "all") ? WIPE_FAMILIES * WIPES - 1 : 0;
 +    if (!left) return 0;
-+    if (!call(ctx, 0x180070, 0, 0, 0, 0)) left--, p3d_persona4_wipe(ctx);
++    if (!call(ctx, AT(0x180070), 0, 0, 0, 0)) left--, p3d_persona4_wipe(ctx);
 +    return 1;
 +}
 +
 +// Its picture covers the screen, or there is none. The fader closes under it, as in the song select (0x1ad227): the
 +// song's display opens it with its first frame.
 +int p3d_persona4_wipe_covers(GuestContext *ctx) {
-+    const uint64_t task = call(ctx, 0x180070, 0, 0, 0, 0);
++    const uint64_t task = call(ctx, AT(0x180070), 0, 0, 0, 0);
 +    if (!task) return 1;
-+    if (!(call(ctx, 0x17ffe0, task, 0, 0, 0) & 0xff)) return 0;
-+    call(ctx, 0x1ff180, call(ctx, 0x1fef40, 0, 0, 0, 0), 1, 1, 0);
++    if (!(call(ctx, AT(0x17ffe0), task, 0, 0, 0) & 0xff)) return 0;
++    call(ctx, AT(0x1ff180), call(ctx, AT(0x1fef40), 0, 0, 0, 0), 1, 1, 0);
 +    return 1;
 +}
 +
@@ -17953,7 +17969,7 @@ index 0000000..84d0223
 +    ctx->rsp -= 0x100;
 +    const uint64_t shared = text(ctx, ctx->rsp, WIPE_SHARED), at = text(ctx, ctx->rsp + 0x40, "mainmenu/wipe/00_000.bin");
 +    ctx->r8 = 0;
-+    call(ctx, 0x203a40, group, kind, shared, at);
++    call(ctx, AT(0x203a40), group, kind, shared, at);
 +    ctx->rsp = rsp;
 +    ctx->rax = group, ctx->rsi = kind, ctx->rdx = name, ctx->rcx = text(ctx, path, file);
 +    fprintf(stderr, "[persona4] wipe %s\n", file);
@@ -17965,18 +17981,18 @@ index 0000000..84d0223
 +    const uint64_t rsp = ctx->rsp, group = MEM_U64(ctx->r15 + 0x20);
 +    ctx->rsp -= 0x100;
 +    const uint64_t name = ctx->rsp, size = name + 0x60;
-+    const uint64_t files[] = {0x446706, text(ctx, name + 0x80, WIPE_SHARED)};
++    const uint64_t files[] = {AT(0x446706), text(ctx, name + 0x80, WIPE_SHARED)};
 +    for (int f = 0; f < 2; f++) {
-+        const uint64_t archive = call(ctx, 0x203d70, group, files[f], 0, 0);
++        const uint64_t archive = call(ctx, AT(0x203d70), group, files[f], 0, 0);
 +        if (!archive) fail("a wipe without its file", (uint64_t)f);
-+        const uint32_t count = (uint32_t)call(ctx, 0x1f9ec0, archive, 0, 0, 0);
++        const uint32_t count = (uint32_t)call(ctx, AT(0x1f9ec0), archive, 0, 0, 0);
 +        for (uint32_t i = 0; i < count; i++) {
-+            snprintf((char *)ctx->mem_base + name, 0x60, "%s", (const char *)ctx->mem_base + call(ctx, 0x1f9ee0, archive, i, 0, 0));
++            snprintf((char *)ctx->mem_base + name, 0x60, "%s", (const char *)ctx->mem_base + call(ctx, AT(0x1f9ee0), archive, i, 0, 0));
 +            char *dot = strrchr((char *)ctx->mem_base + name, '.');
 +            if (dot) *dot = 0;
-+            const uint64_t texture = call(ctx, 0x1f9cc0, archive, i, size, 0);
++            const uint64_t texture = call(ctx, AT(0x1f9cc0), archive, i, size, 0);
 +            ctx->r8 = MEM_U32(size), ctx->r9 = 0;
-+            call(ctx, 0x203940, group, 0xf2, name, texture);
++            call(ctx, AT(0x203940), group, 0xf2, name, texture);
 +        }
 +    }
 +    ctx->rsp = rsp;
@@ -17987,7 +18003,7 @@ index 0000000..84d0223
 +    const uint32_t wipe = MEM_U32(ctx->r15 + 0x0c);
 +    if (wipe < WIPE_OF_4 || !g_events) return;
 +    const uint64_t rcx = ctx->rcx;
-+    call(ctx, 0x1f51b0, g_events, 9000 + (wipe - WIPE_OF_4) / WIPES * 20 + (wipe - WIPE_OF_4) % WIPES, 0, 0);
++    call(ctx, AT(0x1f51b0), g_events, 9000 + (wipe - WIPE_OF_4) / WIPES * 20 + (wipe - WIPE_OF_4) % WIPES, 0, 0);
 +    ctx->rcx = rcx;
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
@@ -18066,6 +18082,40 @@ index 0000000..6f95034
 +void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part);
 +void p3d_persona4_init_resources(GuestContext *ctx); // rbx = the init task's resources
 +
+diff --git a/pkg/runtime/games/p3d/p3d_persona4_places.h b/pkg/runtime/games/p3d/p3d_persona4_places.h
+new file mode 100644
+index 0000000..71da85f
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_persona4_places.h
+@@ -0,0 +1,28 @@
++// Where P3D (CUSA12636 01.00) and P5D (CUSA12380 01.00) have what p3d_persona4.c uses of them: {P3D, P5D}, in P3D's order.
++// Found by comparing the two programs (tools/dev/port_hooks.py).
++#pragma once
++
++#include <stdint.h>
++
++static const uint32_t kPlaces[][2] = {
++    {0x53230, 0x56370}, {0x56420, 0x59560}, {0x57520, 0x5a660}, {0x5e8c0, 0x61a00}, {0x5ebc0, 0x61d00},
++    {0x5ec30, 0x61d70}, {0x66b40, 0x69c80}, {0x71bc0, 0x74d00}, {0x76000, 0x79140}, {0xc2970, 0xc5ab0},
++    {0xc3d20, 0xc6e60}, {0xc4840, 0xc7980}, {0xc4940, 0xc7a80}, {0xc51a0, 0xc82e0}, {0xc5750, 0xc8890},
++    {0xc5be0, 0xc8d20}, {0xc8790, 0xcb8d0}, {0xccb42, 0xcfc82}, {0xd8a80, 0xdbbc0}, {0xdaa70, 0xddbb0},
++    {0xf70d0, 0xfa210}, {0xf77a0, 0xfa8e0}, {0x170290, 0x173550}, {0x172400, 0x1756c0}, {0x176000, 0x1792c0},
++    {0x17fb10, 0x182dd0}, {0x17ffe0, 0x1832a0}, {0x180040, 0x183300}, {0x180070, 0x183330}, {0x19e860, 0x1a1350},
++    {0x19ed30, 0x1a1820}, {0x19fab0, 0x1a25a0}, {0x1a2c60, 0x1a5750}, {0x1a4a00, 0x1a74f0}, {0x1adb56, 0x1b0646},
++    {0x1adcd3, 0x1b07c3}, {0x1c33b0, 0x1c5ea0}, {0x1c3860, 0x1c6350}, {0x1d8c00, 0x1db6f0}, {0x1d8fa0, 0x1dba90},
++    {0x1d9280, 0x1dbd70}, {0x1f2b20, 0x1f5610}, {0x1f4530, 0x1f7020}, {0x1f4ab0, 0x1f75a0}, {0x1f4c20, 0x1f7710},
++    {0x1f4ca0, 0x1f7790}, {0x1f4e30, 0x1f7920}, {0x1f51b0, 0x1f7ca0}, {0x1f52d0, 0x1f7dc0}, {0x1f5320, 0x1f7e10},
++    {0x1f58f0, 0x1f83e0}, {0x1f9cc0, 0x1fc7b0}, {0x1f9ec0, 0x1fc9b0}, {0x1f9ee0, 0x1fc9d0}, {0x1fa1d0, 0x1fccc0},
++    {0x1fa360, 0x1fce50}, {0x1fef40, 0x201a30}, {0x1ff180, 0x201c70}, {0x200620, 0x203110}, {0x200790, 0x203280},
++    {0x200940, 0x203430}, {0x200990, 0x203480}, {0x2017e0, 0x2042d0}, {0x203940, 0x206430}, {0x203a40, 0x206530},
++    {0x203b00, 0x2065f0}, {0x203d70, 0x206860}, {0x20b930, 0x20e420}, {0x2132d0, 0x215dc0}, {0x213500, 0x215ff0},
++    {0x213590, 0x216080}, {0x257c70, 0x25a760}, {0x265590, 0x268080}, {0x2655d0, 0x2680c0}, {0x2672d0, 0x269dc0},
++    {0x2679a0, 0x26a490}, {0x2c2bc0, 0x2c56b0}, {0x3a7f30, 0x3aaa20}, {0x3ab020, 0x3adb10}, {0x430a7f, 0x433a7f},
++    {0x434c10, 0x437c50}, {0x435180, 0x4381c0}, {0x444f40, 0x448000}, {0x446706, 0x4497c6}, {0x447a60, 0x44aac0},
++    {0x447d40, 0x44af30}, {0x447d60, 0x44af50}, {0x448370, 0x44b370}, {0x4483c0, 0x44b3c0}, {0x449570, 0x44d930},
++    {0x44d740, 0x451b00}, {0x599c00, 0x59dc00}, {0x64d3a0, 0x6513b0}, {0x7e9118, 0x7ed118}, {0x7e9450, 0x7ed4d0},
++    {0x8009a8, 0x804a28},
++};
 diff --git a/pkg/runtime/games/p3d/p3d_portrait_data.c b/pkg/runtime/games/p3d/p3d_portrait_data.c
 new file mode 100644
 index 0000000..371dbc2

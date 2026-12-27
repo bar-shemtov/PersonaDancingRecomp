@@ -45,10 +45,8 @@ inline std::string CheckOtherGame(const std::filesystem::path& folder, const std
     return CheckGameFolder(folder, OtherGameName(title_id), OtherGameId(title_id));
 }
 
-// Persona 4: Dancing All Night, whose songs a build of P3D can have. The build checks its executable.
-inline bool TakesPersona4(const std::string& title_id) { return title_id == "CUSA12636"; }
-inline std::string CheckPersona4(const std::filesystem::path& folder, const std::string& title_id) {
-    if (!TakesPersona4(title_id)) return "Persona 4's songs cannot be added to this game yet.";
+// Persona 4: Dancing All Night, whose songs either game can have. The build checks its executable.
+inline std::string CheckPersona4(const std::filesystem::path& folder) {
     return CheckGameFolder(folder, "Persona 4: Dancing All Night", "CUSA12112");
 }
 
@@ -83,7 +81,7 @@ inline std::string ChangeSettings(const std::filesystem::path& file, const std::
         if (auto error = CheckOtherGame(*change.otherGame, title_id); !error.empty()) return error;
     for (const auto* four : {&change.persona4, &change.persona4Japanese})
         if (*four && !(*four)->empty())
-            if (auto error = CheckPersona4(**four, title_id); !error.empty()) return error;
+            if (auto error = CheckPersona4(**four); !error.empty()) return error;
     for (const auto* dlc : {&change.dlc, &change.otherDlc, &change.persona4Dlc})
         if (*dlc && !(*dlc)->empty())
             if (auto error = CheckDlc(**dlc); !error.empty()) return error;

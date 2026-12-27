@@ -54,7 +54,7 @@ int main() {
           LoadSettings(file).otherGame == other.string() && LoadSettings(file).otherDlc == dlc.string(), "menus and the rest kept");
     check(ChangeSettings(file, id, {{}, {}, "", "", {}}).empty() && LoadSettings(file).otherGame.empty() &&
           LoadSettings(file).otherDlc.empty() && LoadSettings(file).menus == "p5", "forget the other game");
-    // Persona 4's songs, for P3D only.
+    // Persona 4's songs.
     const auto with = [](std::string four, std::string japanese) {
         SettingsChange change;
         change.persona4 = four;
@@ -63,7 +63,7 @@ int main() {
     };
     check(!ChangeSettings(file, id, with(other.string(), "")).empty(), "another game as Persona 4");
     std::ofstream(other / "sce_sys/param.sfo") << "TITLE_ID CUSA12112";
-    check(!ChangeSettings(file, "CUSA12380", with(other.string(), "")).empty(), "Persona 4 for P5D");
+    check(ChangeSettings(dir / "p5.toml", "CUSA12380", with(other.string(), "")).empty(), "Persona 4 for P5D");
     check(ChangeSettings(file, id, with(other.string(), other.string())).empty() && LoadSettings(file).persona4 == other.string() &&
           LoadSettings(file).persona4Japanese == other.string() && LoadSettings(file).persona4Dlc.empty() &&
           LoadSettings(file).menus == "p5", "Persona 4's folders");
