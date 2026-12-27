@@ -66,6 +66,10 @@ GROUPS = (
     ("Portraits in Persona 5's main menu",
      "The Persona 3 cast has portraits of its own there (pkg/runtime/games/p3d/p3d_portraits.c).",
      lambda f, r: r.startswith("Persona 5's main menu:")),
+    ("Persona 4's songs",
+     "Persona 3's engine plays Persona 4: Dancing All Night's files as a third title "
+     "(pkg/runtime/games/p3d/p3d_persona4.c).",
+     lambda f, r: r.startswith("Persona 4:")),
     ("Main menu QUIT item",
      "A seventh main menu row drawn from crops of the game's own pictures and letters.",
      lambda f, r: f.startswith(("p3d_main_menu_", "p3d_hook_sprite_")) or (
@@ -129,7 +133,7 @@ def load_profile(path):
     seen = {}
     out = []
     for i, h in enumerate(hooks):
-        if not isinstance(h, dict) or set(h) - {"kind", "address", "function", "expect", "reason"}:
+        if not isinstance(h, dict) or set(h) - {"kind", "address", "function", "expect", "reason", "graft_only"}:
             raise HookIndexError(f"hook {i}: unexpected shape or fields")
         addr = h.get("address")
         if not isinstance(addr, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", addr):

@@ -23,7 +23,8 @@ class GameProfile:
     hooks: Path       # hooks file: executable_sha256 + hooks (runtime/boot/README of the overlay)
 
     def executable_sha256(self) -> str:
-        return json.loads(self.hooks.read_text())["executable_sha256"]
+        text = json.loads(self.hooks.read_text())
+        return text.get("executable_sha256") or text["from_executable_sha256"]
 
 
 PROFILES = (
@@ -34,6 +35,10 @@ PROFILES = (
     GameProfile("p5d", "CUSA12380", "Persona 5: Dancing in Starlight",
                 ROOT / "runtime/boot/p5d-cusa12380-hooks.json"),
 )
+
+# Not a game this project builds by itself: P3D plays its songs and copies its screen wipes. The one supported
+# executable is named by the graft profile.
+PERSONA4 = GameProfile("p4d", "CUSA12112", "Persona 4: Dancing All Night", ROOT / "runtime/boot/graft-p4d-into-p3d.json")
 
 
 def graft(source: GameProfile, target: GameProfile) -> Path:
