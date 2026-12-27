@@ -122,14 +122,14 @@ def prepare_other_game(folder: Path, destination: Path, hooks: Path) -> list[str
 
 
 def prepare_persona4(folder: Path, destination: Path, hooks: Path) -> list[str]:
-    """Translator arguments that copy Persona 4: Dancing All Night's screen wipes, for its songs."""
-    elf, _ = prepare_game(folder, destination, profile=game_profiles.PERSONA4)
+    """Translator arguments that copy Persona 4: Dancing All Night's song display and screen wipes, for its songs."""
+    elf, prepared = prepare_game(folder, destination, profile=game_profiles.PERSONA4)
     this = next(p for p in game_profiles.PROFILES
                 if p.executable_sha256() == json.loads(hooks.read_text())["executable_sha256"])
     profile = game_profiles.graft(game_profiles.PERSONA4, this)
     if not profile.is_file():
         raise ValueError(f"--persona4 does not support {this.name} yet")
-    return ["-graft", str(profile), "-graft-elf", str(elf)]
+    return ["-graft", str(profile), "-graft-elf", str(elf), "-graft-hooks", prepared["hooks"]]
 
 
 def translate(output: Path, opt: str, hooks: Path, environment: dict,

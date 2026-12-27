@@ -15030,10 +15030,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..d08cfd4
+index 0000000..84d0223
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2818 @@
+@@ -0,0 +1,2956 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -15052,6 +15052,7 @@ index 0000000..d08cfd4
 +#include "p3d_persona4.h"
 +
 +#include <dirent.h>
++#include <math.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -15178,6 +15179,7 @@ index 0000000..d08cfd4
 +static uint64_t g_cheers, g_voices2, g_voices3, g_events, g_music; // players of its voices, other sounds and music
 +static uint64_t g_own_binder;
 +static uint64_t g_last_voices; // the player of the last voice
++static uint64_t g_menu_voice;  // the player of the last one in the menus
 +static uint64_t g_binders[2]; // English and Japanese voices
 +static int g_japanese, g_japanese_there;
 +static uint16_t g_outfit[DANCERS + 1]; // the outfit each dancer starts with
@@ -15883,12 +15885,19 @@ index 0000000..d08cfd4
 +// A player can be used once this was true: it is what gives it its loaded sheet.
 +static int loaded(GuestContext *ctx, uint64_t made) { return made && call(ctx, 0x1f4e30, made, 0, 0, 0) & 0xff; }
 +
++// Before 0x211b57 `mov qword ptr [r12], rax`: the first of the game's sound players goes, rax = the next one, which keeps a
++// pointer to it. Its own removal would write there. Persona 4's players stay while CONFIG makes the game's again.
++void p3d_hook_first_player(GuestContext *ctx) {
++    enum { PREVIOUS = 0x30 };
++    if (ctx->rax) MEM_U64(ctx->rax + PREVIOUS) = 0;
++}
++
 +// The game's setting for the voices changed since the last song: its sounds are loaded again in that language.
 +static void choose_voices(GuestContext *ctx) {
 +    const int japanese = g_japanese_there && call(ctx, 0x1fa1d0, JAPANESE_VOICES, 0, 0, 0) & 0xff;
 +    if (japanese == g_japanese) return;
 +    uint64_t *const all[] = {&g_events, &g_cheers, &g_voices2, &g_voices3};
-+    g_last_voices = 0;
++    g_last_voices = g_menu_voice = 0; // the game stops and frees the players at its next step
 +    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
 +        if (*all[i]) call(ctx, 0x1f4c20, *all[i], 0, 0, 0);
 +        *all[i] = 0;
@@ -16206,6 +16215,7 @@ index 0000000..d08cfd4
 +// A Persona 4 song starts (rsi = its settings, p3d_dev_start.c): without a partner chosen one of the song's is, by chance,
 +// as Persona 4 does for AUTO.
 +void p3d_persona4_dance_create(GuestContext *ctx) {
++    enum { STAGE_COSTUME = 23 }; // of those without outfits to choose: Teddie as a human, 32, on stage in song 25
 +    const uint64_t params = ctx->rsi;
 +    if (!g_ready || !params) return;
 +    const uint32_t song = MEM_U16(params) - FIRST_INDEX;
@@ -16229,7 +16239,7 @@ index 0000000..d08cfd4
 +        const uint32_t outfit = outfit_worn(song, id);
 +        uint16_t rows[SLOTS];
 +        accessories_worn(song, id, outfit, rows);
-+        MEM_U16(entry) = g_outfits[outfit].costume, MEM_U16(entry + 2) = 0xffff;
++        MEM_U16(entry) = outfit ? g_outfits[outfit].costume : STAGE_COSTUME, MEM_U16(entry + 2) = 0xffff;
 +        MEM_U16(entry + 4) = g_accessories[rows[FIRST]].number, MEM_U16(entry + 6) = g_accessories[rows[SECOND]].number;
 +        MEM_U16(entry + 8) = g_accessories[rows[WIG]].number, MEM_U16(entry + 10) = g_accessories[rows[LENSES]].number;
 +    }
@@ -16259,8 +16269,6 @@ index 0000000..d08cfd4
 +// ---- what the dancers say in the menus ----
 +//
 +// The lines are P4D's, whose numbers are 1000 for each voice caster and those here (its 0x135305, 0x13b850, 0x13eab0).
-+
-+static uint64_t g_menu_voice; // the player of the last one
 +
 +static void stop_voices(GuestContext *ctx) {
 +    enum { DCOMMON_NAME = 0x430a7f };
@@ -16528,7 +16536,13 @@ index 0000000..d08cfd4
 +}
 +
 +void p3d_song_record(GuestContext *ctx) {
++    enum { PARTNER_SEEN = 0xc5750, PARTNER_SEEN_END = 0xc5be0 };
 +    const uint32_t song = (uint32_t)ctx->rdi;
++    const uint64_t from = MEM_U64(ctx->rsp);
++    if (p3d_persona4_song(song) && from >= PARTNER_SEEN && from < PARTNER_SEEN_END) { // who was a partner: the save
++        answer(ctx, 0); // has a place for the game's own songs only, and any other number ends the program
++        return;
++    }
 +    if (p3d_persona4_song(song)) answer(ctx, g_songs + song * SONG_SIZE);
 +    else orig_p3d_song_record(ctx);
 +}
@@ -16862,11 +16876,129 @@ index 0000000..d08cfd4
 +enum { TASK_DATA = 0x1f2b20 };
 +enum { DISPLAY_SETTINGS = 0x210, DISPLAY_NOTES = 0x2d4 }; // in the task's data
 +
-+// P3D's modifiers up to 0x1000 mean the same in Persona 4 and the later ones are one bit higher, from 0x4000000 on they
-+// are the same again. Persona 4 has not: autoscratch, autogauge, smallboost, scratchmiss, noimmunity, invisible, wave
-+// and waver.
++// P3D's modifiers up to 0x1000 mean the same in Persona 4 and those from invisible to slow are one bit higher; wave has
++// its own bit. From 0x4000000 on they are the same again. The others are new in P3D: apply_modifiers does those that
++// change the gauge or end the song, the p4d_hook_ functions do scratches, waver and speedchange.
++enum { GOODCOMBO = 0x40, AUTOSCRATCH = 0x100, AUTOGAUGE = 0x200, SMALLBOOST = 0x400, SPEEDCHANGE = 0x800, SCRATCHMISS = 0x2000,
++       NOIMMUNITY = 0x4000, WAVE = 0x400000, WAVER = 0x800000, COMBOFAIL = 0x10000000, MAXGAUGE = 0x20000000 };
 +static uint32_t persona4_modifiers(uint32_t bits) {
-+    return (bits & 0x187f) | (bits & 0x3f0000) << 1 | (bits & 0xfc000000);
++    return (bits & 0x187f) | (bits & 0x3f8000) << 1 | (bits & WAVE ? 0x1000000 : 0) | (bits & 0xcc000000);
++}
++
++static float guest_float(GuestContext *ctx, uint64_t at) { float f; memcpy(&f, ctx->mem_base + at, 4); return f; }
++static int wants(uint32_t modifier) { uint32_t all; memcpy(&all, g_settings, 4); return (all & modifier) != 0; }
++static struct { float gauge, time; uint16_t good, miss; int known; } g_judged; // after the last frame
++static float g_note_time; // speedchange: how long the song's notes are seen at the normal speed, in seconds
++
++// The modifiers Persona 4 has not, by what a frame's judgements changed: as in P3D at 0x18fcc2-0x1900df.
++static void apply_modifiers(GuestContext *ctx, uint64_t data) {
++    enum { STATE = 4, FAILED = 0x20, IN_FEVER = 0x80, DIFFICULTY = 0x224, SCORES = 0x2a4, GAUGE = 0x2a8, COMBO = 0x2b0,
++           GOODS = DISPLAY_NOTES + 4, MISSES = DISPLAY_NOTES + 6, CALLBACK = 0x3a8, LOSS = 0x130b20, ENDED = 2 };
++    enum { SMALL_BOOSTS = 0x447d40, FEVER_LOSSES = 0x447d60, TIME = 0x1d8 }; // P3D's: a float for each difficulty
++    uint32_t wanted;
++    memcpy(&wanted, g_settings, 4);
++    const uint32_t level = MEM_U32(data + DIFFICULTY) & 3, flags = MEM_U32(data + STATE);
++    const uint16_t good = MEM_U16(data + GOODS), miss = MEM_U16(data + MISSES);
++    if (!(wanted & (SMALLBOOST | NOIMMUNITY | COMBOFAIL | MAXGAUGE | AUTOGAUGE)) || flags & FAILED) return;
++    const float time = guest_float(ctx, data + TIME), passed = time - g_judged.time;
++    float gauge = guest_float(ctx, data + GAUGE);
++    if (!g_judged.known) {
++        if (wanted & MAXGAUGE) gauge = 1;
++    } else {
++        const uint32_t missed = (uint16_t)(miss - g_judged.miss);
++        if (wanted & NOIMMUNITY && flags & IN_FEVER && missed) {
++            call(ctx, recomp_persona4_base + LOSS, level, 0, 0, 0);
++            gauge -= (float)missed * ctx->xmm[0].f32[0] * (1 - guest_float(ctx, FEVER_LOSSES + 4 * level));
++        }
++        const float gained = gauge - g_judged.gauge;
++        if (gained > 0 && wanted & MAXGAUGE) gauge = g_judged.gauge;
++        else if (gained > 0 && wanted & SMALLBOOST) gauge = g_judged.gauge + gained * guest_float(ctx, SMALL_BOOSTS + 4 * level);
++        if ((wanted & (AUTOGAUGE | MAXGAUGE)) == AUTOGAUGE && passed > 0 && passed < 1) gauge += passed / 36; // 0x18fae8
++    }
++    const int broken = g_judged.known && (miss != g_judged.miss || (good != g_judged.good && !(wanted & GOODCOMBO) &&
++                                                                    !(flags & IN_FEVER) && !MEM_U32(data + COMBO)));
++    gauge = gauge < 0 ? 0 : gauge > 1 ? 1 : gauge;
++    memcpy(ctx->mem_base + data + GAUGE, &gauge, 4);
++    g_judged.gauge = gauge, g_judged.good = good, g_judged.miss = miss, g_judged.time = time, g_judged.known = 1;
++    if (!(wanted & COMBOFAIL) || !broken) return;
++    MEM_U32(data + STATE) = flags | FAILED; // as Persona 4 ends a song with an empty gauge, 0x121527
++    if (!MEM_U64(data + CALLBACK)) return;
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 0x100) & ~15ULL;
++    const uint64_t told = ctx->rsp + 0x40;
++    MEM_U64(told) = 0, MEM_U64(told + 8) = data + SCORES, MEM_U64(told + 16) = MEM_U64(data + CALLBACK + 8);
++    call(ctx, MEM_U64(data + CALLBACK), ENDED, told, 0, 0);
++    ctx->rsp = rsp;
++}
++
++// Instruction hooks in Persona 4's own functions (runtime/boot/p4d-cusa12112-hooks.json, addresses of its program).
++
++// Before 0x11f28d: a song starts, r14 = its input, whose flag 4 lets a missed scratch count as one.
++void p4d_hook_input_flags(GuestContext *ctx) {
++    enum { SCRATCHES_MISS = 4 };
++    MEM_U32(ctx->r14) = (MEM_U32(ctx->r14) & ~(uint32_t)SCRATCHES_MISS) | (wants(SCRATCHMISS) ? SCRATCHES_MISS : 0);
++}
++
++// Before 0x11a591 and 0x11ac50, for each note near its time: r13 = the note, r8d = its judgement now (1 the best), r15d =
++// what was pressed. autoscratch does the scratches then, as P3D at 0x181ef4.
++static uint32_t g_scratched;
++void p4d_hook_note_pressed(GuestContext *ctx) {
++    enum { KIND = 0x20, SCRATCH = 8, BEST = 1, BOTH_SCRATCHES = 0x300 };
++    if ((uint32_t)ctx->r8 != BEST || !wants(AUTOSCRATCH) || MEM_U8(MEM_U64(ctx->r13 + KIND) + 4) != SCRATCH) return;
++    g_scratched = BOTH_SCRATCHES & ~(uint32_t)ctx->r15;
++    ctx->r15 = (uint32_t)ctx->r15 | BOTH_SCRATCHES;
++}
++void p4d_hook_note_judged(GuestContext *ctx) { ctx->r15 = (uint32_t)ctx->r15 & ~g_scratched, g_scratched = 0; }
++
++// Before 0x12ac99: the notes are drawn, r13 = the display's data, xmm0 = how long they are seen. speedchange goes through
++// eight speeds, one for four bars, as P3D at 0x19989c.
++void p4d_hook_note_speed(GuestContext *ctx) {
++    enum { TIME = 0x1d8, BEAT = 0x28, SPEEDS = 0x447a60 }; // a beat's seconds are at [rsp+0x28]
++    const float beat = guest_float(ctx, ctx->rsp + BEAT), bars = beat > 0 ? guest_float(ctx, ctx->r13 + TIME) / (4 * beat) : 0;
++    if (!wants(SPEEDCHANGE) || bars < 0) return;
++    const uint32_t bar = (uint32_t)bars;
++    const float now = guest_float(ctx, SPEEDS + 4 * (bar / 4 % 8)), next = guest_float(ctx, SPEEDS + 4 * ((bar + 1) / 4 % 8));
++    ctx->xmm[0].f32[0] += g_note_time / (now + (next - now) * sinf((bars - (float)bar) * (float)M_PI_2)) - g_note_time;
++}
++
++// waver moves a note aside on its way, 0 where it came from and 1 at its button: as P3D at 0x199d34.
++enum { STARTS = 0x4483c0, ENDS = 0x448370, WAY = 0x70 }; // P3D's tables: {x, y} for each button
++static void waver(GuestContext *ctx, uint32_t button, float way, float moved[2]) {
++    const uint64_t start = STARTS + 8 * button, end = ENDS + 8 * button;
++    const float x = guest_float(ctx, end) - guest_float(ctx, start), y = guest_float(ctx, end + 4) - guest_float(ctx, start + 4);
++    const float aside = (way * 70 + 30) * sinf(way * 2 * (float)M_PI) / sqrtf(x * x + y * y);
++    moved[0] = y * aside, moved[1] = -x * aside;
++}
++
++// Before 0x12b0a1: a note is drawn, r14 = the note, (ebx, eax) = where it came from, [rsp+0x70] = its way.
++void p4d_hook_note_place(GuestContext *ctx) {
++    enum { KIND = 0x20, BUTTONS = 8 };
++    const uint32_t button = MEM_U8(MEM_U64(ctx->r14 + KIND) + 4);
++    if (!wants(WAVER) || button >= BUTTONS) return;
++    float moved[2], place;
++    waver(ctx, button, guest_float(ctx, ctx->rsp + WAY), moved);
++    uint32_t bits;
++    memcpy(&place, &ctx->rbx, 4), place += moved[0], memcpy(&bits, &place, 4), ctx->rbx = bits;
++    memcpy(&place, &ctx->rax, 4), place += moved[1], memcpy(&bits, &place, 4), ctx->rax = bits;
++}
++
++// Before 0x12bfb1: the line between two notes is drawn; rax = the other one's button, (xmm2, xmm1) = its place, xmm2 also
++// at [rsp+0x24], xmm5 = its way.
++void p4d_hook_note_pair(GuestContext *ctx) {
++    if (!wants(WAVER) || ctx->rax >= 8) return;
++    float moved[2];
++    const float way = ctx->xmm[5].f32[0];
++    waver(ctx, (uint32_t)ctx->rax, way, moved);
++    ctx->xmm[2].f32[0] += moved[0] * (1 - way), ctx->xmm[1].f32[0] += moved[1] * (1 - way);
++    memcpy(ctx->mem_base + ctx->rsp + 0x24, &ctx->xmm[2].f32[0], 4);
++}
++
++// How long a note of this song is seen at the normal speed, as Persona 4 has it at 0x11f163.
++static void find_note_time(GuestContext *ctx, uint64_t data) {
++    enum { SONG = 0x1cc, RECORD = 0x131240, BEATS = 0x131310 };
++    call(ctx, recomp_persona4_base + BEATS, call(ctx, recomp_persona4_base + RECORD, MEM_U32(data + SONG), 0, 0, 0), 0, 0, 0);
++    const float beats = (ctx->xmm[0].f32[0] - 93) * 77 / 97 + 93;
++    g_note_time = beats == 0 ? 240 : 240 / beats;
 +}
 +
 +static int own_display(const GuestContext *ctx) { return g_display && ctx->rdi == g_display; }
@@ -16904,6 +17036,7 @@ index 0000000..d08cfd4
 +    }
 +    const uint64_t params = ctx->rsi;
 +    memcpy(g_settings, ctx->mem_base + params + 8, sizeof g_settings);
++    g_judged.known = 0;
 +    MEM_U32(params + 8) = persona4_modifiers(MEM_U32(params + 8));
 +    g_display = call(ctx, recomp_persona4_base + 0x11e440, g_song, params, 0, 0);
 +    memcpy(ctx->mem_base + params + 8, g_settings, sizeof g_settings);
@@ -16922,6 +17055,10 @@ index 0000000..d08cfd4
 +    ctx->xmm[0].u32[0] = MEM_U32(data + TIME);
 +    p3d_hook_note_clock(ctx); // as at 0x189b1f
 +    MEM_U32(data + TIME) = ctx->xmm[0].u32[0];
++    if ((flags & (RUNS | REPLAYS)) == RUNS) {
++        if (!g_judged.known) find_note_time(ctx, data);
++        apply_modifiers(ctx, data);
++    }
 +    answer(ctx, 0);
 +}
 +
@@ -16949,6 +17086,7 @@ index 0000000..d08cfd4
 +void p3d_display_restart(GuestContext *ctx) {
 +    if (!own_display(ctx)) { orig_p3d_display_restart(ctx); return; }
 +    const uint64_t settings = ctx->rsi;
++    g_judged.known = 0;
 +    if (!settings) { recomp_dispatch(ctx, recomp_persona4_base + 0x11f080); return; }
 +    memcpy(g_settings, ctx->mem_base + settings, sizeof g_settings);
 +    MEM_U32(settings) = persona4_modifiers(MEM_U32(settings));
@@ -17854,10 +17992,10 @@ index 0000000..d08cfd4
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..920e393
+index 0000000..6f95034
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,70 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -17912,6 +18050,14 @@ index 0000000..920e393
 +void p3d_hook_file_exists(GuestContext *ctx);
 +void p3d_hook_face_shape(GuestContext *ctx);
 +void p3d_hook_assert_text(GuestContext *ctx);
++void p3d_hook_first_player(GuestContext *ctx);
++// In Persona 4's functions (its addresses).
++void p4d_hook_input_flags(GuestContext *ctx);  // 0x11f28d
++void p4d_hook_note_pressed(GuestContext *ctx); // 0x11a591
++void p4d_hook_note_judged(GuestContext *ctx);  // 0x11ac50
++void p4d_hook_note_speed(GuestContext *ctx);   // 0x12ac99
++void p4d_hook_note_place(GuestContext *ctx);   // 0x12b0a1
++void p4d_hook_note_pair(GuestContext *ctx);    // 0x12bfb1
 +
 +void p3d_persona4_screen(const char *name); // a screen of the menus is shown (p3d_dev_screen)
 +

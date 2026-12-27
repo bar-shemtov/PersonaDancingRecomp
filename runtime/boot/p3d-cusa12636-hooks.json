@@ -2006,6 +2006,12 @@
       "function": "p3d_hook_face_shape",
       "expect": "test r14, r14",
       "reason": "Persona 4: a face without the shape a pose asks for (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x211b57",
+      "function": "p3d_hook_first_player",
+      "expect": "mov qword ptr [r12], rax",
+      "reason": "Persona 4: the first sound player is removed, rax = the next one, which must forget it (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }

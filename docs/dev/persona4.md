@@ -19,7 +19,8 @@ story song; they are not listed.
 ## How it is put together
 
 All of it is in `pkg/runtime/games/p3d/p3d_persona4.c` of the [translator overlay](translator-overlay.md). The hooks are listed
-under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
+under "Persona 4's songs" in the [hook index](p3d-hook-index.md); those in P4D's own functions are in
+`runtime/boot/p4d-cusa12112-hooks.json`.
 
 | Part | What it does |
 | --- | --- |
@@ -47,8 +48,15 @@ Differences between the two programs that have caused faults:
   the add-ons' songs had the next one's music and title, and the song list played the next one's excerpt (`p3d_hook_excerpt`; it is
   number 78000 and the second number in all three games). The stage tables hold the second one too; it is replaced when they are read.
 - **Voices.** P4D's are in three files that go on from 22000 and 24000, by who speaks. P3D's results only know the first.
-- **Settings of a song.** Modifiers from `0x10000` on are one bit higher in P4D. P3D's later ones (AUTO SCRATCH, AUTO GAUGE and
-  others) do not exist there.
+- **Settings of a song.** Modifiers from `0x8000` on are one bit higher in P4D (`persona4_modifiers`). Nine of P3D's do not exist
+  there. `apply_modifiers` does those about the gauge and the end of the song from what a frame's judgements changed: `smallboost`,
+  `noimmunity`, `autogauge`, `maxgauge` and `combofail`. Hooks in P4D's copied functions do `autoscratch`, `scratchmiss`,
+  `speedchange` and `waver`; they are in `runtime/boot/p4d-cusa12112-hooks.json` and named in `graft-p4d-into-p3d.json`, or the
+  copy leaves them out without a word.
+- **Partners at FEVER.** The game notes that a partner was seen in a song and stops (`datGame.c:318`) if the song is not one of its
+  own. `p3d_song_record` gives those callers no record.
+- **Costume of others on the stage.** They get costume 23. In song 25 Teddie is a person, dancer 32, who has no models for costume 0:
+  the song crashed at its start.
 - **Replays.** P3D's unpacked replay starts with a flags word and has one entry for two frames. P4D's has neither.
   `p3d_display_give_results` converts it. Before that a replay showed input that nobody had given.
 - **Input.** P4D's display reads the pad itself. The hooks of P3D's note input (`0x194424`, `0x1944cd`, `0x1945dc`) do not run in
@@ -56,6 +64,9 @@ Differences between the two programs that have caused faults:
   "a click is not a button now" depend on this.
 - **Characters.** P3D's tables have no rows for dancers 1 to 32. Functions that index them get P4D's answer or a neutral one.
 - **Executable.** One dump tool names the section table in the header of `eboot.bin`, another does not. Both builders ignore it.
+- **The list of sound players.** The game removes the first of its players without telling the next one (`0x211ad0`). Alone it never
+  matters: all go together. Persona 4's stay when CONFIG changes the voices' language, and the next song list crashed.
+  `p3d_hook_first_player` clears the pointer.
 - **Costume numbers.** P3D takes the costumes of everyone but its own dancers for P5D's (`0xd09a0`). Costume 27 is an add-on there,
   and the model waited for that add-on for ever. `p3d_costume_addon` answers "none" for P4D's dancers.
 - **Costume records.** P3D's disc still has a list of costumes for dancers 1 to 32 (`dressFormat000.bin`), but of an older form: the
