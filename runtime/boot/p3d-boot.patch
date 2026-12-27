@@ -13734,10 +13734,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..f37d8ec
+index 0000000..785a067
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,473 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -14167,7 +14167,6 @@ index 0000000..f37d8ec
 +// Before 0x1893eb `call 0x203a40`: the same for the artist.
 +void p3d_hook_telop_artist(GuestContext *ctx) {
 +    if (p3d_other_game_song(MEM_U32(ctx->r13 + 0x218))) telop_from_other_game(ctx);
-+    p3d_persona4_caption_files(ctx);
 +}
 +
 +// The outfit lists (0xfe4f0 picks a random one, 0xfe950 builds the menu's) compare the character with the
@@ -14255,10 +14254,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..feac3f1
+index 0000000..a8f6671
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,1242 @@
+@@ -0,0 +1,1283 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14306,6 +14305,7 @@ index 0000000..feac3f1
 +void orig_p3d_song_add_partner(GuestContext *ctx);
 +void orig_p3d_is_dancer(GuestContext *ctx);
 +void orig_p3d_find_player(GuestContext *ctx);
++void orig_p3d_play_music(GuestContext *ctx);
 +void orig_p3d_talk_create(GuestContext *ctx);
 +void orig_p3d_talk_costume(GuestContext *ctx);
 +void orig_p3d_talk_end(GuestContext *ctx);
@@ -14335,7 +14335,7 @@ index 0000000..feac3f1
 +static uint64_t g_entry[TABLES][SONGS + 1]; // guest address of {u64, u64, u64 data, u32 size}, 0 when there is none
 +static uint64_t g_songs; // SONGS + 1 records of SONG_SIZE
 +static uint64_t g_partner_types, g_voice_casters;
-+static uint64_t g_cheers, g_voices2, g_voices3, g_events; // players of its voices and of its other sounds
++static uint64_t g_cheers, g_voices2, g_voices3, g_events, g_music; // players of its voices, other sounds and music
 +static uint64_t g_own_binder;
 +static uint64_t g_binders[2]; // English and Japanese voices
 +static int g_japanese, g_japanese_there;
@@ -14729,6 +14729,16 @@ index 0000000..feac3f1
 +    return g_events;
 +}
 +
++// The music of a summoning, one for each persona, is in the same sheet.
++#define MUSIC_FIRST 150
++#define MUSIC_LAST 158
++static uint64_t music(GuestContext *ctx) {
++    if (!g_music)
++        g_music = player(ctx, "p4_music", 0x10001, OWN_MARK "sound/bgm/p4d_bgm.acb", OWN_MARK "sound/bgm/p4d_bgm.awb", 0,
++                         MUSIC_FIRST, MUSIC_LAST);
++    return g_music;
++}
++
 +// The loader thread opens a sheet. Before 0x211c73 `mov rdi, rax`: a stream alone, rax = binder, rsi = file.
 +void p3d_hook_stream_binder(GuestContext *ctx) {
 +    if (memcmp(ctx->mem_base + ctx->rsi, OWN_MARK, sizeof OWN_MARK - 1)) return;
@@ -14762,7 +14772,7 @@ index 0000000..feac3f1
 +// All its sounds are ready (asking makes the game load them), or there are none.
 +static int sounds_ready(GuestContext *ctx) {
 +    choose_voices(ctx);
-+    const uint64_t all[] = {events(ctx), cheers(ctx), voices2(ctx), voices3(ctx)};
++    const uint64_t all[] = {events(ctx), cheers(ctx), voices2(ctx), voices3(ctx), music(ctx)};
 +    int ready = 1;
 +    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) ready &= !all[i] || loaded(ctx, all[i]);
 +    return ready;
@@ -14781,6 +14791,20 @@ index 0000000..feac3f1
 +    }
 +    ctx->rdi = name;
 +    orig_p3d_find_player(ctx);
++}
++
++// Replaces 0x1f60a0 (plays the music edi). It is one of the summonings' only during a Persona 4 song.
++void p3d_play_music(GuestContext *ctx) {
++    static int playing;
++    const uint32_t id = (uint32_t)ctx->rdi;
++    if (playing) call(ctx, 0x1f52d0, g_music, 0, 0, 0); // stops it
++    playing = g_dancing && id >= MUSIC_FIRST && id <= MUSIC_LAST && loaded(ctx, g_music);
++    if (playing) {
++        answer(ctx, call(ctx, 0x1f51b0, g_music, id, 0, 0));
++        return;
++    }
++    ctx->rdi = id;
++    orig_p3d_play_music(ctx);
 +}
 +
 +// Before 0x66ddf `mov r14, rax`: the voices of a dance scene found their sounds (rax).
@@ -15067,104 +15091,112 @@ index 0000000..feac3f1
 +    answer(ctx, g_records + (difficulty * SONGS + song - 1) * RECORD_SIZE);
 +}
 +
-+// ---- the song's name, dancer and logo when it starts ----
++// ---- the display of a song (danceUiMain.c) ----
++//
++// The notes, the score, the audience's gauge, FEVER, and at the start the name, the dancer and the logo. Each title's
++// program has its own; Persona 4's was copied by pkg/graft. The dance scene and the results use it as they use P3D's,
++// by functions that match one to one. They differ in the player's settings that go in and the results that come out.
++static uint64_t g_display; // the task, while the song's is Persona 4's
++static uint8_t g_settings[24];
 +
-+// Persona 4 shows them its own way (0x1274d6 in P4D): two black bars that open, the name and the dancer as pictures
-+// and a turning box with the logo in the dancer's colour. The bars and the box are in Persona 4's own sheet.
-+#define CAPTION_FRAMES 90
-+static const struct { uint32_t points; float at[20]; } kCurves[] = {
-+    {4, {0, 136, 13, -68, 80, -68, 85, -136}}, // the upper bar
-+    {4, {0, 408, 13, 616, 80, 616, 85, 680}},  // the lower one
-+    {4, {0, 136, 13, -68, 40, -68, 45, -136}}, // both in a song with something before it
-+    {4, {0, 408, 13, 616, 40, 616, 45, 680}},
-+    {4, {10, 0, 15, 1, 80, 1, 90, 0}}, // the dancer's opacity
-+    {4, {8, 0, 16, 1, 80, 1, 90, 0}},  // the name's
-+    {4, {0, 1470, 16, 794, 80, 794, 90, 692}},
-+    {4, {0, 0, 8, 1, 80, 1, 86, 0}}, // the box's opacity
-+    {10, {8, -1, 9, -.8f, 11, 0, 13, .8f, 14, 1, 80, 1, 81, .8f, 83, 0, 85, -.8f, 86, -1}}, // it turns
-+    {2, {0, 1010, 8, 898}},
-+};
-+enum { BARS, BARS_LATER = 2, DANCER_ALPHA = 4, NAME_ALPHA, NAME_X, BOX_ALPHA, BOX_TURN, BOX_X };
-+static const uint32_t kBoxColors[] = {0xffffffff, 0xe6e6e6ff, 0xff9225ff, 0x76ff4cff, 0xff4040ff, 0xff66ccff,
-+                                      0x9626ffff, 0x0582ffff, 0xffff4cff, 0xffd633ff, 0xff9dffff, 0x4d4cffff};
-+static uint64_t g_caption; // {whole picture, curve, texts}
-+#define CAPTION_CURVE 0x20
-+#define CAPTION_SHEET_NAME 0x80
-+#define CAPTION_FILE_NAME 0xa0
-+#define CAPTION_FILE 0xc0
++enum { TASK_DATA = 0x1f2b20 };
++enum { DISPLAY_SETTINGS = 0x210, DISPLAY_NOTES = 0x2d4 }; // in the task's data
 +
-+// Its sheet, with the files of the song's display (r13): the program is about to ask for the name's picture.
-+void p3d_persona4_caption_files(GuestContext *ctx) {
-+    if (!g_dancing) return;
-+    const GuestContext kept = *ctx;
-+    if (!g_caption) {
-+        g_caption = guest_block(ctx, 0x100, "persona4 caption");
-+        static const float whole[4] = {0, 0, 1, 1};
-+        memcpy(ctx->mem_base + g_caption, whole, sizeof whole);
-+        text(ctx, g_caption + CAPTION_SHEET_NAME, "P4_DANCE_UI_SPR");
-+        text(ctx, g_caption + CAPTION_FILE_NAME, "P4_DANCE_UI_ARC");
-+        text(ctx, g_caption + CAPTION_FILE, OWN_MARK "dance/ui/dance_ui.bin");
++// P3D's modifiers up to 0x1000 mean the same in Persona 4 and the later ones are one bit higher, from 0x4000000 on they
++// are the same again. Persona 4 has not: autoscratch, autogauge, smallboost, scratchmiss, noimmunity, invisible, wave
++// and waver.
++static uint32_t persona4_modifiers(uint32_t bits) {
++    return (bits & 0x187f) | (bits & 0x3f0000) << 1 | (bits & 0xfc000000);
++}
++
++static int own_display(const GuestContext *ctx) { return g_display && ctx->rdi == g_display; }
++
++// Both versions get the call as it is.
++#define DISPLAY(id, entry) \
++    void orig_p3d_display_##id(GuestContext *ctx); \
++    void p3d_display_##id(GuestContext *ctx) { \
++        if (own_display(ctx)) recomp_dispatch(ctx, recomp_persona4_base + (entry)); \
++        else orig_p3d_display_##id(ctx); \
 +    }
-+    const uint64_t resources = MEM_U64(ctx->r13 + 8);
-+    ctx->r8 = 0;
-+    call(ctx, 0x203a40, resources, 0xf8, g_caption + CAPTION_FILE_NAME, g_caption + CAPTION_FILE);
-+    ctx->r8 = ctx->r9 = 0;
-+    call(ctx, 0x203b00, resources, 0xf5, g_caption + CAPTION_SHEET_NAME, g_caption + CAPTION_FILE_NAME);
-+    *ctx = kept;
-+}
++DISPLAY(loaded, 0x11ee90)
++DISPLAY(time, 0x11eea0)
++DISPLAY(show, 0x11f050)
++DISPLAY(start, 0x11f400)
++DISPLAY(note_count, 0x11f560)
++DISPLAY(result_task, 0x11f5f0)
++DISPLAY(cleared, 0x11f610)
++DISPLAY(finish, 0x11f650)
++DISPLAY(hide_a, 0x11f660)
++DISPLAY(hide_b, 0x11f690)
++DISPLAY(give_results, 0x11f6c0)
++DISPLAY(has_results, 0x11f740)
++DISPLAY(drop_results, 0x11f760)
++DISPLAY(recording, 0x11f7d0)
 +
-+static float curve(GuestContext *ctx, int which, float frame) {
-+    memcpy(ctx->mem_base + g_caption + CAPTION_CURVE, kCurves[which].at, sizeof kCurves[which].at);
-+    ctx->xmm[0].f32[0] = frame;
-+    call(ctx, 0x1cd920, g_caption + CAPTION_CURVE, kCurves[which].points, 0, 0);
-+    return ctx->xmm[0].f32[0];
-+}
-+
-+static uint32_t faded(uint32_t color, float alpha) {
-+    return (color & 0xffffff00) | (uint32_t)((float)(color & 0xff) * alpha);
-+}
-+
-+static void caption_part(GuestContext *ctx, uint64_t sheet, uint32_t part, uint32_t color, uint32_t blend, float x, float y,
-+                         float anchor, float width) {
-+    const float at[8] = {x, y, 0, anchor, anchor, width, 1, 0};
-+    for (int i = 0; i < 8; i++) ctx->xmm[i].f32[0] = at[i];
-+    const uint64_t frame = (ctx->rsp - 0x100) & ~15ULL;
-+    MEM_U64(frame) = MEM_U64(frame + 8) = 0; // two more arguments
-+    call(ctx, 0x45e20, color, part, sheet, blend);
-+}
-+
-+static void caption_picture(GuestContext *ctx, uint64_t picture, float alpha, float x, float y) {
-+    if (!picture) return;
-+    ctx->xmm[0].f32[0] = x, ctx->xmm[1].f32[0] = y, ctx->xmm[2].f32[0] = 0;
-+    call(ctx, 0x205150, faded(0xffffffff, alpha), g_caption, picture, 1);
-+}
-+
-+// r13 = the song's display, r14d = the frames before the song, ebx = the frame of the song, eax = how long Persona 3
-+// shows its own caption: neither its triangles nor its text is drawn when ebx is past it.
-+void p3d_hook_caption(GuestContext *ctx) {
-+    if (!g_dancing || !g_caption) return;
-+    const uint64_t display = ctx->r13;
-+    const int32_t frame = (int32_t)ctx->rbx, before = (int32_t)ctx->r14;
-+    ctx->rax = 0, ctx->rbx = 1;
-+    if (frame >= CAPTION_FRAMES || MEM_U8(display + 4) & 0x18) return;
-+    const uint64_t sheet = call(ctx, 0x203d70, MEM_U64(display + 8), g_caption + CAPTION_SHEET_NAME, 0, 0);
-+    if (sheet) {
-+        const int bars = before > 0 ? BARS_LATER : BARS;
-+        for (int i = 0; i < 2; i++)
-+            caption_part(ctx, sheet, 0x7d, 0xffffffff, 1, 0, curve(ctx, bars + i, frame > 0 ? (float)frame : 0) - 136, 0, 1);
++// edi = song, rsi = {flags, difficulty, settings[24], +0x20 callback, its argument}
++void orig_p3d_display_create(GuestContext *ctx);
++void p3d_display_create(GuestContext *ctx) {
++    static int prepared;
++    g_display = 0;
++    if (!g_dancing || !recomp_persona4_base) { orig_p3d_display_create(ctx); return; }
++    if (!prepared) { // its table of the songs' costumes has pointers
++        prepared = 1;
++        for (uint64_t at = recomp_persona4_base + 0x517d70, i = 0; i <= SONGS; i++)
++            if (MEM_U64(at + 8 * i)) MEM_U64(at + 8 * i) += recomp_persona4_base;
 +    }
-+    const float shown = (float)MEM_U32(display + 0x440);
-+    caption_picture(ctx, MEM_U64(display + 0x28), curve(ctx, DANCER_ALPHA, shown), 476, 447);
-+    const float name = curve(ctx, NAME_ALPHA, shown);
-+    caption_picture(ctx, MEM_U64(display + 0x20), name, curve(ctx, NAME_X, shown) - 512, 349);
-+    if (sheet) {
-+        const uint64_t record = call(ctx, 0x19fb80, MEM_U32(display + 0x218), 0, 0, 0);
-+        const uint32_t dancer = record ? MEM_U32(record + 0x20) : 0;
-+        const uint32_t color = kBoxColors[dancer < sizeof kBoxColors / 4 ? dancer : 0];
-+        const float alpha = curve(ctx, BOX_ALPHA, shown), turn = curve(ctx, BOX_TURN, shown);
-+        caption_part(ctx, sheet, 0x7f, faded(color, alpha), 0, curve(ctx, BOX_X, shown) - 64, 308, 64, turn);
-+    }
-+    ctx->rax = 0, ctx->rbx = 1;
++    const uint64_t params = ctx->rsi, songs = recomp_persona4_base + 0x548530;
++    uint32_t index = 0;
++    for (uint32_t i = 0; i < SONGS; i++)
++        if (MEM_U16(songs + 0x2c * i + 6) == g_song) index = MEM_U16(songs + 0x2c * i + 4);
++    if (!index) fail("a song without its record", g_song);
++    memcpy(g_settings, ctx->mem_base + params + 8, sizeof g_settings);
++    MEM_U32(params + 8) = persona4_modifiers(MEM_U32(params + 8));
++    g_display = call(ctx, recomp_persona4_base + 0x11e440, index, params, 0, 0);
++    memcpy(ctx->mem_base + params + 8, g_settings, sizeof g_settings);
++    answer(ctx, g_display);
++}
++
++// (task, settings): the song starts again
++void orig_p3d_display_restart(GuestContext *ctx);
++void p3d_display_restart(GuestContext *ctx) {
++    if (!own_display(ctx)) { orig_p3d_display_restart(ctx); return; }
++    const uint64_t settings = ctx->rsi;
++    if (!settings) { recomp_dispatch(ctx, recomp_persona4_base + 0x11f080); return; }
++    memcpy(g_settings, ctx->mem_base + settings, sizeof g_settings);
++    MEM_U32(settings) = persona4_modifiers(MEM_U32(settings));
++    call(ctx, recomp_persona4_base + 0x11f080, ctx->rdi, settings, ctx->rdx, ctx->rcx);
++    memcpy(ctx->mem_base + settings, g_settings, sizeof g_settings);
++    answer(ctx, ctx->rax);
++}
++
++// (task, out): what was reached. {+0 0x14 bytes, settings, song, difficulty, combo, counts}
++void orig_p3d_display_results(GuestContext *ctx);
++void p3d_display_results(GuestContext *ctx) {
++    enum { OWN_SIZE = 0x104, OWN_COUNTS = 0x2c, COUNTS = 0x34, SETTINGS = 0x14 };
++    if (!own_display(ctx)) { orig_p3d_display_results(ctx); return; }
++    const uint64_t out = ctx->rsi, rsp = ctx->rsp;
++    ctx->rsp = (rsp - 0x200) & ~15ULL;
++    const uint64_t own = ctx->rsp + 0x40;
++    call(ctx, recomp_persona4_base + 0x11f580, ctx->rdi, own, 0, 0);
++    memcpy(ctx->mem_base + out, ctx->mem_base + own, SETTINGS);
++    memcpy(ctx->mem_base + out + SETTINGS, g_settings, sizeof g_settings);
++    MEM_U32(out + 0x2c) = g_song;
++    MEM_U16(out + 0x30) = MEM_U8(own + 0x29);
++    MEM_U16(out + 0x32) = MEM_U16(own + 0x2a); // the longest combo
++    memcpy(ctx->mem_base + out + COUNTS, ctx->mem_base + own + OWN_COUNTS, OWN_SIZE - OWN_COUNTS);
++    ctx->rsp = rsp;
++    answer(ctx, out);
++}
++
++// (task) -> xmm0: the share of the notes with the two best judgements. Persona 4's program does not ask.
++void orig_p3d_display_share(GuestContext *ctx);
++void p3d_display_share(GuestContext *ctx) {
++    if (!own_display(ctx)) { orig_p3d_display_share(ctx); return; }
++    const uint64_t task = ctx->rdi;
++    const uint32_t notes = (uint32_t)call(ctx, recomp_persona4_base + 0x11f560, task, 0, 0, 0);
++    const uint32_t best = MEM_U32(call(ctx, TASK_DATA, task, 0, 0, 0) + DISPLAY_NOTES);
++    ctx->xmm[0].f32[0] = notes ? (float)((best & 0xffff) + (best >> 16)) / (float)notes : 0;
++    answer(ctx, 0);
 +}
 +
 +// ---- file names ----
@@ -15172,14 +15204,6 @@ index 0000000..feac3f1
 +// dance/player/p4/... as P3D would name P4D's files -> their names on P4D's disc. Returns 0 for all others.
 +static int persona4_path(const char *path, char *to, size_t size) {
 +    unsigned number;
-+    if (sscanf(path, "dance/ui/telop/P%*1[35]/dancer_%3u.gnf", &number) == 1 && number < 100) {
-+        snprintf(to, size, "dance/ui/dancername/dn%03u.tga", number);
-+        return 1;
-+    }
-+    if (sscanf(path, "dance/ui/telop/P%*1[35]/artist_%3u.gnf", &number) == 1 && number < 100) {
-+        snprintf(to, size, "dance/ui/musictitle/mt%03u.tga", number);
-+        return 1;
-+    }
 +    if (sscanf(path, "dance/ui/chara/c%3u.gnf", &number) == 1 && number < 100) {
 +        snprintf(to, size, "dance/ui/chara/c%03u.tga", number);
 +        return 1;
@@ -15204,7 +15228,9 @@ index 0000000..feac3f1
 +    char to[128];
 +    if (!g_ready || !ctx->rdi || ctx->rdi + sizeof to > ctx->mem_size) return;
 +    const char *path = (const char *)ctx->mem_base + ctx->rdi;
-+    if (!persona4_path(path, to, sizeof to)) return;
++    if (recomp_persona4_base && ctx->rdi >= recomp_persona4_base && !strcmp(path, "dance/ui/dance_ui.bin"))
++        snprintf(to, sizeof to, "%s%s", OWN_MARK, path); // the display's; P3D's disc has a file of this name
++    else if (!persona4_path(path, to, sizeof to)) return;
 +    if (!page) page = guest_block(ctx, 0x4000, "persona4 paths");
 +    const uint64_t at = page + 128 * (__atomic_fetch_add(&next, 1, __ATOMIC_RELAXED) % 128);
 +    memcpy(ctx->mem_base + at, to, sizeof to);
@@ -15222,10 +15248,10 @@ index 0000000..feac3f1
 +
 +void p3d_hook_assert_text(GuestContext *ctx) {
 +    const char *text = (const char *)ctx->mem_base + ctx->rdi;
-+    if (strncmp(text, "ABORT", 5)) return;
++    if (strncmp(text, "ABORT", 5) && strncmp(text, "ASSERT", 6)) return;
 +    char chain[200] = "";
 +    uint64_t frame = ctx->rbp;
-+    for (int i = 0, n = 0; i < 7 && frame && frame + 16 < ctx->mem_size; i++, frame = MEM_U64(frame))
++    for (int i = 0, n = 0; i < 9 && frame && frame + 16 < ctx->mem_size; i++, frame = MEM_U64(frame))
 +        n += snprintf(chain + n, sizeof chain - n, " %llx", (unsigned long long)MEM_U64(frame + 8));
 +    const char *file = strrchr(text, '\\');
 +    fprintf(stderr, "[assert] %.60s from%s\n", file ? file + 1 : text, chain);
@@ -15306,12 +15332,22 @@ index 0000000..feac3f1
 +        }
 +    answer(ctx, 0);
 +}
-+void p3d_persona4_flag(GuestContext *ctx) { answer(ctx, (uint32_t)ctx->rdi != 0x61d); } // 0x61d switches the talk off
-+void p3d_persona4_value(GuestContext *ctx) { answer(ctx, 0); }                          // 10: the chapter of the story
++// The display asks the same functions for the player's settings.
++void p3d_persona4_flag(GuestContext *ctx) {
++    enum { TALK_OFF = 0x61d, MORE_BUTTONS = 0x790 };
++    const uint32_t flag = (uint32_t)ctx->rdi;
++    answer(ctx, flag == MORE_BUTTONS ? call(ctx, 0x1fa1d0, 0x1620, 0, 0, 0) & 0xff : flag != TALK_OFF);
++}
++void p3d_persona4_value(GuestContext *ctx) {
++    static const uint8_t kSettings[][2] = {{6, 6}, {7, 7}, {0x0d, 0x0d}, {0x0f, 0x13}, {0x10, 0x14}}; // {4's, 3's}
++    for (size_t i = 0; i < sizeof kSettings / sizeof kSettings[0]; i++)
++        if (kSettings[i][0] == (uint32_t)ctx->rdi) { answer(ctx, call(ctx, 0x1fa360, kSettings[i][1], 0, 0, 0)); return; }
++    answer(ctx, 0); // 10: the chapter of the story
++}
 +
 +// A screen of the menus is shown: the song and its results are over.
 +void p3d_persona4_screen(const char *name) {
-+    if (g_dancing && (!strcmp(name, "song list") || !strcmp(name, "main menu"))) g_dancing = 0, g_talk = 0;
++    if (g_dancing && (!strcmp(name, "song list") || !strcmp(name, "main menu"))) g_dancing = 0, g_talk = 0, g_display = 0;
 +}
 +
 +// ---- titles and results ----
@@ -15444,10 +15480,14 @@ index 0000000..feac3f1
 +    return 1;
 +}
 +
-+// Its picture covers the screen, or there is none.
++// Its picture covers the screen, or there is none. The fader closes under it, as in the song select (0x1ad227): the
++// song's display opens it with its first frame.
 +int p3d_persona4_wipe_covers(GuestContext *ctx) {
 +    const uint64_t task = call(ctx, 0x180070, 0, 0, 0, 0);
-+    return !task || call(ctx, 0x17ffe0, task, 0, 0, 0) & 0xff;
++    if (!task) return 1;
++    if (!(call(ctx, 0x17ffe0, task, 0, 0, 0) & 0xff)) return 0;
++    call(ctx, 0x1ff180, call(ctx, 0x1fef40, 0, 0, 0, 0), 1, 1, 0);
++    return 1;
 +}
 +
 +#define WIPE_SHARED "P4_WIPE"
@@ -15503,10 +15543,10 @@ index 0000000..feac3f1
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..705f527
+index 0000000..e535111
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,51 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -15545,14 +15585,11 @@ index 0000000..705f527
 +void p3d_song_exists(GuestContext *ctx);        // 0x19fc60 (song) -> al
 +void p3d_song_partner(GuestContext *ctx);       // 0x19ff50 (song, character) -> al: can be chosen as a partner
 +void p3d_song_add_partner(GuestContext *ctx);   // 0x1a0280 (song, character)
-+void p3d_play_event(GuestContext *ctx);         // 0x1f6310 (line)
++void p3d_play_music(GuestContext *ctx);         // 0x1f60a0 (number)
 +
 +// Instruction hooks: rdi = the path of a file that is opened or looked for.
 +void p3d_hook_file_path(GuestContext *ctx);
 +void p3d_hook_assert_text(GuestContext *ctx);
-+
-+void p3d_hook_caption(GuestContext *ctx);
-+void p3d_persona4_caption_files(GuestContext *ctx); // r13 = the song's display
 +
 +void p3d_persona4_screen(const char *name); // a screen of the menus is shown (p3d_dev_screen)
 +
