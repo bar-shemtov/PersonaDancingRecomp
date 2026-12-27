@@ -1912,6 +1912,27 @@
       "function": "p3d_hook_wig_hair",
       "expect": "test ecx, ecx",
       "reason": "Persona 4: which hair the wig is for (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc9000",
+      "function": "p3d_costume_record",
+      "expect": "push rbp",
+      "reason": "Persona 4: the record of costume esi of dancer edi: face, hidden parts, height (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x106310",
+      "function": "p3d_outfit_voice",
+      "expect": "push rbp",
+      "reason": "Persona 4: what character edi says when it puts on item esi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1bc360",
+      "function": "p3d_menu_voice",
+      "expect": "push rbp",
+      "reason": "Persona 4: what character edi says in the song select (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }
