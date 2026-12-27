@@ -33,6 +33,7 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
 | Ending | The persona at the end of a song, with its music |
 | Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
 | Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read |
+| Faces | P4D has no round faces for the settings of a song. `p3d_face_badge.c` draws them at the start from the portraits on the user's disc, in the ink and white of P3D's. The sheet replaces `mainmenu/commonP3.spr6` as it is read: the game never loads that file itself. A file it does load must not be used, as both requests would get the faces |
 | Save | `persona4.bin` next to the game's own save: records, crowns, outfits and replays. The game's save has no room for them |
 
 Differences between the two programs that have caused faults:
@@ -54,7 +55,6 @@ Differences between the two programs that have caused faults:
 
 ## Known limits
 
-- Dancers and partners have a question mark in place of a face in the settings of a song.
 - The help text of an outfit is that of RANDOM.
 - Accessories of P4D (glasses, headphones) are not offered.
 - Song 30's add-on was not in the dump this was made with.

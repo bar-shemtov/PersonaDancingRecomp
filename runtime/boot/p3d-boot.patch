@@ -11889,6 +11889,119 @@ index c04ba6e..218581b 100644
  
  // AES-NI and PCLMULQDQ helpers
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
+diff --git a/pkg/runtime/games/p3d/p3d_bc7.c b/pkg/runtime/games/p3d/p3d_bc7.c
+new file mode 100644
+index 0000000..66d0e9f
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_bc7.c
+@@ -0,0 +1,96 @@
++// BC7 blocks to points, as the format's description (Khronos Data Format, "BPTC") has it. For the few pictures the runtime
++// itself changes; the GPU reads all others.
++#include "p3d_bc7.h"
++
++#include <string.h>
++
++typedef struct { uint8_t subsets, partition, rotation, selection, color, alpha, own_bits, shared_bits, index, second; } Mode;
++static const Mode kModes[8] = {
++    {3, 4, 0, 0, 4, 0, 1, 0, 3, 0}, {2, 6, 0, 0, 6, 0, 0, 1, 3, 0}, {3, 6, 0, 0, 5, 0, 0, 0, 2, 0}, {2, 6, 0, 0, 7, 0, 1, 0, 2, 0},
++    {1, 0, 2, 1, 5, 6, 0, 0, 2, 3}, {1, 0, 2, 0, 7, 8, 0, 0, 2, 2}, {1, 0, 0, 0, 7, 7, 1, 0, 4, 0}, {2, 6, 0, 0, 5, 5, 1, 0, 2, 0}};
++
++// Which points are of the second subset, one bit for each; of the second and third, two bits for each.
++static const uint16_t kTwo[64] = {
++    0xcccc, 0x8888, 0xeeee, 0xecc8, 0xc880, 0xfeec, 0xfec8, 0xec80, 0xc800, 0xffec, 0xfe80, 0xe800, 0xffe8, 0xff00, 0xfff0, 0xf000,
++    0xf710, 0x008e, 0x7100, 0x08ce, 0x008c, 0x7310, 0x3100, 0x8cce, 0x088c, 0x3110, 0x6666, 0x366c, 0x17e8, 0x0ff0, 0x718e, 0x399c,
++    0xaaaa, 0xf0f0, 0x5a5a, 0x33cc, 0x3c3c, 0x55aa, 0x9696, 0xa55a, 0x73ce, 0x13c8, 0x324c, 0x3bdc, 0x6996, 0xc33c, 0x9966, 0x0660,
++    0x0272, 0x04e4, 0x4e40, 0x2720, 0xc936, 0x936c, 0x39c6, 0x639c, 0x9336, 0x9cc6, 0x817e, 0xe718, 0xccf0, 0x0fcc, 0x7744, 0xee22};
++static const uint32_t kThree[64] = {
++    0xaa685050, 0x6a5a5040, 0x5a5a4200, 0x5450a0a8, 0xa5a50000, 0xa0a05050, 0x5555a0a0, 0x5a5a5050,
++    0xaa550000, 0xaa555500, 0xaaaa5500, 0x90909090, 0x94949494, 0xa4a4a4a4, 0xa9a59450, 0x2a0a4250,
++    0xa5945040, 0x0a425054, 0xa5a5a500, 0x55a0a0a0, 0xa8a85454, 0x6a6a4040, 0xa4a45000, 0x1a1a0500,
++    0x0050a4a4, 0xaaa59090, 0x14696914, 0x69691400, 0xa08585a0, 0xaa821414, 0x50a4a450, 0x6a5a0200,
++    0xa9a58000, 0x5090a0a8, 0xa8a09050, 0x24242424, 0x00aa5500, 0x24924924, 0x24499224, 0x50a50a50,
++    0x500aa550, 0xaaaa4444, 0x66660000, 0xa5a0a5a0, 0x50a050a0, 0x69286928, 0x44aaaa44, 0x66666600,
++    0xaa444444, 0x54a854a8, 0x95809580, 0x96969600, 0xa85454a8, 0x80959580, 0xaa141414, 0x96960000,
++    0xaaaa1414, 0xa05050a0, 0xa0a5a5a0, 0x96000000, 0x40804080, 0xa9a8a9a8, 0xaaaaaa44, 0x2a4a5254};
++// The point of each further subset whose index has one bit less, as the first point's has.
++static const uint8_t kTwoFixed[64] = {
++    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2,
++    15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6, 6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15};
++static const uint8_t kThreeFixed[2][64] = {
++    {3, 3, 15, 15, 8, 3, 15, 15, 8, 8, 6, 6, 6, 5, 3, 3, 3, 3, 8, 15, 3, 3, 6, 10, 5, 8, 8, 6, 8, 5, 15, 15,
++     8, 15, 3, 5, 6, 10, 8, 15, 15, 3, 15, 5, 15, 15, 15, 15, 3, 15, 5, 5, 5, 8, 5, 10, 5, 10, 8, 13, 15, 12, 3, 3},
++    {15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8, 15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8,
++     15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8, 15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8}};
++static const uint8_t kWeights[3][16] = {
++    {0, 21, 43, 64}, {0, 9, 18, 27, 37, 46, 55, 64}, {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64}};
++
++typedef struct { const uint8_t *in; uint32_t at; } Bits;
++
++static uint32_t take(Bits *b, uint32_t count) {
++    uint32_t value = 0;
++    for (uint32_t i = 0; i < count; i++, b->at++) value |= (uint32_t)(b->in[b->at >> 3] >> (b->at & 7) & 1) << i;
++    return value;
++}
++
++void p3d_bc7_block(const uint8_t *in, uint8_t out[16][4]) {
++    Bits b = {in, 0};
++    uint32_t number = 0;
++    while (number < 8 && !take(&b, 1)) number++;
++    memset(out, 0, 16 * 4);
++    if (number == 8) return; // reserved: clear black
++    const Mode *m = &kModes[number];
++    const uint32_t partition = take(&b, m->partition), rotation = take(&b, m->rotation), selection = take(&b, m->selection);
++
++    uint32_t ends[6][4];
++    const uint32_t count = 2u * m->subsets;
++    for (uint32_t c = 0; c < 4; c++)
++        for (uint32_t e = 0; e < count; e++) ends[e][c] = c < 3 ? take(&b, m->color) : take(&b, m->alpha);
++    uint32_t low[6] = {0};
++    if (m->own_bits)
++        for (uint32_t e = 0; e < count; e++) low[e] = take(&b, 1);
++    if (m->shared_bits)
++        for (uint32_t s = 0; s < m->subsets; s++) low[2 * s] = low[2 * s + 1] = take(&b, 1);
++    for (uint32_t e = 0; e < count; e++)
++        for (uint32_t c = 0; c < 4; c++) {
++            uint32_t bits = c < 3 ? m->color : m->alpha, v = ends[e][c];
++            if (!bits) { ends[e][c] = 255; continue; }
++            if (m->own_bits || m->shared_bits) v = v << 1 | low[e], bits++;
++            v <<= 8 - bits;
++            ends[e][c] = v | v >> bits;
++        }
++
++    uint8_t subset[16], first[16], second[16];
++    for (uint32_t i = 0; i < 16; i++) {
++        subset[i] = (uint8_t)(m->subsets == 2 ? kTwo[partition] >> i & 1 : m->subsets == 3 ? kThree[partition] >> 2 * i & 3 : 0);
++        const int fixed = !i || (m->subsets == 2 && i == kTwoFixed[partition]) ||
++                          (m->subsets == 3 && (i == kThreeFixed[0][partition] || i == kThreeFixed[1][partition]));
++        first[i] = (uint8_t)take(&b, m->index - (uint32_t)fixed);
++    }
++    for (uint32_t i = 0; i < 16 && m->second; i++) second[i] = (uint8_t)take(&b, m->second - (uint32_t)!i);
++
++    for (uint32_t i = 0; i < 16; i++) {
++        const uint32_t *from = ends[2 * subset[i]], *to = ends[2 * subset[i] + 1];
++        uint32_t color = kWeights[m->index - 2][first[i]], alpha = color;
++        if (m->second) {
++            alpha = kWeights[m->second - 2][second[i]];
++            if (selection) { const uint32_t t = color; color = alpha, alpha = t; }
++        }
++        for (uint32_t c = 0; c < 4; c++) {
++            const uint32_t w = c < 3 ? color : alpha;
++            out[i][c] = (uint8_t)(((64 - w) * from[c] + w * to[c] + 32) >> 6);
++        }
++        if (rotation) { const uint8_t t = out[i][3]; out[i][3] = out[i][rotation - 1], out[i][rotation - 1] = t; }
++    }
++}
+diff --git a/pkg/runtime/games/p3d/p3d_bc7.h b/pkg/runtime/games/p3d/p3d_bc7.h
+new file mode 100644
+index 0000000..1618947
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_bc7.h
+@@ -0,0 +1,5 @@
++#pragma once
++#include <stdint.h>
++
++// One block of BC7 (16 bytes) as 4 x 4 points of red, green, blue and opacity.
++void p3d_bc7_block(const uint8_t *in, uint8_t out[16][4]);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
 index 0000000..4cce242
@@ -12928,6 +13041,180 @@ index 0000000..0fdcbf9
 +            MEM_U32(p + 0x1c), MEM_U16(p + 0x20), MEM_U16(p + 0x22), MEM_U32(p + 0x1d0), MEM_U32(p + 0x1d4),
 +            MEM_U32(p + 0x1d8), MEM_U32(p + 0x1dc), MEM_U32(p + 0x1e0), MEM_U32(p + 0x1e4));
 +}
+diff --git a/pkg/runtime/games/p3d/p3d_face_badge.c b/pkg/runtime/games/p3d/p3d_face_badge.c
+new file mode 100644
+index 0000000..a264793
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_face_badge.c
+@@ -0,0 +1,147 @@
++// Persona 4's dancers as round faces in ink and white (p3d_face_badge.h).
++#include "p3d_face_badge.h"
++
++#include "p3d_bc7.h"
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++// Where the face is in the picture, in widths of the picture, and what is ink: below `ink` of 255.
++typedef struct { const char *file; float x, y, radius, ink; } Face;
++static const Face kFaces[P3D_FACES] = {
++    {"bustup/b1_0_0.bin", .46f, .29f, .20f, 118},          {"bustup/b2_0_0.bin", .425f, .22f, .215f, 140},
++    {"bustup/b3_0_0.bin", .48f, .28f, .21f, 150},          {"bustup/b4_0_0.bin", .475f, .29f, .20f, 118},
++    {"bustup/b5_0_0.bin", .50f, .33f, .24f, 118},          {"bustup/b6_0_0.bin", .48f, .27f, .21f, 118},
++    {"bustup/b7_0_0.bin", .52f, .27f, .22f, 118},          {"bustup/b8_0_0.bin", .44f, .42f, .31f, 118},
++    {"bustup/b9_0_0.bin", .50f, 1.20f, .27f, 150},         {"bustup/b10_0_0.bin", .53f, .42f, .24f, 118},
++    {"bustup/b11_0_0.bin", .52f, .29f, .22f, 118},         {"dance/ui/chara/c012.tga", .31f, .64f, .17f, 118},
++    {"dance/ui/chara/c013.tga", .46f, .69f, .17f, 118},    {"dance/ui/chara/c014.tga", .45f, .325f, .075f, 118}};
++
++enum { ACROSS = 1024, DOWN = 512, COLUMNS = 6, STEP = P3D_FACE_SIDE + 1 }; // a point between two faces
++enum { PARTS_AT = 0x20 + 44 + 36, RECORDS_AT = PARTS_AT + 8 * P3D_FACES, RECORD = 0x60, IMAGE_AT = 0x650, TGA_HEAD = 18, PALETTE = 1024 };
++enum { FINE = 3, POINTS = P3D_FACE_SIDE * FINE };
++#define MIDDLE (154.0f * 3 / 2) // of the fine points
++#define FINER 3.0f
++#define OUTER 76.0f // the ring
++#define INNER 70.6f
++
++static uint32_t get32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
++static void put32(uint8_t *to, uint32_t v) {
++    for (int i = 0; i < 4; i++) to[i] = (uint8_t)(v >> 8 * i);
++}
++
++const char *p3d_face_file(int dancer) { return kFaces[dancer - 1].file; }
++
++size_t p3d_face_sheet(uint8_t *s) {
++    memset(s, 0, P3D_FACE_SHEET);
++    memcpy(s, "SPR6", 4);
++    put32(s + 4, 0x10000), put32(s + 8, P3D_FACE_SHEET);
++    s[0x0c] = 24, s[0x0e] = 1, s[0x10] = P3D_FACES, s[0x12] = 1; // one picture, the parts, one group
++    put32(s + 0x14, 0x20), put32(s + 0x18, 0x20 + 44);
++    strcpy((char *)s + 0x20, "p4faces");
++    put32(s + 0x20 + 32, P3D_FACE_SHEET - IMAGE_AT), put32(s + 0x20 + 40, IMAGE_AT);
++    strcpy((char *)s + 0x4c, "p4icon");
++    put32(s + 0x4c + 32, P3D_FACES);
++    for (int i = 0; i < P3D_FACES; i++) {
++        uint8_t *r = s + RECORDS_AT + RECORD * i;
++        put32(s + PARTS_AT + 8 * i + 4, (uint32_t)(RECORDS_AT + RECORD * i));
++        put32(r, 0x10000);
++        memcpy(r + 4, "icon", 4);
++        put32(r + 0x28, (uint32_t)(1 + i % COLUMNS * STEP)), put32(r + 0x2c, (uint32_t)(1 + i / COLUMNS * STEP));
++        put32(r + 0x30, P3D_FACE_SIDE), put32(r + 0x34, P3D_FACE_SIDE);
++        memset(r + 0x38, 0xff, 16);
++    }
++    // A TGA with a palette: 16 grays with 16 opacities each. The first row is the lowest.
++    uint8_t *t = s + IMAGE_AT;
++    t[1] = 1, t[2] = 1, t[6] = 1, t[7] = 32, t[13] = ACROSS >> 8, t[15] = DOWN >> 8, t[16] = 8;
++    for (int i = 0; i < 256; i++) {
++        uint8_t *c = t + TGA_HEAD + 4 * i;
++        c[0] = c[1] = c[2] = (uint8_t)((i >> 4) * 17), c[3] = (uint8_t)((i & 15) * 17);
++    }
++    return P3D_FACE_SHEET;
++}
++
++typedef struct { const uint8_t *data; int across, down; int left, top, wide, high; uint8_t *points; } Picture;
++
++// The part of a GNF picture (BC7, thin 1D tiles) that is needed, as points.
++static int decode(Picture *p, const uint8_t *file, size_t size, const Face *face) {
++    if (size > 0x28 && memcmp(file, "GNF ", 4)) file += 0x28, size -= 0x28; // the first file of an .arc
++    if (size < 0x100 || memcmp(file, "GNF ", 4) || get32(file + 4) != 0xf8) return 0;
++    enum { BC7 = 41, THIN_1D = 13 };
++    p->across = (int)(get32(file + 0x18) & 0x3fff) + 1, p->down = (int)(get32(file + 0x18) >> 14 & 0x3fff) + 1;
++    if ((get32(file + 0x14) >> 20 & 0x3f) != BC7 || (get32(file + 0x1c) >> 20 & 0x1f) != THIN_1D || p->across % 32 || p->down % 32 ||
++        size - 0x100 < (size_t)p->across * (size_t)p->down)
++        return 0;
++    p->data = file + 0x100;
++    const float side = (float)p->across, r = face->radius * side * MIDDLE / FINER / INNER + 2;
++    const int left = (int)(face->x * side - r) & ~3, top = (int)(face->y * side - r) & ~3;
++    p->left = left < 0 ? 0 : left, p->top = top < 0 ? 0 : top;
++    const int right = (int)(face->x * side + r), bottom = (int)(face->y * side + r);
++    p->wide = ((right < p->across ? right : p->across - 1) - p->left + 4) & ~3;
++    p->high = ((bottom < p->down ? bottom : p->down - 1) - p->top + 4) & ~3;
++    if (p->wide <= 0 || p->high <= 0 || !(p->points = malloc((size_t)p->wide * (size_t)p->high * 4))) return 0;
++    for (int y = 0; y < p->high; y += 4)
++        for (int x = 0; x < p->wide; x += 4) {
++            const uint32_t bx = (uint32_t)(p->left + x) / 4, by = (uint32_t)(p->top + y) / 4;
++            uint32_t in_tile = 0;
++            for (int i = 0; i < 3; i++) in_tile |= (bx >> i & 1) << 2 * i | (by >> i & 1) << (2 * i + 1);
++            const size_t block = ((size_t)(by / 8) * (uint32_t)(p->across / 32) + bx / 8) * 64 + in_tile;
++            uint8_t points[16][4];
++            p3d_bc7_block(p->data + 16 * block, points);
++            for (int i = 0; i < 4; i++) memcpy(p->points + ((size_t)(y + i) * (size_t)p->wide + (size_t)x) * 4, points[4 * i], 16);
++        }
++    return 1;
++}
++
++int p3d_face_draw(uint8_t *sheet, int dancer, const uint8_t *file, size_t size) {
++    const Face *face = &kFaces[dancer - 1];
++    Picture p = {0};
++    if (!decode(&p, file, size, face)) return 0;
++    enum { ROW = POINTS + 1 };
++    float *light = malloc(sizeof(float) * POINTS * POINTS), *solid = malloc(sizeof(float) * POINTS * POINTS);
++    // Sums of all points above and to the left, for the mean around a point.
++    float *lights = calloc(ROW * ROW, sizeof(float)), *solids = calloc(ROW * ROW, sizeof(float));
++    const int made = light && solid && lights && solids;
++    const float side = (float)p.across, step = face->radius * side / INNER / FINER;
++    for (int y = 0; y < POINTS && made; y++)
++        for (int x = 0; x < POINTS; x++) {
++            float sum = 0, opacity = 0;
++            for (int i = 0; i < 4; i++) {
++                const int px = (int)(face->x * side + ((float)x + (i & 1 ? .75f : .25f) - MIDDLE) * step) - p.left;
++                const int py = (int)(face->y * side + ((float)y + (i & 2 ? .75f : .25f) - MIDDLE) * step) - p.top;
++                if (px < 0 || py < 0 || px >= p.wide || py >= p.high) continue;
++                const uint8_t *c = p.points + ((size_t)py * (size_t)p.wide + (size_t)px) * 4;
++                const float a = c[3] / 255.0f;
++                sum += a * (.30f * c[0] + .59f * c[1] + .11f * c[2]), opacity += a;
++            }
++            const int at = y * POINTS + x, below = (y + 1) * ROW + x + 1;
++            light[at] = opacity > 0 ? sum / opacity : 0, solid[at] = opacity / 4;
++            lights[below] = lights[below - ROW] + lights[below - 1] - lights[below - ROW - 1] + sum / 4;
++            solids[below] = solids[below - ROW] + solids[below - 1] - solids[below - ROW - 1] + solid[at];
++        }
++    uint8_t *image = sheet + IMAGE_AT + TGA_HEAD + PALETTE;
++    const int left = 1 + (dancer - 1) % COLUMNS * STEP, top = 1 + (dancer - 1) / COLUMNS * STEP;
++    for (int y = 0; y < P3D_FACE_SIDE && made; y++)
++        for (int x = 0; x < P3D_FACE_SIDE; x++) {
++            int covered = 0, white = 0;
++            for (int i = 0; i < FINE * FINE; i++) {
++                const int u = x * FINE + i % FINE, v = y * FINE + i / FINE, at = v * POINTS + u;
++                const float d = hypotf((float)u + .5f - MIDDLE, (float)v + .5f - MIDDLE) / FINER;
++                if (d > OUTER || (d <= INNER && solid[at] <= .5f)) continue;
++                covered++;
++                if (d > INNER) { white++; continue; }
++                // Ink is what is dark, or clearly darker than what is around it: the lines.
++                enum { AROUND = 18 };
++                const int l = u < AROUND ? 0 : u - AROUND, r = u + AROUND >= POINTS ? POINTS : u + AROUND + 1;
++                const int t = v < AROUND ? 0 : v - AROUND, b = v + AROUND >= POINTS ? POINTS : v + AROUND + 1;
++                const float all = solids[b * ROW + r] - solids[t * ROW + r] - solids[b * ROW + l] + solids[t * ROW + l];
++                const float mean = (lights[b * ROW + r] - lights[t * ROW + r] - lights[b * ROW + l] + lights[t * ROW + l]) / all;
++                white += light[at] > 200 || (light[at] >= face->ink && light[at] >= mean * .8f);
++            }
++            const int gray = covered ? 3 + (12 * white + covered / 2) / covered : 15; // Persona 3's ink is a dark gray
++            image[(DOWN - 1 - top - y) * ACROSS + left + x] = (uint8_t)(gray << 4 | (covered * 15 + FINE * FINE / 2) / (FINE * FINE));
++        }
++    free(light), free(solid), free(lights), free(solids), free(p.points);
++    return made;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_face_badge.h b/pkg/runtime/games/p3d/p3d_face_badge.h
+new file mode 100644
+index 0000000..60ccf89
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_face_badge.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++// Round faces of Persona 4's dancers for the settings of a song, like those Persona 3 has of the other casts. They are made
++// from the pictures on the user's Persona 4 disc.
++enum { P3D_FACES = 14, P3D_FACE_SIDE = 154 };
++
++// The file of the picture for dancer 1 to P3D_FACES.
++const char *p3d_face_file(int dancer);
++// Draws the dancer's face from that file into the sheet, at least P3D_FACE_SHEET bytes. 0: the file has another format.
++int p3d_face_draw(uint8_t *sheet, int dancer, const uint8_t *file, size_t size);
++// Starts a sheet (SPR6) of one group with a part for each dancer, all clear. Returns its size.
++enum { P3D_FACE_SHEET = 0x650 + 18 + 1024 + 1024 * 512 };
++size_t p3d_face_sheet(uint8_t *sheet);
 diff --git a/pkg/runtime/games/p3d/p3d_graft.c b/pkg/runtime/games/p3d/p3d_graft.c
 new file mode 100644
 index 0000000..b2c9921
@@ -14494,10 +14781,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..8b05d2b
+index 0000000..670d1bd
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,1966 @@
+@@ -0,0 +1,2000 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14509,6 +14796,7 @@ index 0000000..8b05d2b
 +//   group 0: the game numbers all songs through, so that would shift the others.
 +// - The per-song tables (stage, events, screen effects) of title 0 are read from P4D's archives.
 +// - P4D names its players' files a little differently; the paths are changed when a file is opened.
++#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
 +#include "p3d_persona4.h"
 +
@@ -14827,6 +15115,19 @@ index 0000000..8b05d2b
 +}
 +
 +static Bytes g_shaders; // GFDPS4PRESET.GSC, until they are registered
++static Bytes g_faces;   // the sheet of the dancers' faces, for p3d_hook_file_read
++static uint32_t g_has_face; // bit of each dancer
++
++static void make_faces(FILE *f, const Bytes *toc, uint64_t base) {
++    if (!(g_faces.data = malloc(P3D_FACE_SHEET))) return;
++    g_faces.size = p3d_face_sheet(g_faces.data);
++    for (int dancer = 1; dancer <= P3D_FACES; dancer++) {
++        const Bytes picture = archive_file(f, toc, base, p3d_face_file(dancer));
++        if (picture.data && p3d_face_draw(g_faces.data, dancer, picture.data, picture.size)) g_has_face |= 1u << dancer;
++        else fprintf(stderr, "[persona4] no face for dancer %d: %s is missing or has another format\n", dancer, p3d_face_file(dancer));
++        free(picture.data);
++    }
++}
 +
 +// The list of files of an archive and where their offsets count from. Nothing without one.
 +static Bytes archive_list(FILE *f, uint64_t *base) {
@@ -14860,6 +15161,7 @@ index 0000000..8b05d2b
 +        }
 +        if (ok) find_notes(&toc);
 +        if (ok) g_shaders = archive_file(f, &toc, base, "GFDPS4PRESET.GSC");
++        if (ok) make_faces(f, &toc, base);
 +    }
 +    free(toc.data);
 +    fclose(f);
@@ -15006,6 +15308,7 @@ index 0000000..8b05d2b
 +#define CHEERS 0x55ef         // the last line of the archive
 +
 +#define BADGE_MARK "badge:"
++#define FACES_MARK "faces:"
 +#define OWN_MARK "p4:"
 +
 +// Its other sounds (sound/bgm/p4d_bgm), numbered from 70000 as Persona 4 does for its player "EVENT".
@@ -15931,8 +16234,10 @@ index 0000000..8b05d2b
 +
 +// The file worker looks for a file in the game's binder. "p4:..." is a file whose name the game's own disc has too.
 +// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
++// "faces:..." is any sheet of the game's disc that is large enough: p3d_hook_file_read puts the faces in its place.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
 +    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
++    if (!strncmp((const char *)ctx->mem_base + *path, FACES_MARK, sizeof FACES_MARK - 1)) *path += sizeof FACES_MARK - 1;
 +    if (strncmp((const char *)ctx->mem_base + *path, OWN_MARK, sizeof OWN_MARK - 1)) return;
 +    *path += sizeof OWN_MARK - 1;
 +    *binder = g_own_binder;
@@ -15945,7 +16250,13 @@ index 0000000..8b05d2b
 +    enum { PATH = 0x8, SIZE = 0x88, DATA = 0x98 };
 +    const uint64_t request = ctx->r14, data = MEM_U64(request + DATA);
 +    const char *path = (const char *)ctx->mem_base + request + PATH;
-+    if (strncmp(path, BADGE_MARK, sizeof BADGE_MARK - 1) || !data) return;
++    if (!data) return;
++    if (!strncmp(path, FACES_MARK, sizeof FACES_MARK - 1)) {
++        if (g_faces.size <= MEM_U32(request + SIZE)) memcpy(ctx->mem_base + data, g_faces.data, g_faces.size);
++        else g_has_face = 0, fprintf(stderr, "[persona4] %s is too small for the faces\n", path);
++        return;
++    }
++    if (strncmp(path, BADGE_MARK, sizeof BADGE_MARK - 1)) return;
 +    if (!p3d_movie_badge(ctx->mem_base + data, MEM_U32(request + SIZE)))
 +        fprintf(stderr, "[persona4] %s has another format; shown as it is\n", path);
 +}
@@ -16270,13 +16581,15 @@ index 0000000..8b05d2b
 +#define PART_OF_4 0x4000u
 +#define TITLES_ARCHIVE "P4_COMMON"
 +#define TITLES "P4_MUSIC_TITLE"
-+static uint64_t g_titles;
++#define FACES "P4_FACES"
++static uint64_t g_titles, g_face_sheet;
 +
 +static uint64_t static_text(GuestContext *ctx, int which) {
 +    static uint64_t page;
 +    if (!page) {
 +        page = guest_block(ctx, 0x4000, "persona4 names");
 +        text(ctx, page, TITLES_ARCHIVE), text(ctx, page + 0x40, TITLES), text(ctx, page + 0x80, OWN_MARK "mainmenu/common.bin");
++        text(ctx, page + 0xc0, FACES), text(ctx, page + 0x100, FACES_MARK "mainmenu/commonP3.spr6");
 +    }
 +    return page + 0x40 * (uint64_t)which;
 +}
@@ -16323,6 +16636,8 @@ index 0000000..8b05d2b
 +    call(ctx, 0x203a40, list, 0xf8, static_text(ctx, 0), static_text(ctx, 2));
 +    ctx->r8 = 1, ctx->r9 = 0; // the second file in it
 +    call(ctx, 0x203b00, list, 0xf5, static_text(ctx, 1), static_text(ctx, 0));
++    ctx->r8 = 0;
++    if (g_has_face) call(ctx, 0x203a40, list, 0xf5, static_text(ctx, 3), static_text(ctx, 4));
 +}
 +
 +uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) {
@@ -16330,6 +16645,7 @@ index 0000000..8b05d2b
 +    static const uint8_t later[] = {60, 61, 62, 79, 66, 67, 68, 69, 70, 71};
 +    if (!p3d_persona4_song(song) || song == 31 || song == 32) return 0;
 +    if (!g_titles) g_titles = call(ctx, 0xd8a80, static_text(ctx, 1), 0, 0, 0);
++    if (!g_face_sheet && g_has_face) g_face_sheet = call(ctx, 0xd8a80, static_text(ctx, 3), 0, 0, 0);
 +    ctx->rdi = song;
 +    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[music_of(song) - 32]) : 0;
 +}
@@ -16337,9 +16653,14 @@ index 0000000..8b05d2b
 +void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part) {
 +    const uint32_t p = (uint32_t)*part;
 +    if (g_titles && p >= PART_OF_4 && p < PART_OF_4 + 80) *sheet = g_titles, *part = p - PART_OF_4;
-+    // The faces in the menus: group (title - 1), part (character - 1). There are none for title 0.
++    // The faces in the menus: group (title - 1), part (character - 1). Persona 4's have a sheet of
++    // their own (p3d_face_badge.h).
 +    enum { NO_FACES = 0xffff0000u, ANYONE = 0x20002 };
-+    if (g_ready && p >= NO_FACES && p < NO_FACES + DANCERS) *part = ANYONE;
++    if (g_ready && p >= NO_FACES && p < NO_FACES + DANCERS) {
++        const uint32_t place = p - NO_FACES;
++        if (g_face_sheet && g_has_face >> (place + 1) & 1) *sheet = g_face_sheet, *part = place;
++        else *part = ANYONE;
++    }
 +}
 +
 +// Before 0x777fa `call 0x205060`: the results draw the dancer's picture (r15 x r14) at (xmm0, xmm1). Positions are on
