@@ -47,7 +47,8 @@ void ps4_frame_rate_song_frame(void) {
 
 // Normal title input, without the development shortcut to CONFIG.
 int p3d_intro_route_title(void) { return 0; }
-int p3d_title_look(void) { return 3; }
+static int g_look = 3; // "p5" as the first argument: Persona 5's menus
+int p3d_title_look(void) { return g_look; }
 int p3d_progress_request(int action) { (void)action; return 0; }
 void p3d_persona4_screen(const char *name) { (void)name; }
 
@@ -3243,7 +3244,107 @@ static void play_checks(void) {
     advance_ms(1000);
 }
 
-int main(void) {
+// Persona 5's menus have the same lists at other places. One tap on each: the row under it is chosen and confirmed.
+static uint32_t p5_list_tap(uint64_t caller, int rows, int count, float x, float y) {
+    uint64_t moved;
+    uint32_t pad = 0;
+    advance_ms(400);
+    list_setup(caller, rows, count, 0);
+    frame(0, 0, &moved);
+    finger_tap(x, y);
+    for (int i = 0; i < 4; i++) pad |= frame(0, 0, &moved);
+    return pad;
+}
+static void p5_rows_tap(float x, float y, uint32_t *pad) { // the rows menu, until its cursor rests
+    advance_ms(400);
+    for (int i = 0; i < 12; i++) {
+        *pad |= pad_frame();
+        g_ctx.r12 = kWork;
+        g_ctx.rax = 0;
+        ps4_hook_p3d_ms_rows_up(&g_ctx);
+        if (g_ctx.rax & 0xff) {
+            wr16(kWork + 0xabc, rd16(kWork + 0xabc) - 1);
+        } else {
+            g_ctx.rax = 0;
+            ps4_hook_p3d_ms_rows_down(&g_ctx);
+            if (g_ctx.rax & 0xff) wr16(kWork + 0xabc, rd16(kWork + 0xabc) + 1);
+        }
+        if (!i) finger_tap(x, y);
+        advance_ms(16);
+    }
+}
+static void persona5_checks(void) {
+    static const struct {
+        const char *name;
+        uint64_t caller;
+        int rows, count;
+        float x, y;
+        int item;
+    } kTaps[] = {
+        {"tutorial list", 0x176579, 8, 13, 460.f, 300.f, 3},
+        {"social characters", 0x12135a, 8, 8, 200.f, 198.f, 2},
+        {"social events", 0x1203fe, 5, 5, 500.f, 210.f, 1},
+        {"collection menu", 0xde79b, 10, 3, 730.f, 248.f, 1},
+        {"score list", 0xdf506, 5, 100, 500.f, 240.f, 1},
+        {"costume menu above the gap", 0x102b0d, 10, 10, 200.f, 140.f, 2},
+        {"costume menu below the gap", 0x102b0d, 10, 10, 200.f, 293.f, 6},
+    };
+    char why[200], name[120];
+    ps4_game_mouse_reset_for_test();
+    g_config.effective.game_mouse = 1;
+    for (size_t i = 0; i < sizeof kTaps / sizeof *kTaps; i++) {
+        const uint32_t pad = p5_list_tap(kTaps[i].caller, kTaps[i].rows, kTaps[i].count, kTaps[i].x, kTaps[i].y);
+        snprintf(name, sizeof name, "Persona 5: %s: a tap chooses the row under it and confirms", kTaps[i].name);
+        snprintf(why, sizeof why, "pad 0x%x row=%u", pad, rd32(ROW));
+        check(name, pad == 0x80 && rd32(ROW) == (uint32_t)kTaps[i].item, why);
+    }
+    uint32_t pad = p5_list_tap(0x102b0d, 10, 10, 200.f, 262.f);
+    check("Persona 5: costume menu: a tap in the gap does nothing", pad == 0 && rd32(ROW) == 0, "");
+    pad = p5_list_tap(0x102994, 8, 22, 200.f, 171.f);
+    check("Persona 5: costume list: the first tap on a row only chooses it", pad == 0 && rd32(ROW) == 3, "");
+    pad = p5_list_tap(0x176579, 8, 13, 610.f, 60.f);
+    check("Persona 5: tutorial list: a tap on the tab 'Game Help' presses R1", pad == 0x200 && rd32(ROW) == 0, "");
+    pad = p5_list_tap(0xdf506, 5, 100, 870.f, 75.f);
+    check("Persona 5: score list: a tap on the right tabs presses Right", pad == 1 && rd32(ROW) == 0, "");
+
+    // The dancers before a song: NEXT and boxes 126 apart, also when the list is scrolled.
+    static const struct { int top, row; float x, y; } kRows[] = {{0, 2, 200.f, 302.f}, {0, 3, 220.f, 430.f}, {4, 6, 160.f, 335.f}, {4, 7, 200.f, 430.f}};
+    for (size_t i = 0; i < sizeof kRows / sizeof *kRows; i++) {
+        ps4_game_mouse_reset_for_test();
+        work_setup();
+        wr16(kWork + 0x20b8, 8);
+        wr16(kWork + 0xabc, kRows[i].top + 1);
+        wr16(kWork + 0xac0, kRows[i].top);
+        pad = 0;
+        p5_rows_tap(kRows[i].x, kRows[i].y, &pad);
+        snprintf(why, sizeof why, "case %zu: pad 0x%x row=%d", i, pad, rd16(kWork + 0xabc));
+        check("Persona 5: dancers: a tap goes to the box under it", pad == 0x80 && rd16(kWork + 0xabc) == kRows[i].row, why);
+    }
+    // The window with the partners hangs at the partner's box.
+    static const struct { int row; float x, y; } kPartner[] = {{2, 467.f, 221.f}, {3, 505.f, 354.f}};
+    for (size_t i = 0; i < sizeof kPartner / sizeof *kPartner; i++) {
+        ps4_game_mouse_reset_for_test();
+        work_setup();
+        wr16(kWork + 0x20e2, 6);
+        wr16(kWork + 0xabc, kPartner[i].row);
+        advance_ms(400);
+        chara_frame();
+        finger_tap(kPartner[i].x, kPartner[i].y);
+        pad = 0;
+        for (int k = 0; k < 8; k++) pad |= chara_frame();
+        snprintf(why, sizeof why, "row %d: pad 0x%x cursor=%d", kPartner[i].row, pad, CHARA_CUR);
+        check("Persona 5: partners: a tap chooses the name under it", pad == 0x80 && CHARA_CUR == 2, why);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "p5")) {
+        g_look = 5;
+        ps4_game_mouse_set_clock_for_test(fake_clock);
+        persona5_checks();
+        printf("SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
+        return g_fail ? 1 : 0;
+    }
     ps4_game_mouse_set_clock_for_test(fake_clock);
     map_checks();
     image_area_checks();

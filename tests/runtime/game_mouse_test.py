@@ -48,7 +48,7 @@ after, long press = the settings menu at 800 ms with drawn progress, sliding off
 hidden while paused and with the mouse off; two fingers held still outside songs open the menu after 1 s, moving
 fingers cancel, three fingers / one finger / two fingers holding notes in a song open nothing); fingers
 held while the image moves or resizes (no scratch, slide, drag or lost tap) and the pause button beside
-the fold of the book posture.
+the fold of the book posture. A second run has Persona 5's menus: a tap on their lists, tabs, dancers and partners.
 
 Usage: python3 tests/runtime/game_mouse_test.py [--build-dir DIR]
 """
@@ -85,12 +85,13 @@ def main():
                  str(RUNTIME / "games/p3d/p3d_dev_control.c"), "-lm"])
     if build.returncode != 0:
         sys.exit(f"fixture build failed:\n{build.stderr}")
-    result = run([str(fixture)])
-    sys.stdout.write(result.stdout)
-    sys.stdout.write(result.stderr)
-    if result.returncode != 0:
-        sys.exit("game mouse checks failed")
-    print("game mouse checks passed:", result.stdout.strip().splitlines()[-1])
+    for look in ([], ["p5"]):
+        result = run([str(fixture), *look])
+        sys.stdout.write(result.stdout)
+        sys.stdout.write(result.stderr)
+        if result.returncode != 0:
+            sys.exit("game mouse checks failed")
+        print("game mouse checks passed:", result.stdout.strip().splitlines()[-1])
 
 
 if __name__ == "__main__":

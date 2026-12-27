@@ -8,9 +8,18 @@
 
 #include "p3d_dev_control.h"
 #include "p3d_progress.h"
+#include "ps4_game_mouse.h"
 
 static uint64_t g_clock = 1000000;
 uint64_t ps4_game_mouse_now_us(void) { return g_clock; }
+static int g_fingers, g_taps;
+static float g_finger_x, g_finger_y;
+void ps4_game_mouse_host_touch(int phase, float x, float y, float w, float h) {
+    assert(w == 960 && h == 540);
+    if (phase == PS4_GAME_TOUCH_BEGAN) assert(!g_fingers), g_fingers++;
+    if (phase == PS4_GAME_TOUCH_ENDED) g_fingers--, g_taps++;
+    g_finger_x = x * w, g_finger_y = y * h;
+}
 
 enum { TITLE, MENU, LIST, DRESS, SETTINGS, MODES, START, LOADING, SONG, CONFIG,
        LINES, SKIP, ASK, HELP }; // the start of a new save: message, choice, "Begin the tutorial?", help
@@ -153,6 +162,13 @@ int main(int argc, char **argv) {
     command(path, "tap down 700");
     run(60);
     assert(g_presses > before + 1 && g_presses < before + 5);
+    // A finger's tap is one touch, given up again.
+    command(path, "touch 240 405");
+    run(30);
+    assert(!g_fingers && g_taps == 1 && g_finger_x > 239 && g_finger_x < 241 && g_finger_y > 404 && g_finger_y < 406);
+    command(path, "touch 240");
+    run(30);
+    assert(g_taps == 1);
     // A failure drops what follows.
     command(path, "wait song list 200");
     command(path, "press cross");

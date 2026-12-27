@@ -1126,7 +1126,7 @@
     },
     {
       "address": "0x1dd450",
-      "function": "p3d_hook_file_path",
+      "function": "p3d_hook_file_exists",
       "expect": "push rbp",
       "reason": "Persona 4: does a file exist (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
@@ -2000,6 +2000,12 @@
       "function": "p3d_hook_collection_place",
       "expect": "call 0xf7b70",
       "reason": "Persona 4: where its dancer ebx stands beside COLLECTION's list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xb74e6",
+      "function": "p3d_hook_face_shape",
+      "expect": "test r14, r14",
+      "reason": "Persona 4: a face without the shape a pose asks for (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }

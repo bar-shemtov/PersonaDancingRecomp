@@ -168,7 +168,7 @@ P5D draws the CONFIG rows and help through a second routine, so it needs two hoo
 | --- | --- |
 | Skip intro | Works |
 | CONFIG port rows and help | Rows draw correctly. Toggling them, their pages and OK were not tested |
-| Mouse | Title, main menu, SYSTEM submenu, CONFIG value controls, song list, partner and dancer entries respond to clicks. Result screen, pause menu, tutorial, custom, social and collection screens use P3D's positions and are not verified. Some lists have no site yet (callers `0x105c4d`, `0x105ad4`) |
+| Mouse | Title, main menu, SYSTEM submenu, CONFIG value controls, song list, partner and dancer entries respond to clicks. The places of the other lists were measured in Persona 5's menus of P3D; SOCIAL was tapped in P5D too ([open work](open-work.md#touch-in-persona-5s-menus)) |
 | 120 FPS in songs | The present clock switches to 120 Hz. The GPU is the limit (97% busy): 70 to 75 frames/s at 720p, 52 to 64 at 1080p. P3D reaches 114 to 116 on the same Mac |
 | Render size | Setting applies |
 

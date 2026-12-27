@@ -32,7 +32,8 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
 | Voices | The audience, the partner and the others on the stage talk by P4D's code, with P4D's voices. In the menus dancers answer when their song, they as a partner or a costume is chosen: `p3d_menu_voice` and `p3d_outfit_voice` pick the lines as P4D does |
 | Ending | The persona at the end of a song, with its music |
 | Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
-| Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read |
+| Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read, or a framed square in Persona 5's menus, which show no transparency. The background before the song is P4D's Midnight Stage, moved from the middle of its file to the corner |
+| Line of dancers | `line_place` lifts Nanako above the song's name on the "Let's dance" screen |
 | Faces | P4D has no round faces for the settings of a song. `p3d_face_badge.c` draws them at the start from the portraits on the user's disc, in the ink and white of P3D's. The sheet replaces `mainmenu/commonP3.spr6` as it is read: the game never loads that file itself. A file it does load must not be used, as both requests would get the faces |
 | Accessories | Glasses, masks, headphones, contact lenses and wigs come after P3D's own items in its lists, with P4D's names, help texts and rules for what goes together. `p3d_accessory_places.c` turns P4D's files of where a dancer wears them into the lists P3D reads |
 | Save | `persona4.bin` next to the game's own save: records, crowns, outfits, accessories, favorites and replays. The game's save has no room for them. A favorite is found by the place in the cast, 4 bytes each: `p3d_cast_place` gives a place that is in a block of the port |
