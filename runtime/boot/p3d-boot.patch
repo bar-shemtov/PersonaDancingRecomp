@@ -14980,10 +14980,10 @@ index 0000000..04a4c79
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
 new file mode 100644
-index 0000000..2a64016
+index 0000000..d741d19
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_title.c
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,360 @@
 +// Persona 3's or Persona 5's menus in either game (games/p3d/p3d_title.h).
 +//
 +// P3D and P5D are one program built twice. Both executables contain the menus of both games, and most shared
@@ -15109,7 +15109,9 @@ index 0000000..2a64016
 +}
 +
 +#define BACKGROUND_IDLE 2u // loaded, waiting for the title screen (0x14f0b0)
++#define ELIZABETH 111u
 +#define TWINS 210u
++#define PROTAGONIST_P3 101u
 +#define PROTAGONIST_P5 201u
 +
 +static int chosen_look(void) {
@@ -15268,9 +15270,11 @@ index 0000000..2a64016
 +        ctx->rsp = rsp;
 +        ctx->rdi = friend_of, ctx->rsi = step;
 +        orig_p3d_menu_next_dancer(ctx);
-+        // Only Persona 5's menu has the twins on stage together.
-+        if ((uint32_t)ctx->rax != TWINS || p3d_title_look() == 5) break;
-+        ctx->rax = PROTAGONIST_P5;
++        // Only Persona 5's menu has the twins on stage together, and only Persona 3's works with Elizabeth:
++        // the other one has no portrait 11 (0x5c8c40) and stops.
++        const int p5 = p3d_title_menu_look() == 5;
++        if ((uint32_t)ctx->rax != (p5 ? ELIZABETH : TWINS)) break;
++        ctx->rax = p5 ? PROTAGONIST_P3 : PROTAGONIST_P5;
 +    }
 +    p3d_title_as(before);
 +}
