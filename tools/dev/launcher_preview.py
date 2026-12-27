@@ -75,6 +75,12 @@ render("6-errors") {
 }
 render("7-settings-p3") { game($0, 0, .ready); game($0, 1, .ready); join($0); $0.panel = .settings(0) }
 render("8-settings-p5") { game($0, 0, .ready); game($0, 1, .ready); join($0); $0.games[1].menus = "p5"; $0.panel = .settings(1) }
+func addFour(_ model: LauncherModel) {
+    model.games[0].persona4 = "/Users/you/Games/CUSA12112"
+    model.games[0].persona4DLC = "/Users/you/Games/DLC 4"
+}
+render("10-ready-persona4") { game($0, 0, .ready); game($0, 1, .ready); join($0); addFour($0) }
+render("11-settings-persona4") { game($0, 0, .ready); game($0, 1, .ready); join($0); addFour($0); $0.panel = .settings(0) }
 render("9-tools") { game($0, 0, .unbuilt); $0.panel = .tools(0, "Apple's Command Line Tools are needed to compile the game.") }
 render("ready-increased-contrast", contrast: true) { game($0, 0, .ready); game($0, 1, .ready); join($0) }
 '''

@@ -582,7 +582,7 @@ private:
     int building_ = 0, playing_ = 0;
     fs::path gameLog_;
     double cancelSent_ = 0.0, buildStarted_ = 0.0;
-    std::string builtOtherGame_; // the other game of the build that runs
+    std::string builtOtherGame_, builtPersona4_; // of the build that runs
     std::function<void(const std::string&)> onChosen_;
     std::mutex chosenMutex_;
     std::optional<std::string> chosen_;
@@ -664,6 +664,8 @@ private:
         } else if (stamp["other_game"] != game.settings.otherGame) {
             // Its songs and events bring their own display, which is code of its executable.
             game.note = "The other game was added or changed; the game is built again.";
+        } else if (stamp["persona4"] != game.settings.persona4) {
+            game.note = "Persona 4 was added or removed; the game is built again.";
         } else if (const std::string source = SourceRevision(); !source.empty() && stamp["source"] != source) {
             game.note = "The project's source changed since the last build (" + stamp["source"] + " → " + source + ").";
         } else {
@@ -867,7 +869,8 @@ private:
         // Swap the new build in; a failed or cancelled build leaves the previous one in place.
         const long seconds = static_cast<long>(Now() - buildStarted_);
         std::string stamp = "{\n  \"game_folder\" : " + JsonQuote(game.folder) + ",\n  \"source\" : " +
-                            JsonQuote(SourceRevision()) + ",\n  \"other_game\" : " + JsonQuote(builtOtherGame_) + ",\n  \"seconds\" : " +
+                            JsonQuote(SourceRevision()) + ",\n  \"other_game\" : " + JsonQuote(builtOtherGame_) +
+                            ",\n  \"persona4\" : " + JsonQuote(builtPersona4_) + ",\n  \"seconds\" : " +
                             std::to_string(seconds) + ",\n  \"title_id\" : " + JsonQuote(game.id) + "\n}\n";
         WriteFileAtomic(staging / "stamp.json", stamp);
         fs::copy_file(base / "build.log", staging / "build.log", fs::copy_options::overwrite_existing, error);
@@ -899,6 +902,8 @@ private:
         std::vector<std::string> command = {Python(), "-u", "tools/linux_build.py", "--game", game.folder,
                                             "--output", staging.string(), "--jobs", std::to_string(jobs)};
         builtOtherGame_ = game.settings.otherGame;
+        builtPersona4_ = game.settings.persona4;
+        if (!builtPersona4_.empty()) command.insert(command.end(), {"--persona4", builtPersona4_});
         if (!builtOtherGame_.empty()) command.insert(command.end(), {"--other-game", builtOtherGame_});
         if (!child_->Start(command, repo.string(), ToolEnv(), "", &failure)) {
             child_.reset();
@@ -983,7 +988,8 @@ void NoticeView(Launcher& model, int i) {
 // What is in this game, as in its song list: short white lines on the plate.
 void Facts(const Game& game) {
     const bool joined = !game.settings.otherGame.empty();
-    std::string text = joined ? "Songs and dancers of both games" : "Songs of " + game.name;
+    const std::string all = joined ? "all three games" : game.name + " and 4";
+    std::string text = !game.settings.persona4.empty() ? "Songs and dancers of " + all : joined ? "Songs and dancers of both games" : "Songs of " + game.name;
     text += game.settings.dlc.empty() ? "\nNo DLC folder" : joined && !game.settings.otherDlc.empty() ? "\nDLC of both games" : "\nDLC added";
     text += game.settings.menus == "p3" ? "\nMenus of Persona 3" : game.settings.menus == "p5" ? "\nMenus of Persona 5" : "\nIts own menus";
     OnBackdrop(game.look, text);
@@ -1151,6 +1157,16 @@ void SettingsPanel(Launcher& model, int i, float width) {
     Line(width);
     folder("DLC", game.settings.dlc, "One folder for each add-on. Optional.", &SettingsChange::dlc);
     folder("Saves", game.settings.saves, "In the launcher's own folder", &SettingsChange::saves);
+    if (TakesPersona4(game.id)) {
+        Line(width);
+        folder("Persona 4", game.settings.persona4, "Dancing All Night (CUSA12112): adds its songs, dancers and outfits. Optional.",
+               &SettingsChange::persona4);
+        if (!game.settings.persona4.empty()) {
+            folder("Persona 4 DLC", game.settings.persona4Dlc, "One folder for each add-on. Optional.", &SettingsChange::persona4Dlc);
+            folder("Persona 4 in Japanese", game.settings.persona4Japanese, "A folder of the game with Japanese voices. Optional.",
+                   &SettingsChange::persona4Japanese);
+        }
+    }
     Line(width);
     const ImVec2 start = ImGui::GetCursorPos();
     ImGui::SetCursorPosY(start.y + 8.f);
@@ -1355,6 +1371,10 @@ int Preview(SDL_Renderer* renderer, SDL_Window* window, Launcher& model, const f
         }},
         {"7-settings-p3", [&] { set(0, State::Ready); set(1, State::Ready); join(); model.Open(PanelKind::Settings, 0); }},
         {"8-settings-p5", [&] { set(0, State::Ready); set(1, State::Ready); join(); model.games[1].settings.menus = "p5"; model.Open(PanelKind::Settings, 1); }},
+        {"11-settings-persona4", [&] {
+            set(0, State::Ready); set(1, State::Ready); join(); model.Open(PanelKind::Settings, 0);
+            model.games[0].settings.persona4 = games + "CUSA12112"; model.games[0].settings.persona4Dlc = games + "DLC 4";
+        }},
         {"9-tools", [&] {
             set(0, State::Unbuilt); model.Open(PanelKind::Tools, 0);
             model.toolsMessage = "Building the game needs these tools, found missing by tools/linux_preflight.py:\n\n  MISSING Go: go not found\ntranslator stage: not ready, missing: Go\n\nInstall them with your distribution's package manager (see docs/dev/linux-port.md), then choose Check Again.";

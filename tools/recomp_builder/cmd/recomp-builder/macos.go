@@ -212,7 +212,8 @@ func buildMacOS(ctx context.Context, gameDir, resources, support, appVersion str
 		return failWith(err, "check", "")
 	}
 	other := otherGame(game, resources, support)
-	key, err := rebuildKey(game, other, tc, appVersion)
+	four := persona4(game, support)
+	key, err := rebuildKey(game, other, four, tc, appVersion)
 	if err != nil {
 		return failWith(err, "check", "")
 	}
@@ -270,10 +271,17 @@ func buildMacOS(ctx context.Context, gameDir, resources, support, appVersion str
 		arguments = append(arguments, "-graft", filepath.Join(game.Profile.dir, game.Profile.Grafts[other.TitleID]),
 			"-graft-elf", otherELF, "-graft-hooks", filepath.Join(other.Profile.dir, other.Profile.Hooks))
 	}
+	if four != nil {
+		fourELF := filepath.Join(staging, "persona4.elf")
+		if err := os.WriteFile(fourELF, four.ELF, 0o644); err != nil {
+			return failed(err)
+		}
+		arguments = append(arguments, "-graft", filepath.Join(game.Profile.dir, game.Profile.Grafts[persona4Title]), "-graft-elf", fourELF)
+	}
 	if err := runLogged(ctx, tc.dir, env, log, filepath.Join(tc.dir, "bin/ps4-recomp"), arguments...); err != nil {
 		return failed(err)
 	}
-	for _, name := range []string{"eboot.elf", "other.elf"} {
+	for _, name := range []string{"eboot.elf", "other.elf", "persona4.elf"} {
 		_ = os.Remove(filepath.Join(staging, name))
 	}
 

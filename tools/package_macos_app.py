@@ -366,6 +366,10 @@ def main() -> int:
             if other is not game_profile:
                 grafts[other.title_id] = f"graft-{other.key}.json"
                 copy(game_profiles.graft(other, game_profile), profile_dir / grafts[other.title_id])
+        four = game_profiles.PERSONA4
+        if game_profiles.graft(four, game_profile).is_file():  # its songs, so far in P3D only
+            grafts[four.title_id] = f"graft-{four.key}.json"
+            copy(game_profiles.graft(four, game_profile), profile_dir / grafts[four.title_id])
         profile = dict(PROFILES[game_profile.key], grafts=grafts, title_id=game_profile.title_id, hooks="hooks.json", optimization="2",
                        prepared_elf_sha256=hooks["executable_sha256"],
                        supported_note=f"This app supports {game_profile.title_id} version 01.00 (prepared executable "

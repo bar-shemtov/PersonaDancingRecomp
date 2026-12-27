@@ -320,7 +320,62 @@ func otherGame(game *GameInfo, resources, support string) *GameInfo {
 	return other
 }
 
-func rebuildKey(game, other *GameInfo, tc *Toolchain, appVersion string) (map[string]any, error) {
+// persona4 is the prepared executable of Persona 4: Dancing All Night, whose own display functions this build gets for
+// its songs: the one chosen in the title's config.toml. nil without one, and when it cannot be used: its songs are then
+// not added.
+func persona4(game *GameInfo, support string) *ps4.Image {
+	data, err := os.ReadFile(filepath.Join(titleDir(support, game.TitleID), "config.toml"))
+	if err != nil {
+		return nil
+	}
+	folder := getTOMLString(string(data), "persona4", "folder")
+	if folder == "" {
+		return nil
+	}
+	image, err := checkPersona4(folder, game.Profile)
+	if err != nil {
+		return nil
+	}
+	return image
+}
+
+// checkPersona4 accepts an extracted folder of the version whose functions the profile can copy: unlike the other
+// game's, its songs need them.
+func checkPersona4(dir string, profile *Profile) (*ps4.Image, error) {
+	info, err := readGameFolder(dir)
+	if err != nil {
+		return nil, err
+	}
+	if info.TitleID != persona4Title {
+		return nil, &userError{"unsupported-title", fmt.Sprintf("This is %s (%s), not Persona 4: Dancing All Night (%s).",
+			info.Title, info.TitleID, persona4Title)}
+	}
+	if profile.Grafts[persona4Title] == "" {
+		return nil, &userError{"unsupported-title", "Persona 4's songs cannot be added to " + profile.Name + " yet."}
+	}
+	data, err := os.ReadFile(filepath.Join(profile.dir, profile.Grafts[persona4Title]))
+	var graft struct {
+		From string `json:"from_executable_sha256"`
+	}
+	if err != nil || json.Unmarshal(data, &graft) != nil || graft.From == "" {
+		return nil, &userError{"broken-app", "The app's profile of Persona 4 is unreadable; reinstall the app."}
+	}
+	eboot, err := os.ReadFile(filepath.Join(dir, "eboot.bin"))
+	if err != nil {
+		return nil, &userError{"not-game", "eboot.bin cannot be read: " + err.Error()}
+	}
+	image, err := ps4.PlaintextImage(eboot)
+	if err != nil {
+		return nil, &userError{"encrypted", "eboot.bin of Persona 4 is encrypted or not a PS4 executable (" + err.Error() + ")."}
+	}
+	if image.SHA256() != graft.From {
+		return nil, &userError{"unsupported-version", fmt.Sprintf(
+			"This copy of Persona 4 (version %s) has a different executable than the one this app supports (version 01.00).", info.AppVer)}
+	}
+	return image, nil
+}
+
+func rebuildKey(game, other *GameInfo, four *ps4.Image, tc *Toolchain, appVersion string) (map[string]any, error) {
 	hashes, err := inputHashes(game.Dir)
 	if err != nil {
 		return nil, err
@@ -329,9 +384,13 @@ func rebuildKey(game, other *GameInfo, tc *Toolchain, appVersion string) (map[st
 	if other != nil {
 		display = other.Image.SHA256()
 	}
+	fourth := ""
+	if four != nil {
+		fourth = four.SHA256()
+	}
 	return map[string]any{"app_version": appVersion, "builder_version": Version, "toolchain_id": tc.ID,
 		"profile": game.TitleID, "prepared_elf_sha256": game.Profile.ELFSHA256,
-		"optimization": game.Profile.Optimization, "inputs": hashes, "other_game": display}, nil
+		"optimization": game.Profile.Optimization, "inputs": hashes, "other_game": display, "persona4": fourth}, nil
 }
 
 func titleDir(support, titleID string) string { return filepath.Join(support, titleID) }
@@ -361,7 +420,7 @@ func status(gameDir, resources, support, appVersion string) int {
 	if err != nil {
 		return failWith(err, "check", "")
 	}
-	key, err := rebuildKey(game, otherGame(game, resources, support), tc, appVersion)
+	key, err := rebuildKey(game, otherGame(game, resources, support), persona4(game, support), tc, appVersion)
 	if err != nil {
 		return failWith(err, "check", "")
 	}
@@ -403,22 +462,40 @@ func staleReason(old, now map[string]any) string {
 	if fmt.Sprint(old["other_game"]) != fmt.Sprint(now["other_game"]) {
 		return "The other game was added or changed; the game is built again."
 	}
+	if fmt.Sprint(old["persona4"]) != fmt.Sprint(now["persona4"]) {
+		return "Persona 4 was added or removed; the game is built again."
+	}
 	return "The game files changed; the game is built again."
 }
 
 // folders are the choices of set-folders; an empty one leaves its key as it is. clear names the ones to empty.
-type folders struct{ dlc, saves, otherGame, otherDLC, menus, clear string }
+type folders struct {
+	dlc, saves, otherGame, otherDLC, menus, clear string
+	persona4, persona4DLC, persona4Japanese       string
+}
+
+const persona4Title = "CUSA12112"
 
 // folderKeys are the folders' names in events and --clear, with their section and key in config.toml.
 var folderKeys = map[string][2]string{"dlc": {"dlc", "folder"}, "saves": {"saves", "folder"},
-	"other-game": {"otherGame", "folder"}, "other-dlc": {"otherGame", "dlcFolder"}}
+	"other-game": {"otherGame", "folder"}, "other-dlc": {"otherGame", "dlcFolder"},
+	"persona4": {"persona4", "folder"}, "persona4-dlc": {"persona4", "dlcFolder"}, "persona4-japanese": {"persona4", "japaneseFolder"}}
 
 // setFolders writes the folders into the title's config.toml, the keys the in-game menu and the
-// game read: [dlc] folder, [saves] folder, [otherGame] folder and [otherGame] dlcFolder.
+// game read (folderKeys).
 func setFolders(gameDir, resources, support string, chosen folders) int {
 	game, err := checkGame(gameDir, resources)
 	if err == nil && chosen.otherGame != "" {
 		err = checkOtherGame(chosen.otherGame, game.TitleID, resources)
+	}
+	if err == nil && chosen.persona4 != "" {
+		_, err = checkPersona4(chosen.persona4, game.Profile)
+	}
+	if err == nil && chosen.persona4Japanese != "" { // only its sounds are used, whatever its executable is
+		var info *GameInfo
+		if info, err = readGameFolder(chosen.persona4Japanese); err == nil && info.TitleID != persona4Title {
+			err = &userError{"unsupported-title", "This is " + info.Title + ", not Persona 4: Dancing All Night."}
+		}
 	}
 	if err == nil && chosen.menus != "" && chosen.menus != "auto" && chosen.menus != "p3" && chosen.menus != "p5" {
 		err = &userError{"settings", "Unknown menu style " + chosen.menus + "."}
@@ -429,7 +506,7 @@ func setFolders(gameDir, resources, support string, chosen folders) int {
 			err = &userError{"settings", "Unknown folder " + name + "."}
 		}
 	}
-	for _, dir := range []string{chosen.dlc, chosen.otherDLC} {
+	for _, dir := range []string{chosen.dlc, chosen.otherDLC, chosen.persona4DLC} {
 		if err == nil && dir != "" {
 			err = checkDLC(dir)
 		}
@@ -447,7 +524,8 @@ func setFolders(gameDir, resources, support string, chosen folders) int {
 	}
 	for _, item := range [][3]string{{"dlc", "folder", chosen.dlc}, {"saves", "folder", chosen.saves},
 		{"otherGame", "folder", chosen.otherGame}, {"otherGame", "dlcFolder", chosen.otherDLC},
-		{"display", "menuLook", chosen.menus}} {
+		{"persona4", "folder", chosen.persona4}, {"persona4", "dlcFolder", chosen.persona4DLC},
+		{"persona4", "japaneseFolder", chosen.persona4Japanese}, {"display", "menuLook", chosen.menus}} {
 		if item[2] != "" {
 			text = setTOMLString(text, item[0], item[1], item[2])
 		}

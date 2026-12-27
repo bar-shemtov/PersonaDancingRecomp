@@ -35,9 +35,9 @@ def main():
     jobs = [([*cxx, "-w", "-c", str(imgui / f"{name}.cpp")], work / f"{Path(name).name}.o")
             for name in ("imgui", "imgui_draw", "imgui_tables", "imgui_widgets", "backends/imgui_impl_sdl3",
                          "backends/imgui_impl_sdlrenderer3")]
+    jobs = [(command, target) for command, target in jobs if not target.exists()]
     jobs += [(["clang", "-O1", "-c", str(work / "config" / f"{name}.c")], work / f"{name}.o")
              for name in ("ps4_config", "ps4_input_map")]
-    jobs = [(command, target) for command, target in jobs if not target.exists()]
     test = ROOT / "tests/linux/launcher_folders_test.cpp"
     jobs += [([*cxx, "-Wall", "-Wextra", "-c", str(launcher / "launcher.cpp")], work / "launcher.o"),
              ([*cxx, "-Wall", "-Wextra", f"-I{launcher}", "-c", str(test)], work / "test.o")]

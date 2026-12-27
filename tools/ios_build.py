@@ -352,6 +352,7 @@ def main() -> int:
                         help="your extracted, decrypted game folder (eboot.bin and sce_sys/param.sfo), as for "
                              "full_boot_build.py --game; default: the intake layout under local/p3d/intake-1")
     parser.add_argument("--other-game", type=Path, help="folder of the other game, as for full_boot_build.py")
+    parser.add_argument("--persona4", type=Path, help="folder of Persona 4: Dancing All Night, as for full_boot_build.py")
     parser.add_argument("--pipelines", type=Path, metavar="FILE",
                         help="pipelines.bin of the same game from this Mac (docs/dev/pipeline-cache.md): the "
                              "iPhone then builds its shaders while the game starts, from the first song on")
@@ -384,6 +385,8 @@ def main() -> int:
             elf, prepared = full.prepare_game(game_dir, output / "input", args.hooks)
             hooks = Path(prepared["hooks"])
         other = full.prepare_other_game(args.other_game, output / "input/other", hooks) if args.other_game else None
+        if args.persona4:
+            other = [*(other or []), *full.prepare_persona4(args.persona4, output / "input/persona4", hooks)]
         command = full.translate(source, args.opt, hooks, environment, elf, game_dir, other)
         neutral_app_root(source / "main.c", game_dir)
         stage = "translate"
