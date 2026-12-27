@@ -1148,7 +1148,7 @@
       "address": "0xc9980",
       "function": "p3d_equip_table",
       "expect": "push rbp",
-      "reason": "Persona 4: accessory places of dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: where dancer edi wears accessories (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1637,7 +1637,7 @@
       "address": "0xc2cc0",
       "function": "p3d_saved_accessory",
       "expect": "push rbp",
-      "reason": "Persona 4: its dancers wear no accessories of the other casts (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: the accessories saved for its dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1658,14 +1658,14 @@
       "address": "0xc2ff0",
       "function": "p3d_save_accessories",
       "expect": "push rbp",
-      "reason": "Persona 4: the same for saving them (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: saves them (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
       "address": "0xc34a0",
       "function": "p3d_save_hair",
       "expect": "push rbp",
-      "reason": "Persona 4: the same for hair (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: its dancers have no hair to choose (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1747,9 +1747,9 @@
     {
       "kind": "replace",
       "address": "0xc7520",
-      "function": "p3d_item_picture",
+      "function": "p3d_item_help",
       "expect": "push rbp",
-      "reason": "Persona 4: the picture of its outfit in the menus (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: the help text of its items (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1848,6 +1848,70 @@
       "function": "p3d_hook_file_read",
       "expect": "mov dword ptr [r14+0x4], 0x12",
       "reason": "Persona 4: a file was read; makes the round pictures of its songs with a movie (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc8160",
+      "function": "p3d_seen_kind",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same once it was seen (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc91b0",
+      "function": "p3d_face_number",
+      "expect": "push rbp",
+      "reason": "Persona 4: the number of the face of its dancer edi in the file names (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xcd040",
+      "function": "p3d_wig_path",
+      "expect": "push rbp",
+      "reason": "Persona 4: the file of a wig (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xd09a0",
+      "function": "p3d_costume_addon",
+      "expect": "mov eax, edi",
+      "reason": "Persona 4: the add-on that holds costume esi of character edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xd77ed",
+      "function": "p3d_hook_accessory_path",
+      "expect": "call 0xcc720",
+      "reason": "Persona 4: the file of an accessory (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xd7839",
+      "function": "p3d_hook_accessory_name",
+      "expect": "call 0x4080a0",
+      "reason": "Persona 4: the name to share it by (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xd6f5a",
+      "function": "p3d_hook_accessory_place",
+      "expect": "call 0xd7ba0",
+      "reason": "Persona 4: where the first accessory sits (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xd6f93",
+      "function": "p3d_hook_accessory_place",
+      "expect": "call 0xd7ba0",
+      "reason": "Persona 4: where the second sits (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xd399e",
+      "function": "p3d_hook_wig_title",
+      "expect": "test ax, ax",
+      "reason": "Persona 4: its dancers can wear wigs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0xd39b7",
+      "function": "p3d_hook_wig_hair",
+      "expect": "test ecx, ecx",
+      "reason": "Persona 4: which hair the wig is for (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }

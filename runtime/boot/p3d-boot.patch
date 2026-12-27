@@ -11889,6 +11889,117 @@ index c04ba6e..218581b 100644
  
  // AES-NI and PCLMULQDQ helpers
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
+diff --git a/pkg/runtime/games/p3d/p3d_accessory_places.c b/pkg/runtime/games/p3d/p3d_accessory_places.c
+new file mode 100644
+index 0000000..8855559
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_accessory_places.c
+@@ -0,0 +1,80 @@
++// Persona 4's accessories in Persona 3's terms (p3d_accessory_places.h).
++#include "p3d_accessory_places.h"
++
++#include <stdio.h>
++#include <string.h>
++
++enum { COSTUMES_MOST = 64, ENTRY = 0x50, NAME = 0x10, HASH = 0x10, HEAD = 0x10, WEAPON = 90 };
++
++static uint32_t get32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
++static void put32(uint8_t *to, uint32_t v) {
++    for (int i = 0; i < 4; i++) to[i] = (uint8_t)(v >> 8 * i);
++}
++
++size_t p3d_accessory_places(const uint8_t *file, size_t size, unsigned dancer, uint8_t *out, uint64_t own[2]) {
++    own[0] = own[1] = 0;
++    if (size < HEAD || get32(file) != 0x4b505145) return 0; // "EQPK"
++    const uint32_t costumes = get32(file + 8);
++    if (costumes > COSTUMES_MOST || HEAD + 4 * (size_t)costumes > size) return 0;
++    uint32_t lists = 0;
++    for (uint32_t c = 0; c < costumes; c++) lists += get32(file + HEAD + 4 * c) != 0;
++    size_t end = HEAD + 8 * (size_t)lists, list = HEAD;
++    for (uint32_t c = 0; c < costumes; c++) {
++        size_t at = HEAD + 4 * (size_t)c;
++        const uint32_t offset = get32(file + at);
++        if (!offset) continue;
++        at += offset;
++        if (at + HEAD > size || get32(file + at) != 0x50495145) return 0; // "EQIP"
++        const uint32_t count = get32(file + at + 8);
++        if (get32(file + at + 12) != ENTRY || count > (size - at - HEAD) / ENTRY) return 0;
++        const size_t start = end;
++        uint32_t kept = 0;
++        // Persona 4 looks for the dancer's own first.
++        for (int others = 0; others < 2; others++) {
++            for (uint32_t i = 0; i < count; i++) {
++                const uint8_t *entry = file + at + HEAD + ENTRY * (size_t)i;
++                char name[NAME + 1] = "";
++                unsigned whose, number;
++                memcpy(name, entry, NAME);
++                if (sscanf(name, "acc%3u_%2u", &whose, &number) != 2 || number >= WEAPON || whose != (others ? 0 : dancer)) continue;
++                if (!others) own[number / 64] |= 1ULL << number % 64;
++                if (out) {
++                    memcpy(out + end, entry, ENTRY);
++                    memset(out + end, 0, NAME);
++                    const int length = snprintf((char *)out + end, NAME, "acc%03u_%02u", dancer % 1000, number);
++                    uint32_t hash = 0;
++                    for (int l = 0; l < length; l++) hash = hash * 0x89 + out[end + l];
++                    put32(out + end + HASH, hash);
++                }
++                end += ENTRY, kept++;
++            }
++        }
++        if (out) put32(out + list, c | kept << 16), put32(out + list + 4, (uint32_t)(start - list));
++        list += 8;
++    }
++    if (out) put32(out, 0x424641), put32(out + 4, 1), put32(out + 8, (uint32_t)end), put32(out + 12, lists); // "AFB"
++    return end;
++}
++
++int p3d_accessory_fits(unsigned costume, uint32_t costume_dancers, unsigned row, unsigned kind) {
++    if (!row) return 1;
++    if (kind < P3D_GLASSES || kind > P3D_OWL_MASK) return 0;
++    if ((costume == 93 && row == 63) || (costume == 202 && row == 250)) return 0; // two its program names
++    if (kind == P3D_OWL_MASK && costume >= 158 && costume < 166) return 0;        // eight costumes in a row
++    return !(costume_dancers >> (19 + kind) & 1);
++}
++
++int p3d_accessories_fit(unsigned kind, uint32_t dancers, unsigned kind2, uint32_t dancers2) {
++    enum { MIKU = 1 << 14 };
++    if (!kind || !kind2) return 1;
++    if (kind == kind2) return 0;
++    if (kind > kind2) {
++        const unsigned k = kind;
++        kind = kind2, kind2 = k;
++        dancers = dancers2;
++    }
++    if (kind2 == P3D_OWL_MASK) return kind == P3D_HEADPHONES;
++    // Both rows are of the same dancer. Her wigs alone go with a mask.
++    if (kind == P3D_MASK || kind2 == P3D_MASK) return kind2 == P3D_WIG && dancers & MIKU;
++    return 1;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_accessory_places.h b/pkg/runtime/games/p3d/p3d_accessory_places.h
+new file mode 100644
+index 0000000..a53db17
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_accessory_places.h
+@@ -0,0 +1,19 @@
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++// Where Persona 4's dancers wear their accessories, and which go together.
++
++// Persona 4 has a file for each dancer, dance/table/equip/pc%03d_equip.pbin: for each costume a list of accessories by name
++// ("acc004_01" the dancer's own, "acc000_05" one for all), each with the bone and the place. Persona 3 has the same entries
++// in lists found another way (0xc9980) and knows only names with the dancer's number. Writes such lists to `out`, unless it
++// is NULL, and returns their size; 0: the file is damaged. `own` gets a bit for each accessory that is the dancer's own.
++// The weapons (number 90) are left out: the game shows them without a list.
++size_t p3d_accessory_places(const uint8_t *file, size_t size, unsigned dancer, uint8_t *out, uint64_t own[2]);
++
++// The kinds of Persona 4's table of accessories.
++enum { P3D_GLASSES = 1, P3D_MASK, P3D_HEADPHONES, P3D_CONTACTS, P3D_WIG, P3D_OWL_MASK };
++// Can a costume, by its row in the table and its field of dancers, be worn with an accessory? Row 0 is none.
++int p3d_accessory_fits(unsigned costume, uint32_t costume_dancers, unsigned row, unsigned kind);
++// Can both be worn at once? In any order.
++int p3d_accessories_fit(unsigned kind, uint32_t dancers, unsigned kind2, uint32_t dancers2);
 diff --git a/pkg/runtime/games/p3d/p3d_bc7.c b/pkg/runtime/games/p3d/p3d_bc7.c
 new file mode 100644
 index 0000000..66d0e9f
@@ -14781,10 +14892,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..670d1bd
+index 0000000..504b302
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2000 @@
+@@ -0,0 +1,2356 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14796,6 +14907,7 @@ index 0000000..670d1bd
 +//   group 0: the game numbers all songs through, so that would shift the others.
 +// - The per-song tables (stage, events, screen effects) of title 0 are read from P4D's archives.
 +// - P4D names its players' files a little differently; the paths are changed when a file is opened.
++#include "p3d_accessory_places.h"
 +#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
 +#include "p3d_persona4.h"
@@ -14822,6 +14934,8 @@ index 0000000..670d1bd
 +
 +static void prepare_save(GuestContext *ctx);
 +static void add_items(GuestContext *ctx);
++enum { FIRST, SECOND, LENSES, WIG, SLOTS }; // what a dancer wears besides the costume: rows of g_accessories
++static void accessories_worn(uint32_t song, uint32_t dancer, uint32_t outfit, uint16_t rows[SLOTS]);
 +void orig_p3d_stage_index(GuestContext *ctx);
 +void orig_p3d_stage_song(GuestContext *ctx);
 +void orig_p3d_stage_format(GuestContext *ctx);
@@ -14846,6 +14960,10 @@ index 0000000..670d1bd
 +void orig_p3d_save_lenses(GuestContext *ctx);
 +void orig_p3d_save_wig(GuestContext *ctx);
 +void orig_p3d_new_kind(GuestContext *ctx);
++void orig_p3d_seen_kind(GuestContext *ctx);
++void orig_p3d_face_number(GuestContext *ctx);
++void orig_p3d_wig_path(GuestContext *ctx);
++void orig_p3d_costume_addon(GuestContext *ctx);
 +void orig_p3d_default_costume(GuestContext *ctx);
 +void orig_p3d_item_fits(GuestContext *ctx);
 +void orig_p3d_item_owned(GuestContext *ctx);
@@ -14855,7 +14973,7 @@ index 0000000..670d1bd
 +void orig_p3d_item_number(GuestContext *ctx);
 +void orig_p3d_outfit_parts(GuestContext *ctx);
 +void orig_p3d_item_goes(GuestContext *ctx);
-+void orig_p3d_item_picture(GuestContext *ctx);
++void orig_p3d_item_help(GuestContext *ctx);
 +void orig_p3d_song_partner_at(GuestContext *ctx);
 +void orig_p3d_item_banned(GuestContext *ctx);
 +void orig_p3d_ban_item(GuestContext *ctx);
@@ -15129,6 +15247,85 @@ index 0000000..670d1bd
 +    }
 +}
 +
++// Of each dancer: where the accessories are worn, as lists of the game in guest memory (p3d_accessory_places.h), which of them
++// are the dancer's own, and the costumes with colors of their own for wigs.
++#define COSTUMES 36u
++#define COSTUME_INFO "costume_info_table.bin"
++static uint64_t g_places[DANCERS + 1], g_own_accessory[DANCERS + 1][2], g_wig_costumes[DANCERS + 1];
++static uint8_t g_faces_of[DANCERS + 1][COSTUMES]; // the number of the face in the names of its files
++
++static void read_accessories(GuestContext *ctx, FILE *f, const Bytes *toc, uint64_t base) {
++    for (unsigned dancer = 1; dancer <= P3D_FACES; dancer++) {
++        char name[64];
++        snprintf(name, sizeof name, "dance/table/equip/pc%03u_equip.pbin", dancer);
++        const Bytes file = archive_file(f, toc, base, name);
++        const size_t size = file.data ? p3d_accessory_places(file.data, file.size, dancer, NULL, g_own_accessory[dancer]) : 0;
++        if (size) {
++            g_places[dancer] = guest_block(ctx, size, "persona4 accessories");
++            p3d_accessory_places(file.data, file.size, dancer, ctx->mem_base + g_places[dancer], g_own_accessory[dancer]);
++        } else {
++            fprintf(stderr, "[persona4] %s is missing or damaged; its dancer wears no accessories\n", name);
++        }
++        free(file.data);
++    }
++    for (uint32_t i = 0; i < be32(toc->data + 28); i++) {
++        const char *name = "";
++        unsigned dancer, costume;
++        if (utf_cell(toc, i, "FileName", NULL, &name) && sscanf(name, "pc%3u_%2u_exhair01.dds", &dancer, &costume) == 2 &&
++            dancer <= DANCERS && costume < 64 && strlen(name) == strlen("pc001_00_exhair01.dds"))
++            g_wig_costumes[dancer] |= 1ULL << costume;
++    }
++    // One table: its name, a size, 0x10 bytes and 8 for each costume: u8 face, u8, u8 dancer, u8 costume.
++    const Bytes info = archive_file(f, toc, base, "dance/table/costume_info_table.arc");
++    enum { TABLE = 4 + 36 + 0x10 };
++    if (info.data && info.size > TABLE && !strncmp((const char *)info.data + 4, COSTUME_INFO, 32))
++        for (size_t at = TABLE; at + 8 <= info.size; at += 8)
++            if (info.data[at + 2] <= DANCERS && info.data[at + 3] < COSTUMES)
++                g_faces_of[info.data[at + 2]][info.data[at + 3]] = info.data[at];
++    free(info.data);
++}
++
++#define OUTFITS 211u
++#define ACCESSORIES 379u
++
++// The help texts of the items: data/msg.bin holds files of {name[32], u32 size}, each with a list of messages by the
++// number of the item. Rows that Persona 4 does not use have their own name for a text.
++static uint64_t g_help; // the file in the guest's memory
++static uint32_t g_outfit_help[OUTFITS], g_accessory_help[ACCESSORIES]; // where in it, 0: none
++
++static void find_help(const Bytes *all, size_t file, size_t size, const char *unused, uint32_t *help, uint32_t rows) {
++    enum { LIST = 0x20, NAME = 24, TEXT = NAME + 4, CODES = 6 }; // codes of the font before the words
++    const uint8_t *m = all->data + file;
++    if (size < LIST) return;
++    const uint32_t count = le32(m + 0x18);
++    for (uint32_t i = 1; i < rows && i < count && LIST + 8 * ((size_t)i + 1) <= size; i++) {
++        const uint64_t at = LIST + (uint64_t)le32(m + LIST + 8 * i + 4);
++        if (le32(m + LIST + 8 * i) || at + TEXT + 4 > size) continue; // a choice, no text
++        const uint64_t text = LIST + (uint64_t)le32(m + at + TEXT), words = text + CODES;
++        if (words >= size || !memchr(m + words, 0, size - words)) continue;
++        if (strncmp((const char *)m + words, unused, strlen(unused))) help[i] = (uint32_t)(file + text);
++    }
++}
++
++static void read_help(GuestContext *ctx, FILE *f, const Bytes *toc, uint64_t base) {
++    enum { NAME = 32, HEAD = NAME + 4 };
++    const Bytes all = archive_file(f, toc, base, "data/msg.bin");
++    size_t at = 4;
++    for (uint32_t n = all.data && all.size >= 4 ? le32(all.data) : 0; n && at + HEAD <= all.size; n--) {
++        const char *name = (const char *)all.data + at;
++        const size_t size = le32(all.data + at + NAME), file = at + HEAD;
++        if (size > all.size - file) break;
++        if (!strncmp(name, "msg_item_dress.bmd", NAME)) find_help(&all, file, size, "itdrs_", g_outfit_help, OUTFITS);
++        if (!strncmp(name, "msg_item_accessory.bmd", NAME)) find_help(&all, file, size, "itacc_", g_accessory_help, ACCESSORIES);
++        at = file + size;
++    }
++    if (all.data) {
++        g_help = guest_block(ctx, all.size, "persona4 help");
++        memcpy(ctx->mem_base + g_help, all.data, all.size);
++    }
++    free(all.data);
++}
++
 +// The list of files of an archive and where their offsets count from. Nothing without one.
 +static Bytes archive_list(FILE *f, uint64_t *base) {
 +    Bytes head = utf_table(f, 0), toc = {0};
@@ -15162,6 +15359,7 @@ index 0000000..670d1bd
 +        if (ok) find_notes(&toc);
 +        if (ok) g_shaders = archive_file(f, &toc, base, "GFDPS4PRESET.GSC");
 +        if (ok) make_faces(f, &toc, base);
++        if (ok) read_accessories(ctx, f, &toc, base), read_help(ctx, f, &toc, base);
 +    }
 +    free(toc.data);
 +    fclose(f);
@@ -15223,7 +15421,6 @@ index 0000000..670d1bd
 +#define EBOOT_OUTFITS 0x530940u // in eboot.bin 01.00
 +#define EBOOT_OUTFIT_NAMES 0x5125e0u
 +#define EBOOT_TEXT_BIAS (0x5e60u - 0x4000u) // of a string's address to its place, as eboot_table adds the rest
-+#define OUTFITS 211u
 +#define OUTFIT_SIZE 24u
 +#define OUTFIT_NAME 0x20u
 +
@@ -15279,6 +15476,36 @@ index 0000000..670d1bd
 +    free(t.data);
 +    free(names.data);
 +    return g_outfit[1] != 0;
++}
++
++// Its accessories are in the same form: u8 2, u8 kind (P3D_GLASSES...), u16 number in the file's name. Each has a row for
++// every dancer, whose name can differ. One of its bits of dancers and an add-on make it Hatsune Miku's.
++#define EBOOT_ACCESSORIES 0x531d10u // in eboot.bin 01.00
++#define EBOOT_ACCESSORY_NAMES 0x512c80u
++typedef struct { uint8_t kind, number, offered; uint32_t dancers; char name[OUTFIT_NAME]; } Accessory;
++static Accessory g_accessories[ACCESSORIES]; // 0 is none
++
++static void load_accessories(const char *path) {
++    FILE *f = fopen(path, "rb");
++    if (!f) return;
++    const Bytes t = eboot_table(f, EBOOT_ACCESSORIES, ACCESSORIES * OUTFIT_SIZE);
++    const Bytes names = eboot_table(f, EBOOT_ACCESSORY_NAMES, ACCESSORIES * 8);
++    int8_t packs[64] = {0}; // 1: there, -1: not
++    for (uint32_t i = 1; t.data && names.data && i < ACCESSORIES; i++) {
++        const uint8_t *r = t.data + i * OUTFIT_SIZE;
++        Accessory *a = &g_accessories[i];
++        const uint32_t number = le32(r) >> 16, flags = le32(r + 4), pack = le32(r + 12);
++        if (r[0] != 2 || !r[1] || r[1] > P3D_OWL_MASK || number >= 100 || pack >= sizeof packs) continue;
++        a->kind = r[1], a->number = (uint8_t)number, a->dancers = le32(r + 8);
++        if (flags & 4 && !packs[pack]) packs[pack] = has_addon(pack) ? 1 : -1;
++        a->offered = !(flags & 1) && (!(flags & 4) || packs[pack] > 0);
++        const Bytes name = eboot_table(f, le32(names.data + 8 * i) - EBOOT_TEXT_BIAS, OUTFIT_NAME - 1);
++        snprintf(a->name, sizeof a->name, "%s", name.data ? (const char *)name.data : "Accessory");
++        free(name.data);
++    }
++    fclose(f);
++    free(t.data);
++    free(names.data);
 +}
 +
 +// Calls a guest function below the hooked code's stack.
@@ -15563,6 +15790,7 @@ index 0000000..670d1bd
 +    shorten_songs(ctx);
 +    const int outfits = load_outfits(path);
 +    if (!outfits) { fprintf(stderr, "[persona4] no outfits in %s; ignored\n", path); return; }
++    load_accessories(path);
 +    if (ps4_vfs_mount(MOUNT_POINT, folder)) return;
 +    const char *japanese = chosen_folder(PS4_PERSONA4_JAPANESE);
 +    if (japanese) {
@@ -15749,7 +15977,13 @@ index 0000000..670d1bd
 +        const uint64_t entry = params + 0x20 + 12 * (uint64_t)i;
 +        const uint32_t id = i < 3 ? who[i] : i - 3;
 +        memset(ctx->mem_base + entry, 0, 12);
-+        if (own_dancer(id)) MEM_U16(entry) = g_outfits[outfit_worn(song, id)].costume, MEM_U16(entry + 2) = 0xffff;
++        if (!own_dancer(id)) continue;
++        const uint32_t outfit = outfit_worn(song, id);
++        uint16_t rows[SLOTS];
++        accessories_worn(song, id, outfit, rows);
++        MEM_U16(entry) = g_outfits[outfit].costume, MEM_U16(entry + 2) = 0xffff;
++        MEM_U16(entry + 4) = g_accessories[rows[FIRST]].number, MEM_U16(entry + 6) = g_accessories[rows[SECOND]].number;
++        MEM_U16(entry + 8) = g_accessories[rows[WIG]].number, MEM_U16(entry + 10) = g_accessories[rows[LENSES]].number;
 +    }
 +}
 +
@@ -15878,8 +16112,9 @@ index 0000000..670d1bd
 +    else orig_p3d_song_add_partner(ctx);
 +}
 +
-+void p3d_equip_table(GuestContext *ctx) {
-+    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 0);
++void p3d_equip_table(GuestContext *ctx) { // esi = 1: the list by hair, which Persona 4 has none of
++    const uint32_t id = (uint32_t)ctx->rdi;
++    if (own_dancer(id)) answer(ctx, ctx->rsi ? 0 : g_places[id]);
 +    else orig_p3d_equip_table(ctx);
 +}
 +
@@ -15922,6 +16157,13 @@ index 0000000..670d1bd
 +    uint16_t outfits[SONGS + 1][DANCERS + 1]; // what each dancer wears for a song: a row of the outfits, 0 the first one
 +    uint32_t banned[OUTFITS / 32 + 1];               // outfits kept out of RANDOM
 +} SaveHead;
++typedef struct { // the same for the accessories, at the end of the file. Older ones end before
++    char magic[8];
++    uint16_t worn[SONGS + 1][DANCERS + 1][SLOTS];
++    uint32_t banned[ACCESSORIES / 32 + 1];
++} SaveTail;
++static const char kTailMagic[8] = "P4WEAR1";
++static SaveTail g_extra;
 +static const char kSaveMagic[8] = "P4SAVE1";
 +static uint32_t g_flags[FLAGS / 32];
 +static uint16_t g_worn[SONGS + 1][DANCERS + 1];
@@ -15942,6 +16184,7 @@ index 0000000..670d1bd
 +    memset(g_flags, 0, sizeof g_flags);
 +    memset(g_worn, 0, sizeof g_worn);
 +    memset(g_banned, 0, sizeof g_banned);
++    memset(&g_extra, 0, sizeof g_extra);
 +    memset(g_records_host, 0, RECORDS_SIZE);
 +    memset(g_replays_now, 0, REPLAYS_SIZE);
 +    FILE *f = fopen(path, "rb");
@@ -15949,6 +16192,8 @@ index 0000000..670d1bd
 +    const int known = fread(&head, sizeof head, 1, f) == 1 && !memcmp(head.magic, kSaveMagic, 8) && head.songs == SONGS &&
 +                      head.size == RECORDS_SIZE + REPLAYS_SIZE &&
 +                      fread(g_records_host, RECORDS_SIZE, 1, f) == 1 && fread(g_replays_now, REPLAYS_SIZE, 1, f) == 1;
++    if (known && (fread(&g_extra, sizeof g_extra, 1, f) != 1 || memcmp(g_extra.magic, kTailMagic, 8)))
++        memset(&g_extra, 0, sizeof g_extra);
 +    fclose(f);
 +    if (known) {
 +        memcpy(g_flags, head.flags, sizeof g_flags);
@@ -15970,11 +16215,12 @@ index 0000000..670d1bd
 +    memcpy(head.flags, g_flags, sizeof g_flags);
 +    memcpy(head.outfits, g_worn, sizeof g_worn);
 +    memcpy(head.banned, g_banned, sizeof g_banned);
++    memcpy(g_extra.magic, kTailMagic, 8);
 +    char next[1200];
 +    if (snprintf(next, sizeof next, "%s.new", path) >= (int)sizeof next) return;
 +    FILE *f = fopen(next, "wb");
 +    int written = f && fwrite(&head, sizeof head, 1, f) == 1 && fwrite(g_records_host, RECORDS_SIZE, 1, f) == 1 &&
-+                  fwrite(g_replays_now, REPLAYS_SIZE, 1, f) == 1;
++                  fwrite(g_replays_now, REPLAYS_SIZE, 1, f) == 1 && fwrite(&g_extra, sizeof g_extra, 1, f) == 1;
 +    if (f && fclose(f)) written = 0;
 +    if (!written || rename(next, path)) fprintf(stderr, "[persona4] WARNING: cannot write %s\n", path);
 +}
@@ -16198,6 +16444,12 @@ index 0000000..670d1bd
 +        snprintf(to, size, BADGE_MARK "dance/ui/chara/c000_%02u.tga", g_movie_picture[number]);
 +        return 1;
 +    }
++    unsigned wearer;
++    if (sscanf(path, "dance/player/accessory/acc%3u_%2u", &wearer, &number) == 2 && wearer >= 1 && wearer <= P3D_FACES &&
++        number < 90 && !(g_own_accessory[wearer][number / 64] >> number % 64 & 1)) {
++        snprintf(to, size, "dance/player/accessory/acc000_%02u.GFS", number); // the same for all dancers
++        return 1;
++    }
 +    static const char root[] = "dance/player/p4/";
 +    if (strncmp(path, root, sizeof root - 1)) return 0;
 +    const char *rest = path + sizeof root - 1;
@@ -16276,7 +16528,8 @@ index 0000000..670d1bd
 +//
 +// An outfit is an item: category << 12 | number, with 0x3c bytes in the table of its category (0x599c00: address, count).
 +// Persona 4's are added to the costumes, for title 0, whose characters are Persona 4's. Everything else a dancer
-+// can wear is made for the other casts, so Persona 4's wear nothing of it.
++// can wear is made for the other casts, so Persona 4's wear nothing of it. Its accessories are items too: Persona 3 has its
++// contact lenses and wigs in categories of their own and counts them from 50 and 70, as Persona 4 numbers them.
 +
 +#define ITEM_TABLES 0x599c00ULL
 +#define ITEM_SIZE 0x3cu
@@ -16284,13 +16537,65 @@ index 0000000..670d1bd
 +#define LAST_LISTED 0x11e9u   // of the games' costumes; the rest are unused
 +#define ANY_COSTUME 0x10ffu
 +#define LISTED_COSTUMES 0x435180ULL // how many the costume list goes through
-+enum { NO_ACCESSORY = 0x2000, NO_HAIR = 0x3000, NO_LENSES = 0x4000, NO_WIG = 0x5000 };
++enum { NO_HAIR = 0x3000 };
 +
 +static uint64_t g_item_names;
 +
 +static uint32_t own_item(uint32_t item) { return item > OWN_ITEM && item < OWN_ITEM + OUTFITS ? item - OWN_ITEM : 0; }
 +
++// Each category that takes accessories gets a row for all of them, unused unless the kind belongs there.
++typedef struct { uint32_t category, rows, first_number; } Category; // rows: of the games, the last one RANDOM
++static const Category kAccessories = {2, 0xd16, 0}, kLenses = {4, 0x106, 50}, kWigs = {5, 0x154, 70};
++static const Category *const kCategories[] = {&kAccessories, &kLenses, &kWigs};
++static uint64_t g_accessory_names;
++
++static const Category *category_of(unsigned kind) { return kind == P3D_CONTACTS ? &kLenses : kind == P3D_WIG ? &kWigs : &kAccessories; }
++static const Category *category_in(int slot) { return slot == LENSES ? &kLenses : slot == WIG ? &kWigs : &kAccessories; }
++static uint32_t nothing(const Category *c) { return c->category << 12; }
++static uint32_t any_of(const Category *c) { return (c->category << 12) + c->rows - 1; }
++
++// The row of an accessory of Persona 4 and its item. 0 for all others.
++static uint32_t own_accessory(uint32_t item) {
++    for (int i = 0; i < 3; i++) {
++        const uint32_t first = (kCategories[i]->category << 12) + kCategories[i]->rows;
++        if (item > first && item < first + ACCESSORIES) return category_of(g_accessories[item - first].kind) == kCategories[i] ? item - first : 0;
++    }
++    return 0;
++}
++static uint32_t accessory_item(uint32_t row) {
++    const Category *c = category_of(g_accessories[row].kind);
++    return (c->category << 12) + c->rows + row;
++}
++
++static void add_accessories(GuestContext *ctx) {
++    enum { LISTED_FIRST = 2, LISTED_LENSES = 4 }; // after the costumes and the hair
++    g_accessory_names = guest_block(ctx, ACCESSORIES * OUTFIT_NAME, "persona4 accessory names");
++    for (uint32_t i = 1; i < ACCESSORIES; i++) memcpy(ctx->mem_base + g_accessory_names + i * OUTFIT_NAME, g_accessories[i].name, OUTFIT_NAME);
++    for (int c = 0; c < 3; c++) {
++        const Category *category = kCategories[c];
++        const uint64_t entry = ITEM_TABLES + 16 * category->category;
++        const uint32_t count = MEM_U32(entry + 8), all = count + ACCESSORIES;
++        if (count != category->rows) fail("accessories counted differently", count);
++        const uint64_t at = guest_block(ctx, all * ITEM_SIZE, "persona4 accessories");
++        memcpy(ctx->mem_base + at, ctx->mem_base + MEM_U64(entry), count * ITEM_SIZE);
++        for (uint32_t i = 0; i < ACCESSORIES; i++) {
++            const uint64_t item = at + (count + i) * ITEM_SIZE;
++            const Accessory *a = &g_accessories[i];
++            MEM_U8(item + 1) = (uint8_t)category->category;
++            MEM_U32(item + 8) = 1; // unused
++            if (!a->offered || category_of(a->kind) != category) continue;
++            MEM_U16(item + 4) = (uint16_t)(a->number - category->first_number);
++            MEM_U32(item + 8) = 0;
++            MEM_U32(item + 0x0c) = a->dancers & 0xffff;
++        }
++        MEM_U64(entry) = at, MEM_U32(entry + 8) = all;
++    }
++    for (int slot = FIRST; slot < SLOTS; slot++)
++        MEM_U32(LISTED_COSTUMES + 4 * (slot < LENSES ? LISTED_FIRST + slot : LISTED_LENSES + slot - LENSES)) = category_in(slot)->rows + ACCESSORIES;
++}
++
 +static void add_items(GuestContext *ctx) {
++    add_accessories(ctx);
 +    const uint64_t entry = ITEM_TABLES + 16, table = MEM_U64(entry);
 +    const uint32_t count = MEM_U32(entry + 8), all = OWN_ITEM - 0x1000 + OUTFITS;
 +    if (count != OWN_ITEM - 0x1000) fail("costumes counted differently", count);
@@ -16320,6 +16625,30 @@ index 0000000..670d1bd
 +        if (count) return rows[arc4random_uniform(count)];
 +    }
 +    return row < OUTFITS && g_outfits[row].offered && g_outfits[row].dancers >> dancer & 1 ? row : g_outfit[dancer];
++}
++
++static int accessory_goes(uint32_t outfit, uint32_t row) {
++    return p3d_accessory_fits(outfit, g_outfits[outfit].dancers, row, g_accessories[row].kind);
++}
++static int go_together(uint32_t row, uint32_t other) {
++    const Accessory *a = &g_accessories[row], *b = &g_accessories[other];
++    return p3d_accessories_fit(a->kind, a->dancers, b->kind, b->dancers);
++}
++
++// The rows a dancer wears for a song with an outfit; 0 for what does not go with the rest.
++static void accessories_worn(uint32_t song, uint32_t dancer, uint32_t outfit, uint16_t rows[SLOTS]) {
++    for (int slot = FIRST; slot < SLOTS; slot++) {
++        const uint32_t chosen = g_extra.worn[song][dancer][slot];
++        uint32_t fitting[ACCESSORIES], count = 0;
++        for (uint32_t i = 1; i < ACCESSORIES; i++) {
++            const Accessory *a = &g_accessories[i];
++            if (chosen == ANY_OUTFIT ? g_extra.banned[i / 32] >> i % 32 & 1 : chosen != i) continue;
++            int fits = a->offered && a->dancers >> dancer & 1 && category_of(a->kind) == category_in(slot) && accessory_goes(outfit, i);
++            for (int s = FIRST; s < slot; s++) fits = fits && go_together(i, rows[s]);
++            if (fits) fitting[count++] = i;
++        }
++        rows[slot] = (uint16_t)(count ? fitting[arc4random_uniform(count)] : 0);
++    }
 +}
 +
 +// The menus also ask what characters 0 and 100 wear for a movie. There is no place for title 0's songs: ask for Persona 3's movie.
@@ -16354,27 +16683,66 @@ index 0000000..670d1bd
 +    answer(ctx, 0);
 +}
 +
++static void saved(GuestContext *ctx, uint32_t id, uint32_t song, int slot) {
++    const uint32_t row = p3d_persona4_song(song) ? g_extra.worn[song][id][slot] : 0;
++    const Category *c = category_in(slot);
++    if (row == ANY_OUTFIT) answer(ctx, any_of(c));
++    else answer(ctx, row && row < ACCESSORIES && g_accessories[row].offered && category_of(g_accessories[row].kind) == c ? accessory_item(row) : nothing(c));
++}
++static void save_worn(GuestContext *ctx, uint32_t id, uint32_t song, int slot, uint32_t item) {
++    enum { FOR_ONE_SONG = 0x1612 };
++    const uint16_t row = item == any_of(category_in(slot)) ? ANY_OUTFIT : (uint16_t)own_accessory(item);
++    const int one = call(ctx, 0x1fa1d0, FOR_ONE_SONG, 0, 0, 0) & 0xff;
++    for (uint32_t n = 1; n <= SONGS; n++)
++        if (!one || n == song) g_extra.worn[n][id][slot] = row;
++}
++
 +void p3d_saved_accessory(GuestContext *ctx) { // edi = character, esi = which, edx = song
 +    enum { OTHER_MOVIE = 124 };
-+    if (own_dancer((uint32_t)ctx->rdi)) { answer(ctx, NO_ACCESSORY); return; }
++    if (own_dancer((uint32_t)ctx->rdi)) { saved(ctx, (uint32_t)ctx->rdi, (uint32_t)ctx->rdx, ctx->rsi & 0xffff ? SECOND : FIRST); return; }
 +    if (p3d_persona4_song((uint32_t)ctx->rdx)) ctx->rdx = OTHER_MOVIE;
 +    orig_p3d_saved_accessory(ctx);
 +}
++void p3d_save_accessories(GuestContext *ctx) { // (character, song, first, second)
++    const uint32_t id = (uint32_t)ctx->rdi, song = (uint32_t)ctx->rsi, first = (uint32_t)ctx->rdx, second = (uint32_t)ctx->rcx;
++    if (!own_dancer(id)) { as_other_movie(ctx); orig_p3d_save_accessories(ctx); return; }
++    save_worn(ctx, id, song, FIRST, first);
++    save_worn(ctx, id, song, SECOND, second);
++    answer(ctx, 0);
++}
 +
-+// The rest a dancer wears, for Persona 4's always nothing: what is saved and saving it.
++#define SAVED(id, slot) \
++    void p3d_saved_##id(GuestContext *ctx) { \
++        if (own_dancer((uint32_t)ctx->rdi)) { saved(ctx, (uint32_t)ctx->rdi, (uint32_t)ctx->rsi, slot); return; } \
++        as_other_movie(ctx); \
++        orig_p3d_saved_##id(ctx); \
++    } \
++    void p3d_save_##id(GuestContext *ctx) { \
++        if (own_dancer((uint32_t)ctx->rdi)) { \
++            save_worn(ctx, (uint32_t)ctx->rdi, (uint32_t)ctx->rsi, slot, (uint32_t)ctx->rdx); \
++            answer(ctx, 0); \
++            return; \
++        } \
++        as_other_movie(ctx); \
++        orig_p3d_save_##id(ctx); \
++    }
++SAVED(lenses, LENSES)
++SAVED(wig, WIG)
++
++// Of Persona 4's dancers always nothing.
 +#define WEARS(id, nothing) \
 +    void p3d_##id(GuestContext *ctx) { \
 +        if (own_dancer((uint32_t)ctx->rdi)) { answer(ctx, nothing); return; } \
 +        as_other_movie(ctx); \
 +        orig_p3d_##id(ctx); \
 +    }
-+WEARS(saved_lenses, NO_LENSES)
-+WEARS(saved_wig, NO_WIG)
-+WEARS(save_accessories, 0)
 +WEARS(save_hair, 0)
-+WEARS(save_lenses, 0)
-+WEARS(save_wig, 0)
 +WEARS(new_kind, 0) // something NEW of an item's kind for the character edi
++
++void p3d_seen_kind(GuestContext *ctx) { // it is no longer
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_seen_kind(ctx);
++}
 +
 +void p3d_default_costume(GuestContext *ctx) {
 +    const uint32_t id = (uint32_t)ctx->rdi;
@@ -16384,39 +16752,48 @@ index 0000000..670d1bd
 +
 +// Can the character esi wear the item edi?
 +void p3d_item_fits(GuestContext *ctx) {
-+    const uint32_t row = own_item((uint32_t)ctx->rdi), id = (uint32_t)ctx->rsi;
-+    if (row || own_dancer(id)) answer(ctx, row && id < 32 && g_outfits[row].dancers >> id & 1);
++    const uint32_t row = own_item((uint32_t)ctx->rdi), accessory = own_accessory((uint32_t)ctx->rdi), id = (uint32_t)ctx->rsi;
++    const uint32_t dancers = row ? g_outfits[row].dancers : g_accessories[accessory].dancers;
++    if (row || accessory || own_dancer(id)) answer(ctx, own_dancer(id) && id < 16 && dancers >> id & 1);
 +    else orig_p3d_item_fits(ctx);
 +}
 +
 +void p3d_item_owned(GuestContext *ctx) {
-+    const uint32_t item = (uint32_t)ctx->rdi, row = own_item(item);
-+    if (row || (item > LAST_LISTED && item <= OWN_ITEM)) answer(ctx, row && g_outfits[row].offered);
++    const uint32_t item = (uint32_t)ctx->rdi, row = own_item(item), accessory = own_accessory(item);
++    if (accessory) answer(ctx, g_accessories[accessory].offered);
++    else if (row || (item > LAST_LISTED && item <= OWN_ITEM)) answer(ctx, row && g_outfits[row].offered);
 +    else orig_p3d_item_owned(ctx);
 +}
 +
 +// The flag in the save that an item was seen. 0: none, it is not NEW.
 +void p3d_item_new_flag(GuestContext *ctx) {
-+    if (own_item((uint32_t)ctx->rdi)) answer(ctx, 0);
++    if (own_item((uint32_t)ctx->rdi) || own_accessory((uint32_t)ctx->rdi)) answer(ctx, 0);
 +    else orig_p3d_item_new_flag(ctx);
 +}
 +
-+// Is an outfit kept out of RANDOM, and keeping it out (esi = 1) or not.
++// Is an item kept out of RANDOM, and keeping it out (esi = 1) or not.
++static uint32_t *banned(uint32_t item, uint32_t *bit) {
++    const uint32_t outfit = own_item(item), row = outfit ? outfit : own_accessory(item);
++    *bit = 1u << row % 32;
++    return !row ? NULL : outfit ? &g_banned[row / 32] : &g_extra.banned[row / 32];
++}
 +void p3d_item_banned(GuestContext *ctx) {
-+    const uint32_t row = own_item((uint32_t)ctx->rdi);
-+    if (row) answer(ctx, g_banned[row / 32] >> row % 32 & 1);
++    uint32_t bit;
++    const uint32_t *bits = banned((uint32_t)ctx->rdi, &bit);
++    if (bits) answer(ctx, (*bits & bit) != 0);
 +    else orig_p3d_item_banned(ctx);
 +}
 +void p3d_ban_item(GuestContext *ctx) {
-+    const uint32_t row = own_item((uint32_t)ctx->rdi), bit = 1u << row % 32;
-+    if (!row) { orig_p3d_ban_item(ctx); return; }
-+    g_banned[row / 32] = ctx->rsi & 0xff ? g_banned[row / 32] | bit : g_banned[row / 32] & ~bit;
++    uint32_t bit, *bits = banned((uint32_t)ctx->rdi, &bit);
++    if (!bits) { orig_p3d_ban_item(ctx); return; }
++    *bits = ctx->rsi & 0xff ? *bits | bit : *bits & ~bit;
 +    answer(ctx, 0);
 +}
 +
 +void p3d_item_name(GuestContext *ctx) {
-+    const uint32_t row = own_item((uint32_t)ctx->rdi);
++    const uint32_t row = own_item((uint32_t)ctx->rdi), accessory = own_accessory((uint32_t)ctx->rdi);
 +    if (row) answer(ctx, g_item_names + row * OUTFIT_NAME);
++    else if (accessory) answer(ctx, g_accessory_names + accessory * OUTFIT_NAME);
 +    else orig_p3d_item_name(ctx);
 +}
 +
@@ -16428,32 +16805,118 @@ index 0000000..670d1bd
 +
 +// The number a model's file has for an item.
 +void p3d_item_number(GuestContext *ctx) {
-+    const uint32_t row = own_item((uint32_t)ctx->rdi);
++    const uint32_t row = own_item((uint32_t)ctx->rdi), accessory = own_accessory((uint32_t)ctx->rdi);
 +    if (row) answer(ctx, g_outfits[row].costume);
++    else if (accessory) answer(ctx, g_accessories[accessory].number);
 +    else orig_p3d_item_number(ctx);
 +}
 +
-+// Which of the seven u32 {character, costume, hair, accessories, lenses, wig} at rdi go together: 1 the costume alone.
++// What a dancer wears in the menus: u32 character, costume, hair, two accessories, lenses, wig.
++enum { WORN_COSTUME = 4, WORN_HAIR = 8, WORN_ACCESSORIES = 0x0c };
++static uint32_t worn_outfit(GuestContext *ctx, uint64_t worn) {
++    const uint32_t row = own_item(MEM_U32(worn + WORN_COSTUME)), id = MEM_U32(worn);
++    return row ? row : g_outfit[id];
++}
++
++// Which of what is at rdi goes together, a bit for each from the costume on, and what does not is taken off.
 +void p3d_outfit_parts(GuestContext *ctx) {
 +    const uint64_t worn = ctx->rdi;
-+    const uint32_t id = MEM_U32(worn);
-+    if (!own_dancer(id)) { orig_p3d_outfit_parts(ctx); return; }
-+    if (!own_item(MEM_U32(worn + 4))) MEM_U32(worn + 4) = OWN_ITEM + g_outfit[id];
-+    MEM_U32(worn + 8) = NO_HAIR, MEM_U32(worn + 0x0c) = MEM_U32(worn + 0x10) = NO_ACCESSORY;
-+    MEM_U32(worn + 0x14) = NO_LENSES, MEM_U32(worn + 0x18) = NO_WIG;
-+    answer(ctx, 1);
++    if (!own_dancer(MEM_U32(worn))) { orig_p3d_outfit_parts(ctx); return; }
++    const uint32_t outfit = worn_outfit(ctx, worn);
++    MEM_U32(worn + WORN_COSTUME) = OWN_ITEM + outfit;
++    MEM_U32(worn + WORN_HAIR) = NO_HAIR;
++    uint32_t parts = 1, rows[SLOTS];
++    for (int slot = FIRST; slot < SLOTS; slot++) {
++        const uint64_t at = worn + WORN_ACCESSORIES + 4 * (uint64_t)slot;
++        rows[slot] = own_accessory(MEM_U32(at));
++        int fits = rows[slot] && accessory_goes(outfit, rows[slot]);
++        for (int s = FIRST; s < slot; s++) fits = fits && go_together(rows[slot], rows[s]);
++        if (!fits) rows[slot] = 0, MEM_U32(at) = nothing(category_in(slot));
++        parts |= 4u << slot;
++    }
++    answer(ctx, parts);
 +}
 +
-+// Can the item edi go with what is worn, on the stack? Among a Persona 4 dancer's there is only the costume.
++// Can the item edi go with what is worn, on the stack? esi = 2 on: in place of an accessory. The lenses and the wig are
++// taken off for one, not the other way round.
 +void p3d_item_goes(GuestContext *ctx) {
-+    if (own_item((uint32_t)ctx->rdi)) answer(ctx, 1);
-+    else orig_p3d_item_goes(ctx);
++    const uint64_t worn = ctx->rsp + 8;
++    const uint32_t item = (uint32_t)ctx->rdi, row = own_accessory(item);
++    if (own_item(item)) { answer(ctx, 1); return; }
++    if (!own_dancer(MEM_U32(worn))) {
++        if (row) answer(ctx, 0);
++        else orig_p3d_item_goes(ctx);
++        return;
++    }
++    const int slot = (int)(uint32_t)ctx->rsi - 2;
++    if (!row || slot < FIRST || slot >= SLOTS) { answer(ctx, !row && !(item & 0xfff)); return; }
++    int goes = accessory_goes(worn_outfit(ctx, worn), row);
++    for (int s = FIRST; s <= SECOND; s++)
++        if (s != slot) goes = goes && go_together(row, own_accessory(MEM_U32(worn + WORN_ACCESSORIES + 4 * (uint64_t)s)));
++    answer(ctx, (uint64_t)goes);
 +}
 +
-+// The picture of an item in the menus.
-+void p3d_item_picture(GuestContext *ctx) {
-+    if (own_item((uint32_t)ctx->rdi)) answer(ctx, call(ctx, 0xc51a0, 0, 0xff, 0, 0));
-+    else orig_p3d_item_picture(ctx);
++// ---- accessories on the model ----
++
++// The number edi's face has in the names of its files, with costume esi. For the lenses it is asked with that number (0xccb3d).
++void p3d_face_number(GuestContext *ctx) {
++    enum { FOR_LENSES = 0xccb42, TEDDIE = 8, TEDDIE_OTHER = 31 };
++    const uint32_t id = (uint32_t)ctx->rdi, costume = (uint32_t)ctx->rsi & 0xffff;
++    if (!own_dancer(id)) { orig_p3d_face_number(ctx); return; }
++    if (MEM_U64(ctx->rsp) == FOR_LENSES) { answer(ctx, costume); return; }
++    const uint32_t face = costume && costume < COSTUMES ? g_faces_of[id][costume] : 1;
++    answer(ctx, id == TEDDIE && costume == TEDDIE_OTHER ? 3 : face ? face : 1);
++}
++
++// Before 0xd77ed `call 0xcc720`: the file of accessory edx of dancer r13d, esi = 0 for the game's own, which are for all.
++void p3d_hook_accessory_path(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->r13)) ctx->rsi = (uint32_t)ctx->r13;
++}
++// Before 0xd7839 `call 0x4080a0`: the name that dancers with the same accessory share it by, edx = 0.
++void p3d_hook_accessory_name(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->r13, number = (uint32_t)ctx->rcx;
++    if (own_dancer(id) && number < 128 && g_own_accessory[id][number / 64] >> number % 64 & 1) ctx->rdx = id;
++}
++
++// Before 0xd6f5a and 0xd6f93 `call 0xd7ba0`: an accessory is put on, edx = costume, r15 = the model. With the owl mask the
++// other one sits where it does with the costume of an owl.
++void p3d_hook_accessory_place(GuestContext *ctx) {
++    enum { OWL_MASK = 26, OWL_COSTUME = 27, WORN_NUMBERS = 0x10 };
++    const uint32_t number = MEM_U16(ctx->rsp), first = MEM_U16(ctx->r15 + WORN_NUMBERS), second = MEM_U16(ctx->r15 + WORN_NUMBERS + 2);
++    if (own_dancer((uint32_t)ctx->rsi) && number != OWL_MASK && (first == OWL_MASK || second == OWL_MASK)) ctx->rdx = OWL_COSTUME;
++}
++
++// A wig is a texture for the hair. Before 0xd399e `test ax, ax`: ax = the title of character ebx; title 0 is left out.
++void p3d_hook_wig_title(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rbx)) ctx->rax = 1;
++}
++// Before 0xd39b7 `test ecx, ecx`: ecx = the number of the hair for the file, -1 for none. Persona 4 numbers them by costume.
++void p3d_hook_wig_hair(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->rbx, costume = MEM_U32(ctx->r13 + 0x0c);
++    if (own_dancer(id)) ctx->rcx = costume < 64 && g_wig_costumes[id] >> costume & 1 ? costume : 0;
++}
++void p3d_wig_path(GuestContext *ctx) { // (to, character, hair, number from 1)
++    if (!own_dancer((uint32_t)ctx->rsi)) { orig_p3d_wig_path(ctx); return; }
++    enum { ROOM = 0x40 }; // of the game's string
++    snprintf((char *)ctx->mem_base + ctx->rdi, ROOM, "dance/player/hairTex/pc%03u_%02u_exhair%02u.dds",
++             (uint32_t)ctx->rsi, (uint32_t)ctx->rdx & 0xff, (uint32_t)ctx->rcx & 0xff);
++    answer(ctx, 0);
++}
++
++// The add-on that holds costume esi of character edi, 0: none. The game takes the numbers of everyone but Persona 3's
++// dancers for Persona 5's and would wait for its add-on for ever.
++void p3d_costume_addon(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_costume_addon(ctx);
++}
++
++// The help text of an item in the menus.
++void p3d_item_help(GuestContext *ctx) {
++    const uint32_t row = own_item((uint32_t)ctx->rdi), accessory = own_accessory((uint32_t)ctx->rdi);
++    const uint32_t text = row ? g_outfit_help[row] : g_accessory_help[accessory];
++    if (text) answer(ctx, g_help + text);
++    else if (row || accessory) answer(ctx, call(ctx, 0xc51a0, 0, 0xff, 0, 0)); // RANDOM's
++    else orig_p3d_item_help(ctx);
 +}
 +
 +// The character in place edi of the cast. With a song of Persona 4 chosen, the start of the song (0x1adb56-0x1adcd3)
@@ -16478,6 +16941,10 @@ index 0000000..670d1bd
 +    if (!data) return;
 +    g_own_places = p3d_persona4_song(MEM_U32(data + 0x10));
 +    if (g_own_places) { sounds_ready(ctx); return; } // starts to load them
++    static const uint16_t kWorn[SLOTS] = {0xc14, 0xc98, 0xda0, 0xe24}; // the same places for the accessories
++    for (uint32_t i = 0; i <= DANCERS; i++)
++        for (int slot = FIRST; slot < SLOTS; slot++)
++            if (own_accessory(MEM_U32(work + kWorn[slot] + 4 * i))) MEM_U32(work + kWorn[slot] + 4 * i) = nothing(category_in(slot));
 +    for (uint32_t i = 0; i <= DANCERS; i++)
 +        if (own_item(MEM_U32(work + WORN + 4 * i)))
 +            MEM_U32(work + WORN + 4 * i) = (uint32_t)call(ctx, 0xc2970, call(ctx, 0xc8790, i, 0, 0, 0), 0, 0, 0);
