@@ -2150,26 +2150,13 @@ static void touch_step_checks(void) {
     finger(PS4_GAME_TOUCH_ENDED, 300.f, 280.f);
     for (int i = 0; i < 8; i++) pad |= chara_frame();
     check("touch step menu: a drag over a list that shows all its entries does nothing", CHARA_CUR == 4 && pad == 0, "");
-    // Twelve entries (the list scrolls; its first visible entry is not known): taps hit nothing, a drag moves
-    // the cursor.
-    wr16(kWork + 0x20e2, 12);
+    // The game keeps no more than four partners between AUTO and NONE: a longer list is not one this hook knows.
+    wr16(kWork + 0x20e2, 7);
     wr16(kWork + 0x20cc, 2);
     pad = 0;
     finger_tap(300.f, 150.f + 40.f * 5 + 20.f);
     for (int i = 0; i < 8; i++) pad |= chara_frame();
-    check("touch step menu: with more entries than measured rows a tap hits nothing", CHARA_CUR == 2 && pad == 0, "");
-    finger(PS4_GAME_TOUCH_BEGAN, 300.f, 400.f);
-    for (int i = 1; i <= 11; i++) { // 132 units up: 12 of slop + 120 = three entries of 40
-        finger(PS4_GAME_TOUCH_MOVED, 300.f, 400.f - 12.f * (float)i);
-        pad |= chara_frame();
-    }
-    for (int i = 0; i < 18; i++) pad |= chara_frame(); // the finger rests
-    finger(PS4_GAME_TOUCH_ENDED, 300.f, 268.f);
-    for (int i = 0; i < 8; i++) pad |= chara_frame();
-    snprintf(why, sizeof(why), "cursor %d pad=0x%x", CHARA_CUR, pad);
-    check("touch step menu: dragging a long character list up by three rows moves the cursor three entries on, "
-          "through the game's own steps, and confirms nothing",
-          CHARA_CUR == 5 && pad == 0, why);
+    check("touch step menu: a character list longer than the game's own is left alone", CHARA_CUR == 2 && pad == 0, "");
 }
 
 /* --- the menus of the second pass: TUTORIAL, SOCIAL, COLLECTION, SYSTEM -> CROSS-SAVE, staff roll, markers --- */

@@ -91,7 +91,6 @@ Verified on macOS only, with scripted mouse and finger input (local agent notes 
    staff roll's pause menu: End).
 4. SYSTEM -> CROSS-SAVE: Save / Load by tap (a message follows: signed out).
 5. Song list: the two drawn difficulty arrows by tap. "Change game settings" -> GAME MODE rows by tap.
-6. A partner list with more than 8 characters, if one exists: only a drag moves the cursor there.
 
 ## Touch during a song (redesigned after `touch-2`; build `generated/ios/menus-1`, installed on both devices 2026-10-14)
 

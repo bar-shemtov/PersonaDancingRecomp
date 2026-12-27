@@ -29,7 +29,7 @@ reported move when the finger rests or the scroll ends, flick travel, tap-select
 unchanged mouse clicks, difficulty swipes, drags beside a list, config rows), the song list's sub-row draw offset
 hooks (rows and band follow the finger, no jump when the list steps, settle, only while the list updates, bad
 values disable it), the legend under a finger (press on touch-down, hold, consumed lift) and own-cursor menus
-(tap = step and confirm; a long character list moved by a drag); the menus of the second pass (TUTORIAL rows and
+(tap = step and confirm); the menus of the second pass (TUTORIAL rows and
 tabs, SOCIAL's character list yielding to its event list, COLLECTION's lists, the viewer menu's separator, tap-select
 on the outfit list, the score list's difficulty arrows, the 3-entry choice window, SYSTEM -> CROSS-SAVE Save / Load,
 GAME MODE, the staff roll, and the dance scene / replay markers that switch the fallback off and on); note buttons
