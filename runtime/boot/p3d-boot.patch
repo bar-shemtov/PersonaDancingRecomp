@@ -14892,10 +14892,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..5274f52
+index 0000000..d6318fe
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2356 @@
+@@ -0,0 +1,2362 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -15441,12 +15441,18 @@ index 0000000..5274f52
 +typedef struct { uint16_t costume; uint8_t offered; uint32_t dancers; char name[OUTFIT_NAME]; } Outfit;
 +static Outfit g_outfits[OUTFITS];
 +
-+// The add-on of an outfit is there: a folder of Persona 4's add-ons, "...ADDCONTDLCF" with its number in the shop.
++// The add-on of an item is there: a folder of Persona 4's add-ons, "...ADDCONTDLC" with its name in Persona 4's list. After
++// those with outfits come the ones with songs: Marie, Adachi and Miku have their things from the add-on of their song.
 +static int has_addon(uint32_t pack) {
++    static const char kNames[][8] = {
++        "", "F00000", "F00001", "F00002", "F00004", "F00005", "F00006", "F00007", "F00008", "F00009", "F0000A", "F0000B",
++        "F0000C", "F0000D", "F0000F", "F00010", "F00011", "F00012", "F00013", "F00014", "F00015", "F00016", "D0000C", "D0000D",
++        "D0000E", "D0000F", "D00010", "D00011", "D00012", "D00013", "D00014", "D00016",
++    };
 +    const char *folder = chosen_folder(PS4_PERSONA4_DLC);
-+    if (!folder) return 0;
++    if (!folder || !pack || pack >= sizeof kNames / sizeof kNames[0]) return 0;
 +    char id[32];
-+    snprintf(id, sizeof id, "ADDCONTDLCF%05X", pack <= 3 ? pack - 1 : pack >= 18 ? pack + 1 : pack);
++    snprintf(id, sizeof id, "ADDCONTDLC%s", kNames[pack]);
 +    DIR *d = opendir(folder);
 +    if (!d) return 0;
 +    int found = 0;
