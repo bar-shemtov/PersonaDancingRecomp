@@ -28,7 +28,7 @@ Songs and SOCIAL events look like their own game with either choice: a Persona 5
 menu and results, a Persona 5 event its text box. The QUIT row of the main menu is only in P3D with Persona 3's menus.
 
 SOCIAL opens with that game's characters. Press **Square** on the list of characters to change to the other game's,
-which look as they do there. Your save keeps the progress of the two SOCIALs apart. COLLECTION lists the dancers of both games.
+which look as they do there. Your save keeps the progress of the two SOCIALs apart. COLLECTION lists the dancers of both games, and those of Persona 4 with its folder.
 
 The other game's menus need the [other game's folder](#songs-of-the-other-game); without it you see this game's.
 With the folder set, dancers of both games take turns in the main menu.

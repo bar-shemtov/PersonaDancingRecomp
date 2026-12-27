@@ -72,7 +72,7 @@ functions differ.
   the help line and the wipe are exchanged behind the closed wipe, and the screen starts again with the other look.
   `p3d_title_look` answers the other title until SOCIAL is left, `p3d_title_menu_look` stays the menus' own.
 - COLLECTION lists its own cast from the running game. The other eight dancers are added after it
-  (`p3d_hook_collection_characters`, `da77a`). A dancer is known, and not `???`, once one of their songs was cleared.
+  (`p3d_hook_collection_characters`, `da77a`), and [Persona 4's](persona4.md) after them. A dancer is known, and not `???`, once one of their songs was cleared.
 - The 3D stage behind the main menu is only on its own disc, so the other look needs the other game's folder.
   Without it `p3d_title_look` answers with the running game.
 - The next dancer of the main menu comes from `140d50` (P5D `144010`), a list of each dancer's friends. With the

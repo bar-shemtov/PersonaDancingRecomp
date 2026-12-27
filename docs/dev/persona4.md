@@ -35,7 +35,8 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
 | Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read |
 | Faces | P4D has no round faces for the settings of a song. `p3d_face_badge.c` draws them at the start from the portraits on the user's disc, in the ink and white of P3D's. The sheet replaces `mainmenu/commonP3.spr6` as it is read: the game never loads that file itself. A file it does load must not be used, as both requests would get the faces |
 | Accessories | Glasses, masks, headphones, contact lenses and wigs come after P3D's own items in its lists, with P4D's names, help texts and rules for what goes together. `p3d_accessory_places.c` turns P4D's files of where a dancer wears them into the lists P3D reads |
-| Save | `persona4.bin` next to the game's own save: records, crowns, outfits, accessories and replays. The game's save has no room for them |
+| Save | `persona4.bin` next to the game's own save: records, crowns, outfits, accessories, favorites and replays. The game's save has no room for them. A favorite is found by the place in the cast, 4 bytes each: `p3d_cast_place` gives a place that is in a block of the port |
+| COLLECTION | CHARACTER has the fourteen dancers with their outfits, poses and voices, and SCORE the songs. The voices are the lists of P4D's viewer; the add-ons' dancers have none there and get Yu's lines that they do say. The poses are the menu's step, up to two of the dances in P4D's viewer and the pose for the persona (P3D's viewer has room for that many) |
 
 Differences between the two programs that have caused faults:
 
