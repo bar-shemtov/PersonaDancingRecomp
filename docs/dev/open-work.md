@@ -43,6 +43,9 @@ measured in Persona 5's.
 
 - **Not tested:** two dancers with accessories at once; RANDOM and its ban for accessories; the preview of accessories on Kanji,
   Naoto, Kanami, Margaret and Adachi; accessories in a song on an iPhone.
+- The menu voices were checked by their numbers and with Rise, Yosuke, Yu and Margaret. Not tested: the add-ons' dancers, Japanese,
+  and the outfit lists of CUSTOMIZE and COLLECTION. A voice is left out when its files are still loading.
+- The height of the shoes was compared by eye with one outfit of Rise; P4D's code for it was not read.
 - Nanako is missing from the line of dancers on the "Let's dance" screen.
 - For songs with a movie, half of that screen's background is black.
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
