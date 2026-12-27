@@ -42,7 +42,7 @@ open build/macos-app/test.dmg
 
 | Trigger | Result |
 | --- | --- |
-| push to `main` | prerelease `nightly-<yyyymmdd>-<sha>`, titled `Nightly <date> (<sha>)`. The workflow keeps the newest `NIGHTLY_KEEP` nightlies (repository variable, default 10) and deletes older ones with their tags; versioned releases are never removed. A rebuild of the same commit on the same day replaces only its own release. Disk image: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>-macos-arm64.dmg` |
+| push to `main` | prerelease `nightly-<yyyymmdd>-<hhmm>-<sha>` (UTC), titled `Nightly <date> <time> (<sha>)`. The releases page orders one day's releases by tag name, so the time comes before the commit. The workflow keeps the newest `NIGHTLY_KEEP` nightlies (repository variable, default 10) and deletes older ones with their tags; versioned releases are never removed. A rebuild of the same commit gets its own release. Disk image: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<hhmm>-<sha>-macos-arm64.dmg` |
 | push to `ci/release-*` | dry run for packaging changes, with no publish step. Only the workflow artifact is produced. |
 | push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z-macos-arm64.dmg` and `…-linux-x86_64.AppImage`, marked as the latest release (the tag must have this form) |
 | `workflow_dispatch` | on `main` with `publish` checked: the nightly. On any other ref, or without `publish`: a dry run; the files are only a workflow artifact (`release-files`, kept 14 days) |

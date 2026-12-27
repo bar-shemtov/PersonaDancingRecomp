@@ -7,7 +7,7 @@ runs it. The design is in [decision 0010](../decisions/0010-distribution-without
 ## Download
 
 The app is published on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases). Every change to the project gets a nightly
-prerelease (the newest ten are kept); download `PersonaDancingRecomp-<version>-nightly-<date>-<commit>-macos-arm64.dmg`
+prerelease (the newest ten are kept); download `PersonaDancingRecomp-<version>-nightly-<date>-<time>-<commit>-macos-arm64.dmg`
 from the newest one. Versioned releases, once there are any, have `PersonaDancingRecomp-<version>-macos-arm64.dmg`.
 To check the download, put `SHA256SUMS.txt` next to it and run
 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`.
