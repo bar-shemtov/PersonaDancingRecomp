@@ -92,8 +92,8 @@ immediately, since the guest has no stop protocol yet.
 ## Launcher
 
 `apps/linux-launcher` is the Linux counterpart of the macOS launcher, with the
-same screens: choose and check the decrypted game folder and optional DLC and
-save folders, build, then Play, Stop Game, Change Folders, Rebuild and Show
+same screen: both games side by side, each with its folders and options, and
+Build, Play, Stop Game, Build Again and Show
 Files. It is C++ with SDL3 and Dear ImGui (SDL renderer) and follows
 [ui-design.md](ui-design.md). Folder choosers are the desktop's portal dialogs.
 
@@ -111,27 +111,28 @@ executable, and puts `build/linux/go/bin` on `PATH` with `GOCACHE` under
 `build/linux` when present.
 
 The launcher build reads the pinned `references/PS4Recomp` revision for the
-shared config parser. Setup follows **Game → Extras → Build → Play**. Show
-Details expands the log.
+shared config parser.
 
-- The launcher keeps `gameFolder` in `launcher.json`. It presents legacy extras
-  for review once. Saving explicit DLC and save folder choices updates
-  `config.toml`. Leaving a choice blank preserves the in-game setting.
+- `launcher.json` keeps the folder of each game under its title ID, and
+  `together`. An older file's `gameFolder` and extras move to their new places at
+  the next start. DLC, save folder and menus are in each game's `config.toml`,
+  which CONFIG in the game edits too; with `together` the launcher also writes the
+  other game's folders there.
 - Building: `linux_preflight.py --stage translator` first; missing tools show
-  the "Build tools needed" screen. Then `linux_build.py --game <folder> --output
+  the "Build tools needed" box. Then `linux_build.py --game <folder> --output
   <root>/CUSA12636/app-build/staging --jobs <cores>`. The log goes to
   `app-build/build.log`. On success the staging folder replaces
   `app-build/current` with a `stamp.json` that records the game folder and
   `git describe --dirty`. A failed or cancelled build leaves the previous one in
-  place. The launcher builds automatically only when no build exists. A changed
-  game folder or source revision shows a note that suggests Rebuild. An
+  place. A changed game folder, other game or source revision turns the main
+  button into Update. An
   uncommitted edit after a `-dirty` build is not detected.
 - The built game links `build/linux` through absolute symbolic links, so it
   runs only while that folder stays in place.
 - Playing: `app-build/current/translated/ps4_app`, started in its own folder with
   `PS4_APP_DIR`. Output goes to `CUSA12636/logs/game.log`, with the previous
   run in `game.previous.log`. The launcher stays open, offers Stop Game
-  (SIGTERM, then SIGKILL after 5 s) and shows the log tail if the game ends
+  (SIGTERM, then SIGKILL after 5 s) and offers the log if the game ends
   with a signal or a non-zero status. Only one game instance may run at a time.
 - `apps/linux-launcher/persona-dancing-recomp.desktop.in` is a menu entry
   template; it is not installed automatically.

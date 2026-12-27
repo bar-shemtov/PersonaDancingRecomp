@@ -74,9 +74,9 @@ and toolchain files that share bytes with upstream sources).
 ## Testing the macOS launcher
 
 `PS4RECOMP_LAUNCHER_AUTOPLAY=1` (for example `open --env PS4RECOMP_LAUNCHER_AUTOPLAY=1 "Persona Dancing
-Recomp.app"`) starts the game once it is ready, so the first-launch path runs without clicking. Seed
-`~/Library/Application Support/PS4Recomp/launcher.json` with `{"gameFolder": "<path>"}` to skip the setup
-window. Run the game only while holding the project's game lock (`tools/with_game_lock.py`).
+Recomp.app"`) builds the first game when it has to and starts it, so the first-launch path runs without clicking. Seed
+`~/Library/Application Support/PS4Recomp/launcher.json` with `{"folders": {"CUSA12636": "<path>"}}` to skip
+adding the game. With `HOME` set to an empty folder it leaves your own settings and saves alone. Run the game only while holding the project's game lock (`tools/with_game_lock.py`).
 
 A copy unzipped from a download keeps the quarantine attribute, and macOS then runs it translocated
 (from `/private/var/folders/.../AppTranslocation/`, started again by LaunchServices): environment

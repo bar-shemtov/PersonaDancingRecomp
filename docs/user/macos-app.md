@@ -18,8 +18,8 @@ If no release is listed yet, the app can be built from source
 ## What you need
 
 - A Mac with Apple silicon and macOS 26 or newer (the graphics driver needs Metal 4).
-- Your own decrypted dump of the supported game: the extracted folder that contains `eboot.bin` and
-  `sce_sys/param.sfo` (title id CUSA12636, version 01.00). A `.pkg` file is refused, and so is an
+- Your own decrypted dump of a supported game: the extracted folder that contains `eboot.bin` and
+  `sce_sys/param.sfo` (Persona 3 Dancing CUSA12636 or Persona 5 Dancing CUSA12380, version 01.00). A `.pkg` file is refused, and so is an
   encrypted `eboot.bin`. [Your game files](game-files.md) explains what is needed.
 - Apple's Command Line Tools (the C compiler). The app offers to install them; in Terminal it is
   `xcode-select --install`. Full Xcode works too.
@@ -32,19 +32,19 @@ If no release is listed yet, the app can be built from source
    (Control-click) the app and choose Open, or open System Settings > Privacy & Security and click
    "Open Anyway" for Persona Dancing Recomp (once). If the app shows a hint about App Translocation or
    says that its build tool was blocked, see [quarantine and App Translocation](#quarantine-and-app-translocation).
-3. In **Game**, choose the extracted game folder. Once the checks pass, click **Continue**.
-4. In **Extras**, optionally choose a DLC folder (one subfolder per add-on) and a save folder.
-   With both games, also choose the other game's folder and its DLC to
-   [add its songs, dancers and outfits](settings-and-controls.md#songs-of-the-other-game).
-   Leave a folder blank to keep its setting.
-5. Click **Build Game**. Use **Show Details** to see the log. Cancel keeps any earlier build.
-6. Click Play. The launcher quits once the game is running and has opened its window (or after 20 s
+3. Click **Add game** on Persona 3's or Persona 5's side and choose the extracted game folder, or drop the
+   folder on the window. One game is enough. With both, the switch at the bottom puts
+   [the songs, dancers and SOCIAL of both](settings-and-controls.md#songs-of-the-other-game) in either one.
+4. Optional: **Folders & options…** holds the game's DLC folder (one subfolder per add-on), its save folder and,
+   with both games, whose menus it shows. Changes are saved at once.
+5. Click **Build**. **Details** shows the log. Cancel keeps any earlier build.
+6. Click **Play**. The launcher quits once the game is running and has opened its window (or after 20 s
    without the game ending); the game's output goes on into `logs/game.log`. If the game ends right
-   away, the launcher stays open and shows the end of the game's log. It also stays open while a build
+   away, the launcher stays open and offers the game's log. It also stays open while a build
    runs or fails, including the iPhone/iPad build.
 
-Later starts check the game files and return to **Play**. The game is built again only when the app
-was updated or the game files changed (the app compares SHA-256 hashes of `eboot.bin`, `param.sfo` and
+Later starts check the game files and return to **Play**. The button says **Update** when the game has to be
+built again: the app was updated, the other game was added or the game files changed (the app compares SHA-256 hashes of `eboot.bin`, `param.sfo` and
 the `sce_module` files).
 
 ## Quarantine and App Translocation
@@ -66,11 +66,12 @@ Either of these stops it:
 
 ## Where things are
 
-Everything game-derived stays on your Mac, under `~/Library/Application Support/PS4Recomp/`:
+Everything game-derived stays on your Mac, under `~/Library/Application Support/PS4Recomp/` (for Persona 5
+Dancing with `CUSA12380` in place of `CUSA12636`):
 
 | Path | Content |
 | --- | --- |
-| `launcher.json` | the game folder you chose in the launcher |
+| `launcher.json` | the game folders you chose in the launcher |
 | `CUSA12636/config.toml` | the game's settings, written with the defaults at the game's first start (in the game: F1 or L3+R3) |
 | `CUSA12636/addcont/` | default DLC folder |
 | `saves/` | default save folder |
@@ -84,7 +85,7 @@ and saves.
 
 ## Building the iPhone/iPad app
 
-After the Mac build, "Build iPhone/iPad App…" makes your personal `.ipa` in a folder you choose. It needs
+After the Mac build, "Build iPhone/iPad App…" under **Folders & options…** makes your personal `.ipa` in a folder you choose. It needs
 full Xcode with the iOS platform installed (the Command Line Tools have no iOS SDK); when Xcode is
 installed but not selected, the app uses it without changing `xcode-select`. The `.ipa` contains your own
 translated game code and the game's guest memory image, so keep it to yourself. Installing it is
@@ -98,6 +99,6 @@ described in [ios-app.md](ios-app.md). On the test Mac this build took 51 s.
 | The Xcode license has not been accepted | run `sudo xcodebuild -license accept` in Terminal |
 | not an extracted PS4 game / a `.pkg` package | choose the folder that contains `eboot.bin` and `sce_sys` |
 | encrypted or not a PS4 executable | the copy is not decrypted; see [your game files](game-files.md) |
-| different executable than the one this app supports | only version 01.00 of CUSA12636 is supported |
+| different executable than the one this app supports | only version 01.00 of CUSA12636 and CUSA12380 is supported |
 | Building needs about 2 GB of free disk space | free some space and try again |
 | Failed while compiling / linking | the message names the log; please attach it to a bug report |

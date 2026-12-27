@@ -98,8 +98,8 @@ builder validates before anything is written:
 4. The prepared ELF's SHA-256 must equal the profile's (the hooks file pins it too); another executable
    version is rejected with its APP_VER.
 
-The launcher keeps its folder choices in `~/Library/Application Support/PS4Recomp/launcher.json`. The DLC
-and save choices are written to `config.toml` (`[dlc] folder`, `[saves] folder`), the keys the
+The launcher keeps the folders of the two games in `~/Library/Application Support/PS4Recomp/launcher.json`. The DLC,
+save, other game and menu choices are written to `config.toml` (`[dlc] folder`, `[saves] folder`), the keys the
 in-game menu edits; nothing else in the file changes. Then the build runs:
 
 | Stage | Work | Progress |
