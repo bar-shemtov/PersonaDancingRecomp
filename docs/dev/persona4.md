@@ -29,7 +29,7 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
 | Tables | Songs, outfits and stages are read from the user's `eboot.bin` and archives at the start |
 | Song display | Notes, score, gauge, FEVER, the name and the logo are P4D's own code (`danceUiMain.c`), copied by `pkg/graft`. The scene calls it as it calls P3D's. `p3d_display_*` translate what differs |
 | Opening | P4D's logo and its wipes, chosen by its own random rule, with their sounds |
-| Voices | The audience, the partner and the others on the stage talk by P4D's code, with P4D's voices |
+| Voices | The audience, the partner and the others on the stage talk by P4D's code, with P4D's voices. In the menus dancers answer when their song, they as a partner or a costume is chosen: `p3d_menu_voice` and `p3d_outfit_voice` pick the lines as P4D does |
 | Ending | The persona at the end of a song, with its music |
 | Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
 | Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read |
@@ -56,6 +56,10 @@ Differences between the two programs that have caused faults:
 - **Executable.** One dump tool names the section table in the header of `eboot.bin`, another does not. Both builders ignore it.
 - **Costume numbers.** P3D takes the costumes of everyone but its own dancers for P5D's (`0xd09a0`). Costume 27 is an add-on there,
   and the model waited for that add-on for ever. `p3d_costume_addon` answers "none" for P4D's dancers.
+- **Costume records.** P3D's disc still has a list of costumes for dancers 1 to 32 (`dressFormat000.bin`), but of an older form: the
+  height of the shoes is a whole number in the byte where P3D has the parts of the model to hide, as bits. It hid the skin of the
+  face in many outfits of Rise and Kanami and gave everybody the height 0. `p3d_costume_record` clears it and takes the height from
+  P4D's `costume_info_table.arc`.
 
 ## Known limits
 
