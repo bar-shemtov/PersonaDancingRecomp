@@ -1,8 +1,9 @@
 # UI design
 
 One look and one set of interaction rules for every screen this project draws itself. The screens should
-feel like part of the game: bright saturated blue, white capitals, a triangle mosaic, a large ringed disc,
-white selection bands, white button-hint pills and light dialogue boxes. All shapes are drawn in code. No
+feel like part of the game. Persona 3's look: bright saturated blue, white capitals, a triangle mosaic, a large
+ringed disc, white selection bands, white button-hint pills and light dialogue boxes. Persona 5's look: red
+and black shards, stars inside each other, cut-out letters and boxes with crooked edges. All shapes are drawn in code. No
 game images, fonts, logos, characters or other game files belong in the repository.
 
 The values live in [`runtime/gpu/ps4gpu/ui_theme.h`](../../runtime/gpu/ps4gpu/ui_theme.h), plain `#define`
@@ -20,10 +21,13 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 
 ## Setup and settings
 
-Desktop setup follows **Game → Extras → Build → Play**. On iPhone and iPad the
-third step is **Import** because the Mac has already built the code. Highlight
-the current step, validate the game before moving on and allow skipping extras.
-Show build progress by default and keep the full log behind Show Details.
+The desktop launchers have one screen: the two games side by side, each with one main button that says
+what comes next (Add game, Build, Update, Play). Folders and options are one step away, in a box over it,
+and a change there is saved at once. On iPhone and iPad setup goes **Game → Extras → Import → Play**, because
+the Mac has already built the code.
+
+Validate a game before building it. Show the build's progress by default and keep the full log behind
+Details.
 
 In CONFIG the game draws PORT with its own cursor, sounds and button legend.
 Use short labels. Reserve extra text for consequences such as replacing saves,
@@ -63,6 +67,12 @@ pairs in use and that this table matches the header.
 | `PINK` | `#FF4FA8` | mosaic only |
 | `PURPLE` | `#7A4BE0` | mosaic only |
 | `LIME` | `#B8F03C` | mosaic only |
+| `P5_RED` | `#D50A14` | Persona 5's look: backdrop and selected band; only white text on it |
+| `P5_DEEP` | `#7C0208` | Persona 5's look: shade of the backdrop |
+| `P5_BLACK` | `#0B0A0C` | Persona 5's look: plates and list panels; text on white |
+| `P5_SMOKE` | `#2A272B` | Persona 5's look: rows on black |
+| `P5_MUTED` | `#D9D2D4` | Persona 5's look: secondary text on black |
+| `P5_CYAN` | `#6CF0EE` | Persona 5's look: switches that are on (black text), ornaments |
 
 ## Type, spacing and shape
 
@@ -72,7 +82,9 @@ pairs in use and that this table matches the header.
   `INK`). Sentences, rows and button titles keep normal case. Screen readers get the text as written.
 - Spacing steps: 4, 8, 12, 16, 24 pt. Corners 6 pt. Tappable controls are at least 48 pt high. Dialogs
   are at most 560 pt wide.
-- Only name tags lean (0.2 pt sideways per pt of height). Rows, buttons and boxes are upright.
+- In Persona 3's look only name tags lean (0.2 pt sideways per pt of height); rows, buttons and boxes are
+  upright. In Persona 5's the edges of boxes and buttons do not meet at right angles, and titles and main
+  buttons are turned by 2 to 5 degrees.
 
 ## Components
 
@@ -92,13 +104,15 @@ pairs in use and that this table matches the header.
   shrinks the button and lights an amber glow; the d-pad lights the pressed arm; a stick's cap moves.
 - **In-game settings menu**: see [below](#in-game-settings-menu). The quit and restart questions are
   dialogue boxes with an amber primary answer.
-- **macOS launcher**: one dialogue box per step on the backdrop, its name tag naming the step. Buttons are
-  amber (the Return key's action) or white with blue text; keyboard focus is the system's focus ring.
-  `tools/dev/launcher_preview.py --output generated/macos/launcher-preview` renders every step to PNG
-  files without showing a window, building or running anything.
-- **Linux launcher**: the same steps and boxes as the macOS launcher. Buttons are at least 48 pt high, the
-  amber one answers Return, and keyboard or controller focus is the amber outline of the in-game menu.
-  `persona-dancing-launcher --preview DIR` renders every step to PNG files the same way.
+- **Launchers** (macOS and Linux, the same design): the window is torn in two, Persona 3 at the left on its disc
+  and mosaic, Persona 5 at the right on red shards and stars. Each half has the game's name, its main button,
+  what is in the game, and "Folders & options…". The black bar below them holds the switch that puts the songs,
+  dancers and SOCIAL of both games in either one. A box over the window has the style of its game. The
+  button Return presses is the filled one.
+- `tools/dev/launcher_preview.py --output generated/macos/launcher-preview` renders the macOS launcher's screens
+  to PNG files without building or running anything. `tools/dev/linux_launcher_preview.py --output
+  generated/macos/linux-launcher-preview` does so for the Linux launcher on a Mac; on Linux it is
+  `persona-dancing-launcher --preview DIR`.
 
 Over gameplay, draw only what the player asked for (menu, overlay) or must see (pause button, hold
 progress), keep it small and away from the note targets, and add no backdrop or decoration.

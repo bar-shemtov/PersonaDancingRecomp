@@ -36,6 +36,13 @@
 #define PS4_UI_PINK 0xFF4FA8       /* mosaic only */
 #define PS4_UI_PURPLE 0x7A4BE0     /* mosaic only */
 #define PS4_UI_LIME 0xB8F03C       /* mosaic only */
+/* Persona 5's look, beside the blue of Persona 3's: red, black and white, with hard torn edges. */
+#define PS4_UI_P5_RED 0xD50A14     /* backdrop, the selected band; only white text on it */
+#define PS4_UI_P5_DEEP 0x7C0208    /* shade of the backdrop */
+#define PS4_UI_P5_BLACK 0x0B0A0C   /* plates and list panels; text on white */
+#define PS4_UI_P5_SMOKE 0x2A272B   /* rows on black */
+#define PS4_UI_P5_MUTED 0xD9D2D4   /* secondary text on black */
+#define PS4_UI_P5_CYAN 0x6CF0EE    /* switches that are on, ornaments */
 
 /* Spacing and shape. Rows and buttons are nearly square boxes; only name tags lean (horizontal run per
  * unit of height, about 11 degrees). Headings are heavy upright capitals with a hard drop shadow. */

@@ -25,6 +25,10 @@ PAIRS = [
     *((text, ground) for text in ("ROW", "INK", "INK_SOFT", "DANGER", "AMBER_TEXT") for ground in ("WHITE", "PAPER")),
     # primary buttons and selected segments
     ("INK", "ORANGE"),
+    # Persona 5's look
+    *(("WHITE", ground) for ground in ("P5_RED", "P5_DEEP", "P5_BLACK", "P5_SMOKE")),
+    *(("P5_MUTED", ground) for ground in ("P5_BLACK", "P5_SMOKE", "P5_DEEP")),
+    ("P5_BLACK", "WHITE"), ("P5_BLACK", "P5_CYAN"), ("P5_RED", "WHITE"),
     # the button symbols
     ("CROSS", "INK"), ("CIRCLE", "INK"), ("SQUARE", "INK"), ("TRIANGLE", "INK"),
 ]
