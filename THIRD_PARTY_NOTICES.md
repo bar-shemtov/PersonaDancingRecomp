@@ -8,7 +8,9 @@ of the license-file table); nothing here is legal advice.
 
 **This repository contains no game data.** The Persona 3 Dancing in Moonlight executable,
 assets and DLC are supplied by the user from their own decrypted dump and stay in ignored
-paths (see `README.md`). Nothing game-derived is part of any shared build.
+paths (see `README.md`). Nothing game-derived is part of any shared
+build, except nine black and white portraits of Persona 3 characters (`p3d_portrait_data.c`), drawn from pictures of
+the game's 3D models. The characters belong to ATLUS.
 
 How third-party code reaches you:
 

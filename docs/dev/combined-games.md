@@ -76,6 +76,12 @@ functions differ.
   Without it `p3d_title_look` answers with the running game.
 - The next dancer of the main menu comes from `140d50` (P5D `144010`), a list of each dancer's friends. With the
   other game's folder the casts take turns.
+- Beside the dancer, Persona 5's menu shows a black and white portrait. It finds the picture by the dancer's number
+  without the hundreds (`5c8c40`), so the Persona 3 cast got those of Persona 5's and Elizabeth had none.
+  `p3d_portraits.c` asks for more textures with the menu's own and fills them with the pictures of
+  `p3d_portrait_data.c`. `tools/dev/portraits.py` draws those from pictures of the 3D models in COLLECTION's View Mode;
+  the patterns behind them are our own. The dancer's height on the stage comes from a table with the same numbers
+  (`43e8f0`), where Morgana and the twins are raised; `p3d_hook_menu_place` picks the rows for Junpei, Ken and Elizabeth.
 
 The title screen still looks like the running game.
 

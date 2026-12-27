@@ -885,6 +885,24 @@
       "function": "p3d_results_close",
       "expect": "push rbp",
       "reason": "menu look: the results' task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c)"
+    },
+    {
+      "address": "0x1461f3",
+      "function": "p3d_hook_portraits",
+      "expect": "lea rdi, ptr [rsp+0x60]",
+      "reason": "Persona 5's main menu: its portraits were requested; also those of the Persona 3 cast (pkg/runtime/games/p3d/p3d_portraits.c)"
+    },
+    {
+      "address": "0x14d32b",
+      "function": "p3d_hook_portrait",
+      "expect": "call 0x206860",
+      "reason": "Persona 5's main menu: a portrait is looked up, [r13+0x4] = dancer, rsi = its name; the Persona 3 cast has its own (pkg/runtime/games/p3d/p3d_portraits.c)"
+    },
+    {
+      "address": "0x147fbc",
+      "function": "p3d_hook_menu_place",
+      "expect": "lea rdi, ptr [rip+0x2f96e9]",
+      "reason": "Persona 5's main menu: a dancer's place on the stage is looked up, ebx = dancer; the Persona 3 cast needs other rows (pkg/runtime/games/p3d/p3d_portraits.c)"
     }
   ]
 }
