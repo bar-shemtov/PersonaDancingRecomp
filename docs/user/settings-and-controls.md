@@ -110,7 +110,8 @@ the personas at the end. They are open from the start. Its story is not included
 `persona4.bin` next to the game's save; copy both when you move a save.
 
 The voices follow the language set in CONFIG. The US release has English voices only, so Japanese ones need a second copy of the
-game that has them, chosen under **Persona 4 in Japanese**. On iPhone and iPad copy it into the app's folder as `persona4-japanese`.
+game that has them, chosen under **Persona 4 in Japanese**. On iPhone and iPad copy it into the app's folder as `persona4-japanese`. Of that copy only
+`data/ps4.cpk` is used, so a folder with just that file is enough.
 
 ## Shortcuts
 
