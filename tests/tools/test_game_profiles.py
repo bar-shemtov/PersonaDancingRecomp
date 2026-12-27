@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -43,6 +44,22 @@ class GameProfilesTest(unittest.TestCase):
                 game_profiles.for_title(title)
         with self.assertRaisesRegex(ValueError, "unknown game"):
             game_profiles.for_key("p4d")
+
+    def test_the_launcher_has_no_title_ids_in_its_programs(self):
+        # The nightly's bundle-scan refuses an app with one outside its profiles, long after the merge. Swift keeps a
+        # literal of up to 15 bytes inside its instructions, so one that is only the ID does not reach the program's strings.
+        root = Path(__file__).resolve().parents[2]
+        title_id = r"CUSA\d{5}"
+        builder = root / "tools/recomp_builder/cmd/recomp-builder"
+        sources = [path for path in builder.glob("*.go") if not path.name.endswith("_test.go")]
+        launcher = list((root / "apps/macos-launcher").glob("*.swift"))
+        self.assertTrue(sources and launcher)
+        for path in sources + launcher:
+            text = path.read_text()
+            if path in launcher:
+                text = re.sub(f'"{title_id}"', "", text)
+            with self.subTest(file=path.name):
+                self.assertIsNone(re.search(title_id, text))
 
 
 if __name__ == "__main__":

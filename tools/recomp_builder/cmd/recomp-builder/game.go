@@ -36,7 +36,10 @@ type Profile struct {
 	OtherGame     string `json:"other_game"` // name of the game whose songs can be added
 	// Grafts: title ID of another game -> the file that says which of its functions to copy.
 	Grafts map[string]string `json:"grafts"`
-	dir    string
+	// Persona4: title ID of Persona 4: Dancing All Night, where its songs can be added. Only profiles may hold title
+	// IDs; bundle-scan refuses an app with one in a program.
+	Persona4 string `json:"persona4_title_id"`
+	dir      string
 }
 
 // GameInfo is a validated game folder.
@@ -173,7 +176,7 @@ func checkGame(dir, resources string) (*GameInfo, error) {
 	}
 	sum := sha256.Sum256(data)
 	info.EbootSHA = hex.EncodeToString(sum[:])
-	image, err := ps4.PlaintextImage(data)
+	image, err := ps4.ExecutableImage(data)
 	if err != nil {
 		var fe *ps4.FormatError
 		if errors.As(err, &fe) && (strings.Contains(fe.Msg, "encrypted") || strings.Contains(fe.Msg, "not backed by plaintext") ||
@@ -346,14 +349,14 @@ func checkPersona4(dir string, profile *Profile) (*ps4.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info.TitleID != persona4Title {
-		return nil, &userError{"unsupported-title", fmt.Sprintf("This is %s (%s), not Persona 4: Dancing All Night (%s).",
-			info.Title, info.TitleID, persona4Title)}
-	}
-	if profile.Grafts[persona4Title] == "" {
+	if profile.Grafts[profile.Persona4] == "" {
 		return nil, &userError{"unsupported-title", "Persona 4's songs cannot be added to " + profile.Name + " yet."}
 	}
-	data, err := os.ReadFile(filepath.Join(profile.dir, profile.Grafts[persona4Title]))
+	if info.TitleID != profile.Persona4 {
+		return nil, &userError{"unsupported-title", fmt.Sprintf("This is %s (%s), not Persona 4: Dancing All Night (%s).",
+			info.Title, info.TitleID, profile.Persona4)}
+	}
+	data, err := os.ReadFile(filepath.Join(profile.dir, profile.Grafts[profile.Persona4]))
 	var graft struct {
 		From string `json:"from_executable_sha256"`
 	}
@@ -364,7 +367,7 @@ func checkPersona4(dir string, profile *Profile) (*ps4.Image, error) {
 	if err != nil {
 		return nil, &userError{"not-game", "eboot.bin cannot be read: " + err.Error()}
 	}
-	image, err := ps4.PlaintextImage(eboot)
+	image, err := ps4.ExecutableImage(eboot)
 	if err != nil {
 		return nil, &userError{"encrypted", "eboot.bin of Persona 4 is encrypted or not a PS4 executable (" + err.Error() + ")."}
 	}
@@ -474,8 +477,6 @@ type folders struct {
 	persona4, persona4DLC, persona4Japanese       string
 }
 
-const persona4Title = "CUSA12112"
-
 // folderKeys are the folders' names in events and --clear, with their section and key in config.toml.
 var folderKeys = map[string][2]string{"dlc": {"dlc", "folder"}, "saves": {"saves", "folder"},
 	"other-game": {"otherGame", "folder"}, "other-dlc": {"otherGame", "dlcFolder"},
@@ -493,7 +494,7 @@ func setFolders(gameDir, resources, support string, chosen folders) int {
 	}
 	if err == nil && chosen.persona4Japanese != "" { // only its sounds are used, whatever its executable is
 		var info *GameInfo
-		if info, err = readGameFolder(chosen.persona4Japanese); err == nil && info.TitleID != persona4Title {
+		if info, err = readGameFolder(chosen.persona4Japanese); err == nil && info.TitleID != game.Profile.Persona4 {
 			err = &userError{"unsupported-title", "This is " + info.Title + ", not Persona 4: Dancing All Night."}
 		}
 	}

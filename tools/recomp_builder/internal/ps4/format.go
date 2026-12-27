@@ -192,6 +192,20 @@ type Image struct {
 	Entry     uint64
 }
 
+// ExecutableImage is PlaintextImage without what differs between dump tools: whether the header names the section
+// table, which no loaded code or data depends on. Profiles name the SHA-256 of this image, and
+// tools/full_boot_build.py prepares the same one.
+func ExecutableImage(data []byte) (*Image, error) {
+	image, err := PlaintextImage(data)
+	if err != nil {
+		return nil, err
+	}
+	image.ELF = bytes.Clone(image.ELF)
+	clear(image.ELF[40:48]) // e_shoff
+	clear(image.ELF[58:64]) // e_shentsize, e_shnum, e_shstrndx
+	return image, nil
+}
+
 // SHA256 is the hex digest of the reconstructed ELF.
 func (i *Image) SHA256() string {
 	sum := sha256.Sum256(i.ELF)
