@@ -106,8 +106,10 @@ struct Game: Identifiable {
     var workingDir = ""
     // From its config.toml.
     var dlc = "", saves = "", otherGame = "", otherDLC = "", menus = "auto"
+    var persona4 = "", persona4DLC = "", persona4Japanese = ""
 
     var short: String { look == .p3 ? "Persona 3" : "Persona 5" }
+    var takesPersona4: Bool { look == .p3 } // the builder copies its functions into Persona 3 only
     var usable: Bool { [.unbuilt, .stale, .ready, .building, .running].contains(state) }
     var supportFolder: URL { LauncherSettings.supportRoot.appendingPathComponent(id) }
 }
@@ -245,6 +247,8 @@ final class LauncherModel: ObservableObject {
             games[i].version = text("app_ver")
             (games[i].dlc, games[i].saves) = (text("dlc"), text("saves"))
             (games[i].otherGame, games[i].otherDLC) = (text("other-game"), text("other-dlc"))
+            (games[i].persona4, games[i].persona4DLC) = (text("persona4"), text("persona4-dlc"))
+            games[i].persona4Japanese = text("persona4-japanese")
             games[i].menus = text("menus").isEmpty ? "auto" : text("menus")
             games[i].executable = text("executable")
             games[i].workingDir = text("working_dir")
@@ -309,6 +313,10 @@ final class LauncherModel: ObservableObject {
     }
     func chooseSaves(_ i: Int) {
         if let folder = choose("Choose the folder with your save data of \(games[i].short) Dancing.") { set(i, ["--saves", folder]) }
+    }
+
+    func choosePersona4(_ i: Int, _ option: String, _ what: String) {
+        if let folder = choose("Choose \(what).") { set(i, [option, folder]) }
     }
 
     // MARK: build
@@ -661,7 +669,8 @@ struct GameSide: View {
     private var facts: some View {
         VStack(alignment: .leading, spacing: PS4_UI_SPACE_S) {
             let joined = !game.otherGame.isEmpty
-            fact("music.note.list", joined ? "Songs and dancers of both games" : "Songs of \(game.short)")
+            fact("music.note.list", !game.persona4.isEmpty ? "Songs and dancers of \(joined ? "all three games" : "\(game.short) and 4")"
+                                    : joined ? "Songs and dancers of both games" : "Songs of \(game.short)")
             fact("bag.fill", game.dlc.isEmpty ? "No DLC folder" : joined && !game.otherDLC.isEmpty ? "DLC of both games" : "DLC added")
             fact("paintpalette.fill", menusName)
         }
@@ -741,6 +750,23 @@ struct SettingsPanel: View {
             Divider()
             row("DLC", game.dlc, "One folder for each add-on. Optional.", clear: "Clear", { model.set(i, ["--clear", "dlc"]) }) { model.chooseDLC(i) }
             row("Saves", game.saves, "In the app's own folder", clear: "Clear", { model.set(i, ["--clear", "saves"]) }) { model.chooseSaves(i) }
+            if game.takesPersona4 {
+                Divider()
+                row("Persona 4", game.persona4, "Dancing All Night (CUSA12112): adds its songs, dancers and outfits. Optional.", clear: "Remove",
+                    { model.set(i, ["--clear", "persona4"]) }) {
+                    model.choosePersona4(i, "--persona4", "the decrypted folder of Persona 4: Dancing All Night, with eboot.bin and sce_sys")
+                }
+                if !game.persona4.isEmpty {
+                    row("Persona 4 DLC", game.persona4DLC, "One folder for each add-on. Optional.", clear: "Clear",
+                        { model.set(i, ["--clear", "persona4-dlc"]) }) {
+                        model.choosePersona4(i, "--persona4-dlc", "the folder that contains the DLC folders of Persona 4")
+                    }
+                    row("Persona 4 in Japanese", game.persona4Japanese, "A folder of the game with Japanese voices. Optional.", clear: "Clear",
+                        { model.set(i, ["--clear", "persona4-japanese"]) }) {
+                        model.choosePersona4(i, "--persona4-japanese", "a folder of Persona 4: Dancing All Night with Japanese voices")
+                    }
+                }
+            }
             Divider()
             HStack {
                 Text("Menus").font(.headline.weight(.heavy))

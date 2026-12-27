@@ -30,7 +30,7 @@ import tempfile
 
 import bootstrap
 import linux_runtime
-from full_boot_build import intake, prepare_game, prepare_other_game
+from full_boot_build import intake, prepare_game, prepare_other_game, prepare_persona4
 from linux_preflight import c_compiler
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,6 +158,7 @@ def main():
     source.add_argument("--game", type=Path)
     source.add_argument("--smoke", action="store_true")
     parser.add_argument("--other-game", type=Path, help="folder of the other game, for the display of its songs and events")
+    parser.add_argument("--persona4", type=Path, help="folder of Persona 4: Dancing All Night, for its songs (P3D only)")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check", action="store_true", help="only validate the --game folder")
     parser.add_argument("--opt", choices=("0", "1", "2", "3", "s"), default="2")
@@ -195,6 +196,8 @@ def main():
             profile = Path(prepared["hooks"])
             if args.other_game:
                 other = other_display(args.other_game.resolve(), work / "input/other", profile)
+            if args.persona4:
+                other = [*other, *prepare_persona4(args.persona4.resolve(), work / "input/persona4", profile)]
         else:
             guest = assemble(work, compiler, "start_guest")
         stage("translator", "Building the translator")
