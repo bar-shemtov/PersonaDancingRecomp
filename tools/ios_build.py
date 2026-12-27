@@ -260,7 +260,7 @@ def write_app_icons(app: Path, icon: Path, game: dict) -> dict:
 
 
 def make_app(output: Path, binary: Path, name: str, bundle_id: str, sdk: str, gpu: dict | None,
-             game: dict) -> Path:
+             game: dict, pipelines: Path | None = None) -> Path:
     app = output / f"{name}.app"
     app.mkdir()
     shutil.copy2(binary, app / "ps4_app")
@@ -299,6 +299,8 @@ def make_app(output: Path, binary: Path, name: str, bundle_id: str, sdk: str, gp
     # finds it in the bundle's resource path; a copy in the app's Documents folder takes precedence
     # (tools/ios_device_run.py --guest-image, for development).
     shutil.copy2(output / "src/guest_image.bin", app / "guest_image.bin")
+    if pipelines:  # shaders and pipelines met on another device (docs/dev/pipeline-cache.md)
+        shutil.copy2(pipelines, app / "pipelines.bin")
     return app
 
 
@@ -350,6 +352,9 @@ def main() -> int:
                         help="your extracted, decrypted game folder (eboot.bin and sce_sys/param.sfo), as for "
                              "full_boot_build.py --game; default: the intake layout under local/p3d/intake-1")
     parser.add_argument("--other-game", type=Path, help="folder of the other game, as for full_boot_build.py")
+    parser.add_argument("--pipelines", type=Path, metavar="FILE",
+                        help="pipelines.bin of the same game from this Mac (docs/dev/pipeline-cache.md): the "
+                             "iPhone then builds its shaders while the game starts, from the first song on")
     parser.add_argument("--app-dir", type=Path,
                         help="extracted game folder for the title and icon (default: --game, $PS4_APP_DIR or the "
                              "CUSA12636 folder used by full_boot_build)")
@@ -359,6 +364,8 @@ def main() -> int:
         output = args.output.resolve()
         if not output.is_relative_to(ROOT / "generated/ios") or output.exists():
             raise ValueError("Choose a fresh generated/ios/ build output")
+        if args.pipelines and not args.pipelines.is_file():
+            raise ValueError(f"{args.pipelines} is not a file")
         gpu = None
         if args.gpu_backend == "shadps4":
             if args.sdk != "iphoneos":
@@ -407,7 +414,7 @@ def main() -> int:
         stage = "link"
         app_dir = (args.app_dir or args.game or Path(os.environ.get("PS4_APP_DIR") or full.APP_DIR)).resolve()
         game = game_identity(app_dir)
-        app = make_app(output, source / "ps4_app", args.name, args.bundle_id, args.sdk, gpu, game)
+        app = make_app(output, source / "ps4_app", args.name, args.bundle_id, args.sdk, gpu, game, args.pipelines)
         manifest["game_assets"] = {key: value for key, value in game.items() if key != "icon"}
         manifest["bundle_mach_o"] = check_bundle(app, args.sdk, signed=False)
         stage = "app"

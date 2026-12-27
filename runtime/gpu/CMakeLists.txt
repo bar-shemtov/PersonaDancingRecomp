@@ -123,9 +123,28 @@ set(VC_COMMON
     ${SRC}/common/string_util.cpp
     ${SRC}/common/recursive_lock.cpp
     ${GPU}/shim/core/memory_shim.cpp
-    ${GPU}/shim/video_core/cache_storage_shim.cpp)
+    ${GPU}/shim/video_core/pipeline_store.cpp)
 add_library(ps4gpu_video STATIC ${VC_SOURCES} ${VC_COMMON})
 add_dependencies(ps4gpu_video host_shaders)
+# The pipeline cache of earlier runs is used only while the sources that made it are the same.
+file(GLOB_RECURSE CACHE_ID_SOURCES CONFIGURE_DEPENDS ${SRC}/shader_recompiler/*.cpp ${SRC}/shader_recompiler/*.h
+     ${SRC}/video_core/amdgpu/*.cpp ${SRC}/video_core/amdgpu/*.h ${PS4GPU_SIRIT_DIR}/src/*.cpp)
+foreach(name vk_pipeline_cache.cpp vk_pipeline_cache.h vk_pipeline_serialization.cpp vk_graphics_pipeline.cpp
+             vk_graphics_pipeline.h vk_compute_pipeline.cpp vk_compute_pipeline.h liverpool_to_vk.cpp liverpool_to_vk.h)
+    list(APPEND CACHE_ID_SOURCES ${SRC}/video_core/renderer_vulkan/${name})
+endforeach()
+list(SORT CACHE_ID_SOURCES COMPARE FILE_BASENAME)
+string(REPLACE ";" "\n" CACHE_ID_LIST "${CACHE_ID_SOURCES}")
+file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/cache_id/sources.txt CONTENT "${CACHE_ID_LIST}\n")
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/cache_id/ps4gpu_cache_id.h
+    COMMAND ${CMAKE_COMMAND} -DLIST=${CMAKE_BINARY_DIR}/cache_id/sources.txt
+            -DOUT=${CMAKE_BINARY_DIR}/cache_id/ps4gpu_cache_id.h -P ${GPU}/cache_id.cmake
+    DEPENDS ${CACHE_ID_SOURCES} ${GPU}/cache_id.cmake ${CMAKE_BINARY_DIR}/cache_id/sources.txt
+    VERBATIM)
+add_custom_target(ps4gpu_cache_id DEPENDS ${CMAKE_BINARY_DIR}/cache_id/ps4gpu_cache_id.h)
+add_dependencies(ps4gpu_video ps4gpu_cache_id)
+target_include_directories(ps4gpu_video PRIVATE ${CMAKE_BINARY_DIR}/cache_id)
 target_include_directories(ps4gpu_video PUBLIC ${HOST_SHADERS_INCLUDE}
     ${PS4GPU_VMA_DIR}/include ${PS4GPU_HALF_DIR}/include ${EXT}/renderdoc ${EXT}/stb)
 if(APPLE)
@@ -233,6 +252,8 @@ add_executable(srt_walker_test ${GPU}/tools/srt_walker_test.cpp)
 target_link_libraries(srt_walker_test PRIVATE ps4gpu_recompiler)
 add_executable(perf_overlay_test ${GPU}/tools/perf_overlay_test.cpp)
 target_include_directories(perf_overlay_test PRIVATE ${GPU}/ps4gpu)
+add_executable(pipeline_store_test ${GPU}/tools/pipeline_store_test.cpp ${GPU}/shim/video_core/pipeline_store.cpp)
+target_include_directories(pipeline_store_test PRIVATE ${GPU}/shim)
 add_executable(sr_harness ${GPU}/tools/sr_harness.cpp ${GPU}/tools/sharp_oracle.cpp)
 target_link_libraries(sr_harness PRIVATE ps4gpu_recompiler)
 add_executable(gpu_replay ${GPU}/tools/gpu_replay_main.cpp)

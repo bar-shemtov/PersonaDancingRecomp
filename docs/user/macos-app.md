@@ -73,6 +73,7 @@ Dancing with `CUSA12380` in place of `CUSA12636`):
 | --- | --- |
 | `launcher.json` | the game folders you chose in the launcher |
 | `CUSA12636/config.toml` | the game's settings, written with the defaults at the game's first start (in the game: F1 or L3+R3) |
+| `CUSA12636/pipelines.bin` | the shaders the game has met, prepared at each start |
 | `CUSA12636/addcont/` | default DLC folder |
 | `saves/` | default save folder |
 | `CUSA12636/app-build/current/` | the built game (`game/<title>.app`, `game/guest_image.bin`), the generated C sources (`src/`, used for the iPhone/iPad build) and `build.log` |

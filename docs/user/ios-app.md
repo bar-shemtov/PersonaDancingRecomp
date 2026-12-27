@@ -48,6 +48,10 @@ the first folder there that contains `eboot.bin` and `sce_sys/param.sfo`. Settin
 `config.toml` (in the game: CONFIG → PORT or hold L3+R3), logs in `logs/ps4-recomp.log`, both
 visible in the Files app under the app's name.
 
+**Play on the Mac first, if you can.** The game compiles each effect's shader the first time it appears, which
+stops it for a moment. The iPhone/iPad build takes along the shaders the game has met on your Mac and
+prepares them while the game starts.
+
 ## iPhone Duo (foldable)
 
 On the inside display, rotate to portrait for a two-screen layout. The game occupies the upper

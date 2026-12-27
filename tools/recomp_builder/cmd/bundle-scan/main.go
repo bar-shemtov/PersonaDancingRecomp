@@ -42,7 +42,7 @@ func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 var (
-	gameNames = regexp.MustCompile(`(?i)^(eboot\..*|.*\.sfo|.*\.s?prx|guest_image\.bin|code_[0-9]+\.c|icon0\.(png|dds)|pic[0-9]\.(png|dds)|.*\.at9|.*\.pkg|param\.json|npbind\.dat|nptitle\.dat|playgo-.*)$`)
+	gameNames = regexp.MustCompile(`(?i)^(eboot\..*|.*\.sfo|.*\.s?prx|guest_image\.bin|pipelines\.bin|code_[0-9]+\.c|icon0\.(png|dds)|pic[0-9]\.(png|dds)|.*\.at9|.*\.pkg|param\.json|npbind\.dat|nptitle\.dat|playgo-.*)$`)
 	titleIDs  = regexp.MustCompile(`(CUSA|PCAS|PCJS|PCKS|PLAS|PLJM|PLJS|PCSA|PCSE|PCSG|PCSH)[0-9]{5}`)
 	gamePaths = regexp.MustCompile(`local/p3d|local/p5d|intake-[0-9]|extracted/CUSA|generated/p3d|generated/ios|game-files/`)
 	// A user's home folder or the checkout in a shared package is an error (the libraries are built with

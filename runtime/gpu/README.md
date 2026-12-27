@@ -44,7 +44,8 @@ The complete list of third-party components, revisions and licenses is `THIRD_PA
 | `ps4gpu/menu.*`, `menu_font.cpp` | in-game settings menu (Dear ImGui over the blit, dynamic rendering, only while open) |
 | `ps4gpu/guest_memory.*` | bounds-checked guest window, backing view, fatal context |
 | `shim/` | replacements for emulator subsystems the GPU code references |
-| `tools/` | `srt_walker_test`, `perf_overlay_test`, `ps4gpu_seam_test`, `sr_harness`, `gpu_replay` (development) |
+| `shim/video_core/pipeline_store.*`, `cache_id.cmake` | shaders and pipelines kept between runs and built while the game starts ([pipeline cache](../../docs/dev/pipeline-cache.md)) |
+| `tools/` | `srt_walker_test`, `perf_overlay_test`, `pipeline_store_test`, `ps4gpu_seam_test`, `sr_harness`, `gpu_replay` (development) |
 
 ## Build
 
@@ -52,6 +53,7 @@ The complete list of third-party components, revisions and licenses is `THIRD_PA
 python3 tools/build_ps4gpu.py build          # export + patch + CMake + KosmicKrisp -> build/ps4gpu/stage
 build/ps4gpu/cmake/srt_walker_test
 build/ps4gpu/cmake/perf_overlay_test
+build/ps4gpu/cmake/pipeline_store_test
 python3 tools/with_game_lock.py -- build/ps4gpu/cmake/ps4gpu_seam_test
 python3 tools/build_ps4gpu.py wire generated/p3d/boot-debug-N   # link a generated build against it
 ```

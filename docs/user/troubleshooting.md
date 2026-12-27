@@ -36,6 +36,9 @@ xattr -dr com.apple.quarantine "/Applications/Persona Dancing Recomp.app"
 
 - Frame-rate dips of a few seconds can follow a save and a few scene transitions (observed
   on an M1 Pro). See the known limits in [settings and controls](settings-and-controls.md#known-limits).
+- The game stops for a moment when an effect appears for the first time ever, for example in FEVER TIME: its
+  shader is compiled then. The game remembers it and prepares it at every later start, so play goes on
+  smoothly from the second time. An iPhone app built on a Mac starts with what the game has met on that Mac.
 - Lower the render resolution or the frame-rate cap in the in-game settings menu (F1 on a Mac).
   The 30 fps cap halves the game speed; the menu says so.
 - The game reports unsupported instructions or imports by stopping with a diagnostic instead of
@@ -50,6 +53,7 @@ Under `~/Library/Application Support/PS4Recomp/CUSA12636/` (in Finder: Go > Go t
   `logs/game.previous.log` is the run before. A game started with the developer tools prints to the
   terminal instead.
 - `config.toml`: the settings, created with the defaults when the game starts for the first time.
+- `pipelines.bin`: the shaders the game has met. It can be deleted; the game collects them again.
 - `app-build/current/build.log` and `app-build/last-failed-build.log`: the last build and the last
   failed one; `ios-build/build.log`: the last iPhone/iPad build.
 

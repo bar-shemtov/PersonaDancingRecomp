@@ -62,6 +62,7 @@ extern "C" kern_return_t mach_vm_remap(vm_map_t target_task, mach_vm_address_t* 
 #include "sdl_window.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
+#include "video_core/pipeline_store.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
@@ -971,6 +972,8 @@ extern "C" int ps4gpu_init(const Ps4GpuConfig* cfg) {
 
     auto& settings = EmulatorSettings.s;
     settings.vk_validation = cfg->validation != 0;
+    Storage::SetPipelineStorePath(cfg->pipeline_cache_path ? cfg->pipeline_cache_path : "",
+                                  cfg->pipeline_cache_seed ? cfg->pipeline_cache_seed : "");
 
     g_state = new State;
     g_state->cfg = *cfg;
@@ -1036,11 +1039,13 @@ extern "C" int ps4gpu_pause(uint32_t timeout_ms) {
             // It parks first: it may be waiting for a frame the present thread has to free.
             g_state->liverpool->SendCommand([] {
                 g_state->rasterizer->Finish(); // submit what is recorded and wait for the GPU
+                g_state->rasterizer->GetPipelineCache().PauseBuilding(true);
                 std::unique_lock park{g_pause.mutex};
                 g_pause.gpu_parked = true;
                 g_pause.cv.notify_all();
                 g_pause.cv.wait(park, [] { return !g_pause.requested; });
                 g_pause.gpu_parked = false;
+                g_state->rasterizer->GetPipelineCache().PauseBuilding(false);
             });
             lk.lock();
         }

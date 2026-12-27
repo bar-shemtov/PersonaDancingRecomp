@@ -61,6 +61,11 @@ typedef struct Ps4GpuConfig {
     void (*on_irq)(uint32_t id, void *user);
     void (*on_flip)(const Ps4GpuFlipDone *done, void *user);
     void *user;
+    /* File with the shaders and pipelines of earlier runs, which are built while the game starts
+     * instead of when they are first drawn (docs/dev/pipeline-cache.md), or NULL for none. The seed
+     * is a read-only file of the same kind that is copied when it knows more, or NULL. */
+    const char *pipeline_cache_path;
+    const char *pipeline_cache_seed;
 } Ps4GpuConfig;
 
 #ifdef __APPLE__
