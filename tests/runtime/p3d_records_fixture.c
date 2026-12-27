@@ -18,6 +18,7 @@ static int asked;
 static void (*in_result)(GuestContext *ctx);
 
 int p3d_other_game_ready(void) { return ready; }
+void p3d_persona4_collection(GuestContext *ctx) { (void)ctx; }
 void ps4_hook_p3d_result_update(GuestContext *ctx) { (void)ctx, clicks++; }
 int p3d_title_as(int title) { const int before = title_now; title_now = title; return before; }
 int p3d_title_rules(int title) { const int before = rules_now; rules_now = title; return before; }
