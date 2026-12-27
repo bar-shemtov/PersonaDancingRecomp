@@ -12728,10 +12728,10 @@ index 0000000..883d6e9
 +int p3d_dev_song_hidden(uint32_t song);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
 new file mode 100644
-index 0000000..23df45f
+index 0000000..0fdcbf9
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_start.c
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,196 @@
 +// Direct start of a song for the development control (p3d_dev_control.h, `play`).
 +//
 +// The music select task starts a song like this: it fills a parameter block, creates the dance
@@ -12891,9 +12891,10 @@ index 0000000..23df45f
 +    const uint32_t state = MEM_U32(work);
 +    const int look = p3d_title_look() == 5;
 +    // The screen of the menu before must be gone; the wipe is removed here as in the select's state 2 (0x1aafe7).
-+    const uint64_t wipe = state == SELECT_START ? call(ctx, at->wipe[look].task, 0, 0) : 0;
-+    if (state == SELECT_START && call(ctx, at->fader_state, call(ctx, at->fader, 0, 0), 0) &&
-+        (!wipe || call(ctx, at->wipe[look].closed, 12, 0) & 0xff) && !waiting && p3d_dev_take_start(&start)) {
++    // Persona 5's may not be asked again once it is removed (mainMenuBG_P5.c:231).
++    const uint64_t wipe = state == SELECT_START && !waiting ? call(ctx, at->wipe[look].task, 0, 0) : 0;
++    if (state == SELECT_START && !waiting && call(ctx, at->fader_state, call(ctx, at->fader, 0, 0), 0) &&
++        (!wipe || call(ctx, at->wipe[look].closed, 12, 0) & 0xff) && p3d_dev_take_start(&start)) {
 +        if (wipe) call(ctx, at->wipe[look].remove, wipe, 0);
 +        waiting = p3d_persona4_song(start.song) ? 3 : 2;
 +    }
@@ -14493,10 +14494,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..8ae6764
+index 0000000..8b05d2b
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,1959 @@
+@@ -0,0 +1,1966 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -15164,6 +15165,13 @@ index 0000000..8ae6764
 +// Before 0x59b20 `push rbp`: the names of the files with the music of song edx.
 +void p3d_hook_music_files(GuestContext *ctx) {
 +    if (p3d_persona4_song((uint32_t)ctx->rdx)) ctx->rdx = music_of((uint32_t)ctx->rdx);
++}
++
++// Before 0x1c2c23 `call 0x1f55e0`: the song list plays the excerpt ebx, 78000 and the song's number.
++void p3d_hook_excerpt(GuestContext *ctx) {
++    enum { EXCERPTS = 78000 };
++    const uint32_t song = (uint32_t)ctx->rbx - EXCERPTS;
++    if (p3d_persona4_song(song)) ctx->rbx = EXCERPTS + music_of(song);
 +}
 +
 +// Replaces 0x1f60a0 (plays the music edi). It is one of the summonings' only during a Persona 4 song.
