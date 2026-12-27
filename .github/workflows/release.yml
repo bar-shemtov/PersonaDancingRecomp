@@ -1,7 +1,7 @@
 # Builds the game-free macOS launcher app (decision 0010) and the game-free Linux AppImage (decision 0012) and
 # publishes them (docs/dev/release-process.md).
 #
-#   push to main         prerelease nightly-<yyyymmdd>-<sha>; the newest NIGHTLY_KEEP (default 10) are kept
+#   push to main         prerelease nightly-<yyyymmdd>-<hhmm>-<sha>; the newest NIGHTLY_KEEP (default 10) are kept
 #   push of a tag v*     versioned release vX.Y.Z, marked as the latest release
 #   workflow_dispatch    on main with publish=true: the nightly; on any other ref, or without publish:
 #                        a dry run whose files are only a workflow artifact
@@ -42,7 +42,22 @@ env:
   HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
 
 jobs:
+  start:
+    name: Take the time for the names
+    # One time for both platforms. The releases page orders the releases of one day by tag name, so the time
+    # comes before the commit.
+    if: github.event_name != 'push' || github.ref_type == 'tag' || vars.NIGHTLY_DISABLED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      date: ${{ steps.time.outputs.date }}
+      time: ${{ steps.time.outputs.time }}
+    steps:
+      - id: time
+        run: date -u '+date=%Y-%m-%d%ntime=%H:%M' | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: start
     name: Build the game-free macOS app
     # The repository variable NIGHTLY_DISABLED=true stops the nightly on pushes (macOS minutes are billed
     # at a multiplier on private repositories); tags and manual runs still build.
@@ -79,9 +94,12 @@ jobs:
 
       - name: Release names
         id: names
+        env:
+          DATE: ${{ needs.start.outputs.date }}  # UTC
+          TIME: ${{ needs.start.outputs.time }}
         run: |
           short=${GITHUB_SHA::7}
-          date=$(date -u +%Y-%m-%d)
+          stamp=${DATE//-/}-${TIME/:/}
           base=$(plutil -extract CFBundleShortVersionString raw apps/macos-launcher/Info.plist)
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version=${GITHUB_REF_NAME#v}
@@ -90,9 +108,9 @@ jobs:
             fi
             label=""; tag=$GITHUB_REF_NAME; title="Persona Dancing Recomp $version"
           elif [ "$GITHUB_REF" = refs/heads/main ]; then
-            version=$base; label="nightly-${date//-/}-$short"; tag=$label; title="Nightly $date ($short)"
+            version=$base; label="nightly-$stamp-$short"; tag=$label; title="Nightly $DATE $TIME ($short)"
           else
-            version=$base; label="dev-${date//-/}-$short"; tag=""; title="Dry run $date $short"
+            version=$base; label="dev-$stamp-$short"; tag=""; title="Dry run $DATE $TIME $short"
           fi
           {
             echo "version=$version"; echo "label=$label"; echo "tag=$tag"; echo "title=$title"
@@ -237,6 +255,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    needs: start
     name: Build the game-free Linux AppImage
     if: >-
       (github.event_name != 'push' || github.ref_type == 'tag' || vars.NIGHTLY_DISABLED != 'true') &&
@@ -267,16 +286,19 @@ jobs:
 
       - name: Release names
         id: names
+        env:
+          DATE: ${{ needs.start.outputs.date }}  # UTC
+          TIME: ${{ needs.start.outputs.time }}
         run: |
           short=${GITHUB_SHA::7}
-          date=$(date -u +%Y-%m-%d)
+          stamp=${DATE//-/}-${TIME/:/}
           base=$($PY -c 'import plistlib; print(plistlib.load(open("apps/macos-launcher/Info.plist","rb"))["CFBundleShortVersionString"])')
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version=${GITHUB_REF_NAME#v}; label=""
           elif [ "$GITHUB_REF" = refs/heads/main ]; then
-            version=$base; label="nightly-${date//-/}-$short"
+            version=$base; label="nightly-$stamp-$short"
           else
-            version=$base; label="dev-${date//-/}-$short"
+            version=$base; label="dev-$stamp-$short"
           fi
           {
             echo "version=$version"; echo "label=$label"
@@ -431,7 +453,7 @@ jobs:
           set -euo pipefail
           ls -l release/files
           if [[ "$TAG" == nightly-* ]]; then
-            # A rebuild of the same commit on the same day replaces its own release only.
+            # Publishing again in the same minute replaces its own release only.
             if gh release view "$TAG" > /dev/null 2>&1; then
               gh release delete "$TAG" --cleanup-tag --yes
             fi

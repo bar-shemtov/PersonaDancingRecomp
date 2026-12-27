@@ -267,7 +267,7 @@ def main() -> int:
                         help="release build (CI): fail instead of warning when the iPhoneOS libraries or a license "
                              "text are missing")
     parser.add_argument("--label", help="label in the file name, PersonaDancingRecomp-<version>-<label>-macos-arm64.dmg "
-                                        "(for example nightly-20261024-abc1234)")
+                                        "(for example nightly-20261024-1530-abc1234)")
     parser.add_argument("--allow-overlay-drift", action="store_true",
                         help="DEVELOPMENT ONLY: package even when local/ps4recomp-full differs from the tracked overlay")
     parser.add_argument("--game", type=Path, default=full.APP_DIR, help="local game folder for the content scan")

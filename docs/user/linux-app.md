@@ -9,7 +9,7 @@ decrypted game files, then runs it. The design is in
 ## Download
 
 The AppImage is published next to the Mac app on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases). Download
-`PersonaDancingRecomp-<version>-nightly-<date>-<commit>-linux-x86_64.AppImage` from the newest nightly, or
+`PersonaDancingRecomp-<version>-nightly-<date>-<time>-<commit>-linux-x86_64.AppImage` from the newest nightly, or
 `PersonaDancingRecomp-<version>-linux-x86_64.AppImage` from a versioned release once there is one.
 To check the download, put `SHA256SUMS.txt` next to it and run
 `sha256sum -c --ignore-missing SHA256SUMS.txt`.
