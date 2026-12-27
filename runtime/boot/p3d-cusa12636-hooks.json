@@ -1079,16 +1079,16 @@
     {
       "kind": "replace",
       "address": "0x594e0",
-      "function": "p3d_stage_persona_count",
+      "function": "p3d_stage_enemy_count",
       "expect": "push rbp",
-      "reason": "Persona 4: persona events, count (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: audience, count (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
       "address": "0x595f0",
-      "function": "p3d_stage_persona",
+      "function": "p3d_stage_enemy",
       "expect": "push rbp",
-      "reason": "Persona 4: persona events (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: audience (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1134,7 +1134,7 @@
       "address": "0x1dcff0",
       "function": "p3d_hook_assert_text",
       "expect": "ret",
-      "reason": "diagnosis: text of a failed check"
+      "reason": "dev control: logs the text of a failed check of the game (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1142,12 +1142,6 @@
       "function": "p3d_play_record",
       "expect": "push rbp",
       "reason": "Persona 4: play record of difficulty edi, song esi (pkg/runtime/games/p3d/p3d_persona4.c)"
-    },
-    {
-      "address": "0x1dd009",
-      "function": "p3d_hook_assert_go_on",
-      "expect": "test al, al",
-      "reason": "diagnosis: go on after a failed check"
     },
     {
       "kind": "replace",
@@ -1190,6 +1184,249 @@
       "function": "p3d_song_add_partner",
       "expect": "push rbp",
       "reason": "Persona 4: partner esi of song edi unlocked (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x5cc5b",
+      "function": "p3d_hook_persona_events",
+      "expect": "mov esi, dword ptr [r12+0x8]",
+      "reason": "Persona 4: the events of the summoning at the end of a song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x66ddf",
+      "function": "p3d_hook_dance_voices",
+      "expect": "mov r14, rax",
+      "reason": "Persona 4: its own voices cheer (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x211c73",
+      "function": "p3d_hook_stream_binder",
+      "expect": "mov rdi, rax",
+      "reason": "Persona 4: its voices are in its own archive (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x211c28",
+      "function": "p3d_hook_bank_binder",
+      "expect": "xor r8d, r8d",
+      "reason": "Persona 4: its sounds are in its own archive (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x17fcac",
+      "function": "p3d_hook_wipe_file",
+      "expect": "xor r8d, r8d",
+      "reason": "Persona 4: one of its own screen wipes comes before its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x17fd86",
+      "function": "p3d_hook_wipe_loaded",
+      "expect": "mov eax, dword ptr [r15+0xc]",
+      "reason": "Persona 4: the textures of its wipe (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x17ff23",
+      "function": "p3d_hook_wipe_starts",
+      "expect": "mov dword ptr [r15], 0x5",
+      "reason": "Persona 4: the sound of its wipe (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1f58f0",
+      "function": "p3d_find_player",
+      "expect": "push rbp",
+      "reason": "Persona 4: the dance scene's player of events is its own in its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x777fa",
+      "function": "p3d_hook_result_picture",
+      "expect": "call 0x205060",
+      "reason": "Persona 4: its dancers' pictures in the results have their own place (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x20c11e",
+      "function": "p3d_hook_find_own_file",
+      "expect": "call 0x3aa2f0",
+      "reason": "Persona 4: a file whose name both discs have is read from its own (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x20c1e0",
+      "function": "p3d_hook_find_own_file",
+      "expect": "call 0x3aa2f0",
+      "reason": "Persona 4: a file whose name both discs have is read from its own (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x20c20a",
+      "function": "p3d_hook_load_own_file",
+      "expect": "call 0x3b7810",
+      "reason": "Persona 4: a file whose name both discs have is read from its own (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc8720",
+      "function": "p3d_cast_place",
+      "expect": "push rbp",
+      "reason": "Persona 4: the place of dancer edi in the tables of the cast (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1950e2",
+      "function": "p3d_hook_caption",
+      "expect": "cmp ebx, eax",
+      "reason": "Persona 4: the song's name, dancer and logo when it starts, in place of Persona 3's caption (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x9e486",
+      "function": "p3d_hook_cutin_draw",
+      "expect": "call 0x205060",
+      "reason": "Persona 4: a picture of the eyes before the summoning, whose size is in pixels of 1920x1080 (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x9e62e",
+      "function": "p3d_hook_cutin_draw",
+      "expect": "call 0x205060",
+      "reason": "Persona 4: a picture of the eyes before the summoning, whose size is in pixels of 1920x1080 (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x9e78e",
+      "function": "p3d_hook_cutin_draw",
+      "expect": "call 0x205060",
+      "reason": "Persona 4: a picture of the eyes before the summoning, whose size is in pixels of 1920x1080 (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x9e8de",
+      "function": "p3d_hook_cutin_draw",
+      "expect": "call 0x205060",
+      "reason": "Persona 4: a picture of the eyes before the summoning, whose size is in pixels of 1920x1080 (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x5d60c",
+      "function": "p3d_hook_finale_plays",
+      "expect": "test al, al",
+      "reason": "Persona 4: its songs end with a summoning (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x67ac0",
+      "function": "p3d_talk_create",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x68430",
+      "function": "p3d_talk_costume",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x68470",
+      "function": "p3d_talk_end",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x68480",
+      "function": "p3d_talk_time",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x685b0",
+      "function": "p3d_talk_event",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x69c50",
+      "function": "p3d_talk_on_stage",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x69ca0",
+      "function": "p3d_talk_resume",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x69cb0",
+      "function": "p3d_talk_restart",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x6e9e0",
+      "function": "p3d_talk_stop",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x6eaa0",
+      "function": "p3d_talk_pause",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x6eb60",
+      "function": "p3d_talk_turn",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x6eba0",
+      "function": "p3d_talk_line",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x70d60",
+      "function": "p3d_talk_combo",
+      "expect": "push rbp",
+      "reason": "Persona 4: its own talk of the partner and the others during its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "graft_only": true,
+      "address": "0x53170",
+      "function": "p3d_persona4_may_talk",
+      "expect": "movsxd rax, esi",
+      "reason": "Persona 4: may partner esi of song edi, asked by its copied code; P3D itself never calls this function (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "graft_only": true,
+      "address": "0x5af10",
+      "function": "p3d_persona4_flag",
+      "expect": "mov rdi, qword ptr [rdi+0x20]",
+      "reason": "Persona 4: progress flag edi, asked by its copied code; P3D itself never calls this function (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "graft_only": true,
+      "address": "0x21f9d0",
+      "function": "p3d_persona4_value",
+      "expect": "mov eax, esi",
+      "reason": "Persona 4: progress value edi, asked by its copied code; P3D itself never calls this function (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x5270a",
+      "function": "p3d_hook_persona_camera",
+      "expect": "mov edx, dword ptr [r14+0x34]",
+      "reason": "Persona 4: the camera of the summoning at the end of its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x52c40",
+      "function": "p3d_hook_finale_camera",
+      "expect": "cmp dword ptr [r13+0x260], 0x2",
+      "reason": "Persona 4: takes the camera of the summoning in the finale, for which P3D's program has no camera (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }

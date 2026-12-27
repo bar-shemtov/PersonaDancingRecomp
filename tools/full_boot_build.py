@@ -61,7 +61,8 @@ def go_environment() -> dict:
     return dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOSUMDB="off", GOWORK="off")
 
 
-def prepare_game(game: Path, destination: Path, hooks: Path | None = None) -> tuple[Path, dict]:
+def prepare_game(game: Path, destination: Path, hooks: Path | None = None,
+                 profile: game_profiles.GameProfile | None = None) -> tuple[Path, dict]:
     """The prepared executable of an extracted, decrypted game folder, written to destination.
 
     The same reconstruction as `ps4_intake.py prepare` and the app's `recomp-builder prepare-elf`
@@ -69,14 +70,18 @@ def prepare_game(game: Path, destination: Path, hooks: Path | None = None) -> tu
     an ELF is kept, a SELF with plaintext segments is rebuilt as an ELF, an encrypted or compressed
     segment is refused. Only eboot.bin is prepared; the translator reads the game's modules from the
     folder itself. The title in param.sfo selects the game profile (tools/game_profiles.py); hooks
-    defaults to that profile's file. The result must be the executable the hooks file is pinned to."""
+    defaults to that profile's file. The result must be the executable the hooks file is pinned to. With
+    profile the folder must be that game."""
     game = game.resolve()
     for name in ("eboot.bin", "sce_sys/param.sfo"):
         if not (game / name).is_file():
             raise ValueError(f"{game} is not an extracted game folder: {name} is missing "
                              "(choose the folder that contains eboot.bin and sce_sys)")
     sfo = intake.parse_sfo((game / "sce_sys/param.sfo").read_bytes())
-    profile = game_profiles.for_title(sfo.get("TITLE_ID"))
+    if profile and sfo.get("TITLE_ID") != profile.title_id:
+        raise ValueError(f"{game} is {sfo.get('TITLE_ID')!r}, not {profile.title_id} ({profile.name})")
+    profile = profile or game_profiles.for_title(sfo.get("TITLE_ID"))
+    pinned = json.loads(hooks.read_text()).get("executable_sha256") if hooks else profile.executable_sha256()
     hooks = hooks or profile.hooks
     eboot = game / "eboot.bin"
     if eboot.stat().st_size > intake.MAX_ELF:
@@ -86,8 +91,9 @@ def prepare_game(game: Path, destination: Path, hooks: Path | None = None) -> tu
     except intake.FormatError as error:
         raise ValueError(f"{eboot} is encrypted or not a supported PS4 executable ({error}); "
                          "decrypted game files are required") from error
+    # Dump tools differ in whether they name the section table, which no loaded code or data depends on.
+    image = bytes(image[:40]) + bytes(8) + bytes(image[48:58]) + bytes(6) + bytes(image[64:])
     digest = hashlib.sha256(image).hexdigest()
-    pinned = json.loads(hooks.read_text()).get("executable_sha256")
     if pinned and digest != pinned:
         raise ValueError(f"the prepared executable ({digest[:16]}..., APP_VER {sfo.get('APP_VER')!r}) is not "
                          f"the one {hooks.name} supports ({pinned[:16]}...): only {profile.name} 01.00 is supported")
@@ -115,10 +121,21 @@ def prepare_other_game(folder: Path, destination: Path, hooks: Path) -> list[str
             "-graft-elf", str(elf), "-graft-hooks", prepared["hooks"]]
 
 
+def prepare_persona4(folder: Path, destination: Path, hooks: Path) -> list[str]:
+    """Translator arguments that copy Persona 4: Dancing All Night's screen wipes, for its songs."""
+    elf, _ = prepare_game(folder, destination, profile=game_profiles.PERSONA4)
+    this = next(p for p in game_profiles.PROFILES
+                if p.executable_sha256() == json.loads(hooks.read_text())["executable_sha256"])
+    profile = game_profiles.graft(game_profiles.PERSONA4, this)
+    if not profile.is_file():
+        raise ValueError(f"--persona4 does not support {this.name} yet")
+    return ["-graft", str(profile), "-graft-elf", str(elf)]
+
+
 def translate(output: Path, opt: str, hooks: Path, environment: dict,
               elf: Path = ELF, app_dir: Path = APP_DIR, other: list[str] | None = None) -> list[str]:
     """Tests and builds the patched translator, then generates the C sources, the runtime copy and
-    build.ninja in output (no compilation). other: prepare_other_game's result. Returns the generation command."""
+    build.ninja in output (no compilation). other: prepare_other_game's and prepare_persona4's results. Returns the generation command."""
     if not elf.is_file() or not app_dir.is_dir():
         raise ValueError(f"no prepared executable at {elf} or no game folder at {app_dir}: pass your "
                          "extracted game folder with --game (docs/dev/building.md)")
@@ -172,6 +189,8 @@ def main() -> int:
                              "the intake layout under local/p3d/intake-1 (tools/ps4_intake.py)")
     parser.add_argument("--other-game", type=Path,
                         help="folder of the other game: its songs and SOCIAL events then keep their own display")
+    parser.add_argument("--persona4", type=Path,
+                        help="extracted Persona 4: Dancing All Night folder (CUSA12112): its songs get their screen wipes")
     parser.add_argument("--opt", choices=("0", "1", "2"), default="2",
                         help="optimization of the generated game code (and of the runtime unless --runtime-opt); "
                              "default 2 (playable speed), 0 for debugging")
@@ -201,6 +220,8 @@ def main() -> int:
             elf, prepared = prepare_game(app_dir, output / "input", args.hooks)
             hooks = Path(prepared["hooks"])
         other = prepare_other_game(args.other_game, output / "input/other", hooks) if args.other_game else None
+        if args.persona4:
+            other = [*(other or []), *prepare_persona4(args.persona4, output / "input/persona4", hooks)]
         command = translate(output, args.opt, hooks, environment, elf, app_dir, other)
         ninja = output / "build.ninja"
         ninja.write_text(tune_ninja(ninja.read_text(), args.opt, args.runtime_opt))

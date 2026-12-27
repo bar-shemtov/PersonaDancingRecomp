@@ -9,7 +9,7 @@ License: GPL-2.0 (PS4Recomp's LICENSE; most patched files carry no "or later" gr
   GPL-2.0-only and so compatible with it.
 
 diff --git a/pkg/cli/cli.go b/pkg/cli/cli.go
-index 10fb45a..b4584f0 100644
+index 10fb45a..5e293b4 100644
 --- a/pkg/cli/cli.go
 +++ b/pkg/cli/cli.go
 @@ -3,6 +3,8 @@ package cli
@@ -29,20 +29,31 @@ index 10fb45a..b4584f0 100644
  	"ps4-recomp/pkg/lifter"
  )
  
-@@ -38,6 +41,12 @@ type Config struct {
+@@ -38,6 +41,23 @@ type Config struct {
  	AppDir        string
  	CopyResources bool
  	Asan          bool
 +	HooksPath     string
 +	CheckHooks    string
 +	LinuxCPU      string
-+	GraftPath     string
-+	GraftELF      string
-+	GraftHooks    string
++	Grafts        []graftInput
++}
++
++// graftInput is one set of functions to copy from another executable (package graft).
++type graftInput struct{ profile, elf, hooks string }
++
++func (cfg *Config) ofLastGraft(set func(*graftInput, string)) func(string) error {
++	return func(path string) error {
++		if len(cfg.Grafts) == 0 {
++			return fmt.Errorf("comes after its -graft")
++		}
++		set(&cfg.Grafts[len(cfg.Grafts)-1], path)
++		return nil
++	}
  }
  
  const banner = `
-@@ -53,6 +62,7 @@ Usage:
+@@ -53,6 +73,7 @@ Usage:
  Options:
    -o, -out <dir>          Output directory for generated C code and binaries (default: "build")
    -e, -elf <file>         Path to input PS4 ELF binary
@@ -50,7 +61,7 @@ index 10fb45a..b4584f0 100644
    -c, -compile            Compile generated C code to native ARM64 binary with clang (default: true)
    -j, -jobs <num>         Number of parallel clang workers (default: NumCPU)
    -O, -opt <level>        Clang optimization level (0, 1, 2, 3, s, z) (default: "2")
-@@ -64,6 +74,10 @@ Options:
+@@ -64,6 +85,10 @@ Options:
        -app-dir <dir>      Host directory mapping to /app0 for game assets (auto-detected if omitted)
        -copy-resources     Copy all game assets/resources into macOS .app bundle Resources/ (default: false)
        -asan               Compile with AddressSanitizer and LeakSanitizer (default: false)
@@ -61,7 +72,7 @@ index 10fb45a..b4584f0 100644
    -h, -help               Show this help message
  `
  
-@@ -71,6 +85,7 @@ func normalizeArgs(args []string) ([]string, []string) {
+@@ -71,6 +96,7 @@ func normalizeArgs(args []string) ([]string, []string) {
  	var flags []string
  	var positional []string
  	valueFlags := map[string]bool{
@@ -69,7 +80,7 @@ index 10fb45a..b4584f0 100644
  		"-o": true, "-out": true, "--out": true,
  		"-e": true, "-elf": true, "--elf": true,
  		"-t": true, "-timeout": true, "--timeout": true,
-@@ -78,6 +93,11 @@ func normalizeArgs(args []string) ([]string, []string) {
+@@ -78,6 +104,11 @@ func normalizeArgs(args []string) ([]string, []string) {
  		"-O": true, "-opt": true, "--opt": true,
  		"-k": true, "-chunk-size": true, "--chunk-size": true,
  		"-app-dir": true, "--app-dir": true,
@@ -81,7 +92,7 @@ index 10fb45a..b4584f0 100644
  	}
  
  	for i := 0; i < len(args); i++ {
-@@ -117,6 +137,7 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -117,6 +148,7 @@ func ParseArgs(args []string) (*Config, error) {
  	fs.StringVar(&cfg.ElfPath, "e", "", "Path to input PS4 ELF binary (short)")
  	fs.StringVar(&cfg.OutDir, "out", cfg.OutDir, "Output directory for recompiled C code and binaries")
  	fs.StringVar(&cfg.OutDir, "o", cfg.OutDir, "Output directory (short)")
@@ -89,27 +100,32 @@ index 10fb45a..b4584f0 100644
  	fs.BoolVar(&cfg.Compile, "compile", cfg.Compile, "Compile generated C code to native ARM64 binary with clang")
  	fs.BoolVar(&cfg.Compile, "c", cfg.Compile, "Compile generated C code (short)")
  	fs.BoolVar(&cfg.Run, "run", cfg.Run, "Run the compiled binary after successful compilation")
-@@ -135,6 +156,11 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -135,6 +167,14 @@ func ParseArgs(args []string) (*Config, error) {
  	fs.BoolVar(&cfg.CopyResources, "copy-resources", false, "Copy all game assets/resources into macOS .app bundle Resources/")
  	fs.BoolVar(&cfg.CopyResources, "bundle-resources", false, "Copy all game assets/resources into macOS .app bundle Resources/ (alias)")
  	fs.BoolVar(&cfg.Asan, "asan", false, "Compile with AddressSanitizer and LeakSanitizer")
 +	fs.StringVar(&cfg.CheckHooks, "check-hooks", "", "Verify profile sites only (Linux CPU)")
 +	fs.StringVar(&cfg.HooksPath, "hooks", "", "Executable-profile instruction hooks (JSON)")
-+	fs.StringVar(&cfg.GraftPath, "graft", "", "Functions to copy from a second executable (JSON)")
-+	fs.StringVar(&cfg.GraftELF, "graft-elf", "", "The second executable")
-+	fs.StringVar(&cfg.GraftHooks, "graft-hooks", "", "Its instruction hooks (JSON)")
++	fs.Func("graft", "Functions to copy from another executable (JSON); starts the next one when repeated", func(path string) error {
++		cfg.Grafts = append(cfg.Grafts, graftInput{profile: path})
++		return nil
++	})
++	fs.Func("graft-elf", "The executable of the last -graft", cfg.ofLastGraft(func(g *graftInput, path string) { g.elf = path }))
++	fs.Func("graft-hooks", "Its instruction hooks (JSON), if it has any", cfg.ofLastGraft(func(g *graftInput, path string) { g.hooks = path }))
  	fs.BoolVar(&cfg.Verbose, "verbose", cfg.Verbose, "Verbose logging")
  	fs.BoolVar(&cfg.Verbose, "v", cfg.Verbose, "Verbose logging (short)")
  	fs.BoolVar(&help, "help", false, "Show help message")
-@@ -169,6 +195,28 @@ func ParseArgs(args []string) (*Config, error) {
+@@ -169,6 +209,30 @@ func ParseArgs(args []string) (*Config, error) {
  		return nil, fmt.Errorf("no input PS4 ELF binary specified\n%s", usageText)
  	}
  
-+	if (cfg.GraftPath != "") != (cfg.GraftELF != "") || (cfg.GraftPath != "") != (cfg.GraftHooks != "") {
-+		return nil, fmt.Errorf("-graft, -graft-elf and -graft-hooks belong together")
-+	}
-+	if cfg.GraftPath != "" && cfg.HooksPath == "" {
-+		return nil, fmt.Errorf("-graft requires -hooks: only the host calls the copied functions")
++	for _, g := range cfg.Grafts {
++		if g.profile == "" || g.elf == "" {
++			return nil, fmt.Errorf("-graft and -graft-elf belong together")
++		}
++		if cfg.HooksPath == "" {
++			return nil, fmt.Errorf("-graft requires -hooks: only the host calls the copied functions")
++		}
 +	}
 +	if cfg.CheckHooks != "" && cfg.LinuxCPU == "" {
 +		return nil, fmt.Errorf("-check-hooks requires -linux-cpu")
@@ -130,28 +146,32 @@ index 10fb45a..b4584f0 100644
  	// Auto-detect AppDir (directory containing game files/assets if omitted)
  	if cfg.AppDir == "" && cfg.ElfPath != "" {
  		elfDir := filepath.Dir(cfg.ElfPath)
-@@ -261,6 +309,20 @@ func Execute(args []string) error {
+@@ -261,6 +325,24 @@ func Execute(args []string) error {
  		return fmt.Errorf("failed resolving module relocations: %w", err)
  	}
  	hle := emitter.NewHLEReport(loaded, moduleInfos)
-+	var grafted *graft.Graft
-+	if cfg.GraftPath != "" {
++	var grafts []*graft.Graft
++	for _, input := range cfg.Grafts {
 +		elfBytes, err := os.ReadFile(cfg.ElfPath)
 +		if err != nil {
 +			return fmt.Errorf("graft: %w", err)
 +		}
 +		sum := sha256.Sum256(elfBytes)
-+		grafted, err = graft.Apply(loaded, hex.EncodeToString(sum[:]), cfg.GraftPath, cfg.GraftELF, cfg.GraftHooks)
++		g, err := graft.Apply(loaded, hex.EncodeToString(sum[:]), input.profile, input.elf, input.hooks)
 +		if err != nil {
-+			return fmt.Errorf("graft %s: %w", cfg.GraftPath, err)
++			return fmt.Errorf("graft %s: %w", input.profile, err)
++		}
++		if slices.ContainsFunc(grafts, func(o *graft.Graft) bool { return o.BaseVariable == g.BaseVariable }) {
++			return fmt.Errorf("graft %s: another one uses %s", input.profile, g.BaseVariable)
 +		}
 +		fmt.Printf("             Copied functions of %s to 0x%x: %d entries, %d references changed, %d hooks\n",
-+			filepath.Base(cfg.GraftELF), grafted.Base, len(grafted.Entries), grafted.Changed, len(grafted.Hooks))
++			filepath.Base(input.elf), g.Base, len(g.Entries), g.Changed, len(g.Hooks))
++		grafts = append(grafts, g)
 +	}
  	fmt.Print(hle.ImportSummary())
  
  	d, err := disasm.NewDisassembler(loaded)
-@@ -268,7 +330,32 @@ func Execute(args []string) error {
+@@ -268,7 +350,32 @@ func Execute(args []string) error {
  		return fmt.Errorf("failed to initialize disassembler: %w", err)
  	}
  
@@ -175,22 +195,23 @@ index 10fb45a..b4584f0 100644
 +
  	entries := disasm.SeedEntryPoints(loaded, cfg.AllSymbols)
 +	entries = append(entries, emitter.HostEntries(hooks)...)
-+	if grafted != nil {
-+		entries = append(entries, grafted.Entries...)
-+		for at, h := range grafted.Hooks {
++	for _, g := range grafts {
++		entries = append(entries, g.Entries...)
++		for at, h := range g.Hooks {
 +			hooks[at] = h
 +		}
 +	}
  	lastReport := time.Now()
  	funcs, err := d.DiscoverReachable(entries, func(nFn, nInst int) {
  		if time.Since(lastReport) >= 2*time.Second {
-@@ -376,11 +463,31 @@ func Execute(args []string) error {
+@@ -376,11 +483,32 @@ func Execute(args []string) error {
  	em.ChunkSize = cfg.ChunkSize
  	em.Funcs = funcs
  	em.HLE = hle
 +	em.Hooks = hooks
-+	if grafted != nil {
-+		em.GraftBase = grafted.Base
++	em.GraftBases = map[string]uint64{}
++	for _, g := range grafts {
++		em.GraftBases[g.BaseVariable] = g.Base
 +	}
 +	em.VerifyHooksOnly = cfg.CheckHooks != ""
  
@@ -216,7 +237,7 @@ index 10fb45a..b4584f0 100644
  	hlePath := filepath.Join(cfg.OutDir, "hle_report.txt")
  	if err := hle.WriteFile(hlePath); err != nil {
  		return fmt.Errorf("failed to write HLE report: %w", err)
-@@ -388,6 +495,9 @@ func Execute(args []string) error {
+@@ -388,6 +516,9 @@ func Execute(args []string) error {
  	fmt.Print(hle.SyscallSummary())
  	fmt.Printf("             Wrote %s\n", hlePath)
  
@@ -226,7 +247,7 @@ index 10fb45a..b4584f0 100644
  	if cfg.AppDir != "" {
  		srcAssets := filepath.Join(cfg.AppDir, "assets")
  		dstAssets := filepath.Join(cfg.OutDir, "assets")
-@@ -517,7 +627,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
+@@ -517,7 +648,8 @@ func generateNinjaBuild(cFiles []string, outDir string, includeDirs []string, ta
  	}
  	if runtime.GOOS == "darwin" {
  		ldflags = append(ldflags, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -236,7 +257,7 @@ index 10fb45a..b4584f0 100644
  	} else {
  		ldflags = append(ldflags, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -707,7 +818,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
+@@ -707,7 +839,8 @@ func compileParallel(cFiles []string, outDir string, includeDirs []string, targe
  	}
  	if runtime.GOOS == "darwin" {
  		linkArgs = append(linkArgs, "-target", "arm64-apple-darwin", "-Wl,-dead_strip", "-Wl,-x",
@@ -246,7 +267,7 @@ index 10fb45a..b4584f0 100644
  	} else {
  		linkArgs = append(linkArgs, "-Wl,--gc-sections", "-Wl,-s", "-lpthread", "-lm")
  	}
-@@ -1184,4 +1296,3 @@ func findMinimp3() string {
+@@ -1184,4 +1317,3 @@ func findMinimp3() string {
  	}
  	return ""
  }
@@ -943,10 +964,10 @@ index c9bfeea..919cd03 100644
  	if d == nil || d.elf == nil {
 diff --git a/pkg/disasm/jumptable_bound.go b/pkg/disasm/jumptable_bound.go
 new file mode 100644
-index 0000000..b57aa94
+index 0000000..cae5ac4
 --- /dev/null
 +++ b/pkg/disasm/jumptable_bound.go
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,701 @@
 +package disasm
 +
 +import (
@@ -1327,6 +1348,26 @@ index 0000000..b57aa94
 +	}
 +}
 +
++// comparesMaskedCopy reports whether cmp checks a low-bits copy of idxReg, as Clang does with a remainder it knows to be
++// small: mov eax, ecx; and al, 7; cmp al, 5. That does not prove the bits above the mask are zero; an index
++// beyond the table would still stop at the dispatch, as every jump to an address without a case does.
++func comparesMaskedCopy(before []Instruction, cmp x86asm.Inst, idxReg x86asm.Reg) bool {
++	n := len(before)
++	copied, ok := cmp.Args[0].(x86asm.Reg)
++	limit, okLimit := instImm(cmp.Args[1])
++	if !ok || !okLimit || n < 2 || before[n-1].Inst.Op != x86asm.AND || before[n-2].Inst.Op != x86asm.MOV {
++		return false
++	}
++	masked, ok := before[n-1].Inst.Args[0].(x86asm.Reg)
++	mask, okMask := instImm(before[n-1].Inst.Args[1])
++	if !ok || !okMask || !sameGPR(masked, copied) || mask <= 0 || mask&(mask+1) != 0 || limit > mask {
++		return false
++	}
++	to, okTo := before[n-2].Inst.Args[0].(x86asm.Reg)
++	from, okFrom := before[n-2].Inst.Args[1].(x86asm.Reg)
++	return okTo && okFrom && sameGPR(to, copied) && fullGPR(from) && sameGPR(from, idxReg)
++}
++
 +// boundAt returns the number of table entries the index in idxReg may select just before
 +// instruction index end of block b, or false when no bound holds on every path.
 +func (v *flowView) boundAt(b, end int, idxReg x86asm.Reg) (int, bool) {
@@ -1409,7 +1450,8 @@ index 0000000..b57aa94
 +					// Bits above the last zero-extending write of the register are zero.
 +					l.m &= shr(v.zextMaskAt(p, cmpIdx, l.reg), l.s)
 +				}
-+				if covers(l, compared(x)) || v.sameValue(p, cmpIdx, l, compared(x)) {
++				if covers(l, compared(x)) || v.sameValue(p, cmpIdx, l, compared(x)) ||
++					l.reg != 0 && l.s == 0 && comparesMaskedCopy(pinsts[:cmpIdx], pinsts[cmpIdx].Inst, l.reg) {
 +					if n > best {
 +						best = n
 +					}
@@ -1629,10 +1671,10 @@ index 0000000..b57aa94
 +}
 diff --git a/pkg/disasm/jumptable_bound_test.go b/pkg/disasm/jumptable_bound_test.go
 new file mode 100644
-index 0000000..bf46cd7
+index 0000000..15bbf86
 --- /dev/null
 +++ b/pkg/disasm/jumptable_bound_test.go
-@@ -0,0 +1,297 @@
+@@ -0,0 +1,314 @@
 +package disasm
 +
 +import (
@@ -1803,6 +1845,23 @@ index 0000000..bf46cd7
 +	a.put(0xc3)
 +	targets := analyzeBound(t, a.finish(t), entry, jmp)
 +	wantTargets(t, a, targets, names)
++}
++
++// Clang guards a remainder it knows to be small through a masked copy of the index.
++func TestBoundMaskedCopyGuard(t *testing.T) {
++	a := newBoundAsm()
++	entry := a.pc
++	a.put(0x29, 0xc1) // sub ecx, eax
++	a.put(0x89, 0xc8) // mov eax, ecx
++	a.put(0x24, 0x07) // and al, 7
++	a.put(0x3c, 0x02) // cmp al, 2
++	a.ja8("def")
++	jmp := a.dispatch("tbl", sibRCX)
++	a.label("def")
++	a.put(0xc3)
++	names := a.cases(3)
++	a.table("tbl", names)
++	wantTargets(t, a, analyzeBound(t, a.finish(t), entry, jmp), names)
 +}
 +
 +// A guard on a register that is NOT the index (no copy relation) must not bound it.
@@ -2793,10 +2852,18 @@ index fe23366..3525d3c 100644
  }
 -
 diff --git a/pkg/emitter/c_emitter.go b/pkg/emitter/c_emitter.go
-index 9d7028b..07b26db 100644
+index 9d7028b..c1d89ec 100644
 --- a/pkg/emitter/c_emitter.go
 +++ b/pkg/emitter/c_emitter.go
-@@ -44,10 +44,14 @@ type CEmitter struct {
+@@ -5,6 +5,7 @@ import (
+ 	"bytes"
+ 	"encoding/binary"
+ 	"fmt"
++	"maps"
+ 	"os"
+ 	"path/filepath"
+ 	"slices"
+@@ -44,10 +45,14 @@ type CEmitter struct {
  	ChunkSize int
  	// Funcs is an optional compact index of reachable functions. When set,
  	// emission re-disassembles each address instead of requiring d.Functions.
@@ -2808,14 +2875,14 @@ index 9d7028b..07b26db 100644
 +	HLE   *HLEReport
 +	// Hooks are executable-profile instruction hooks (hooks.go), keyed by guest address.
 +	Hooks           map[uint64]*InstructionHook
-+	GraftBase       uint64 // where a second executable's functions were copied (package graft), or 0
-+	VerifyHooksOnly bool   // Verify original guest instructions without inserting host calls.
++	GraftBases      map[string]uint64 // where functions of other executables were copied (package graft), by variable
++	VerifyHooksOnly bool              // Verify original guest instructions without inserting host calls.
 +	linesBuf        []string
 +	knownFuncSet    map[uint64]bool
  }
  
  // NewCEmitter creates a new C emitter.
-@@ -517,7 +521,29 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+@@ -517,7 +522,29 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
  		return nil
  	}
  
@@ -2846,7 +2913,7 @@ index 9d7028b..07b26db 100644
  		return err
  	}
  
-@@ -592,6 +618,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
+@@ -592,6 +619,19 @@ func (e *CEmitter) emitFunction(w *bufio.Writer, fn *disasm.Function) error {
  		}
  		for _, inst := range block.Insts {
  			nextPC := inst.Address + uint64(inst.Inst.Len)
@@ -2866,7 +2933,7 @@ index 9d7028b..07b26db 100644
  			lines, err := e.lifter.LiftInstructionToBuf(inst, nextPC, fn, e.linesBuf[:0])
  			if err != nil {
  				if _, err := fmt.Fprintf(w, "    /* 0x%x: %s [UNSUPPORTED: %v] */\n", inst.Address, inst.Inst.String(), err); err != nil {
-@@ -923,10 +962,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
+@@ -923,10 +963,15 @@ func (e *CEmitter) EmitMainRunner(path string) (err error) {
  
  	content := fmt.Sprintf(`#include "recomp_runtime.h"
  #include "ps4_vfs.h"
@@ -2883,7 +2950,7 @@ index 9d7028b..07b26db 100644
      setvbuf(stdout, NULL, _IONBF, 0);
      setvbuf(stderr, NULL, _IONBF, 0);
      printf("[ps4-recomp] Initializing runtime...\n");
-@@ -966,6 +1010,16 @@ int main(int argc, char **argv) {
+@@ -966,6 +1011,16 @@ int main(int argc, char **argv) {
      recomp_free_runtime(ctx);
      return 0;
  }
@@ -2900,12 +2967,12 @@ index 9d7028b..07b26db 100644
  `, vfsInitArg, e.elf.ProcParamAddr, entryName, e.formatInitArray(), entryAddr, entryName, entryAddr, entryAddr)
  
  	return writeFileIfChanged(path, []byte(content))
-@@ -1106,6 +1160,11 @@ func (e *CEmitter) EmitGuestModules(path string) (err error) {
+@@ -1106,6 +1161,11 @@ func (e *CEmitter) EmitGuestModules(path string) (err error) {
  	if _, err := w.WriteString("void recomp_register_guest_modules(void) {\n"); err != nil {
  		return err
  	}
-+	if e.GraftBase != 0 {
-+		if _, err := fmt.Fprintf(w, "    extern uint64_t recomp_graft_base;\n    recomp_graft_base = 0x%xULL;\n", e.GraftBase); err != nil {
++	for _, name := range slices.Sorted(maps.Keys(e.GraftBases)) {
++		if _, err := fmt.Fprintf(w, "    extern uint64_t %s;\n    %s = 0x%xULL;\n", name, name, e.GraftBases[name]); err != nil {
 +			return err
 +		}
 +	}
@@ -2914,10 +2981,10 @@ index 9d7028b..07b26db 100644
  			return err
 diff --git a/pkg/emitter/hooks.go b/pkg/emitter/hooks.go
 new file mode 100644
-index 0000000..39af530
+index 0000000..b8178c5
 --- /dev/null
 +++ b/pkg/emitter/hooks.go
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,176 @@
 +package emitter
 +
 +import (
@@ -2947,21 +3014,26 @@ index 0000000..39af530
 +//
 +// A hook of kind "entry" calls nothing: it names a function the program contains but never reaches, so that
 +// it is translated and the host can call it through recomp_call_guest. Function is its name in the profile.
++//
++// GraftOnly marks a hook of a function that only copied code (pkg/graft) calls: without that code it is
++// not translated, and the hook is left out.
 +type InstructionHook struct {
-+	Address  uint64
-+	Kind     string // "" (an instruction hook), "replace" or "entry"
-+	Function string // C identifier: void Function(GuestContext *ctx)
-+	Expect   string // the instruction in x86asm Intel syntax; emission fails on a mismatch
-+	Reason   string
-+	Emitted  int // instruction copies the hook was emitted before
++	Address   uint64
++	Kind      string // "" (an instruction hook), "replace" or "entry"
++	Function  string // C identifier: void Function(GuestContext *ctx)
++	Expect    string // the instruction in x86asm Intel syntax; emission fails on a mismatch
++	Reason    string
++	GraftOnly bool
++	Emitted   int // instruction copies the hook was emitted before
 +}
 +
 +type hookFileEntry struct {
-+	Kind     string `json:"kind,omitempty"`
-+	Address  string `json:"address"`
-+	Function string `json:"function"`
-+	Expect   string `json:"expect"`
-+	Reason   string `json:"reason"`
++	Kind      string `json:"kind,omitempty"`
++	Address   string `json:"address"`
++	Function  string `json:"function"`
++	Expect    string `json:"expect"`
++	Reason    string `json:"reason"`
++	GraftOnly bool   `json:"graft_only,omitempty"`
 +}
 +
 +type hookFile struct {
@@ -3004,7 +3076,7 @@ index 0000000..39af530
 +		if _, dup := hooks[addr]; dup {
 +			return nil, fmt.Errorf("hook %d: second hook at 0x%x", i, addr)
 +		}
-+		hooks[addr] = &InstructionHook{Address: addr, Kind: h.Kind, Function: h.Function, Expect: h.Expect, Reason: h.Reason}
++		hooks[addr] = &InstructionHook{Address: addr, Kind: h.Kind, Function: h.Function, Expect: h.Expect, Reason: h.Reason, GraftOnly: h.GraftOnly}
 +	}
 +	return hooks, nil
 +}
@@ -3079,7 +3151,7 @@ index 0000000..39af530
 +func (e *CEmitter) CheckHooksEmitted() error {
 +	var missing []string
 +	for _, h := range e.Hooks {
-+		if h.Emitted == 0 {
++		if h.Emitted == 0 && !h.GraftOnly {
 +			missing = append(missing, fmt.Sprintf("0x%x (%s)", h.Address, h.Function))
 +		}
 +	}
@@ -3091,10 +3163,10 @@ index 0000000..39af530
 +}
 diff --git a/pkg/emitter/hooks_test.go b/pkg/emitter/hooks_test.go
 new file mode 100644
-index 0000000..2fdeb84
+index 0000000..3034ce1
 --- /dev/null
 +++ b/pkg/emitter/hooks_test.go
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,115 @@
 +package emitter
 +
 +import (
@@ -3164,6 +3236,11 @@ index 0000000..2fdeb84
 +	if err == nil || !strings.Contains(err.Error(), "0x2000 (b)") || strings.Contains(err.Error(), "0x1000") {
 +		t.Fatalf("CheckHooksEmitted = %v", err)
 +	}
++	e.Hooks[0x2000].GraftOnly = true
++	if err := e.CheckHooksEmitted(); err != nil {
++		t.Fatalf("a hook for copied code, which is not there: %v", err)
++	}
++	e.Hooks[0x2000].GraftOnly = false
 +	e.Hooks[0x2000].Emitted = 2
 +	if err := e.CheckHooksEmitted(); err != nil {
 +		t.Fatalf("all emitted: %v", err)
@@ -3342,10 +3419,10 @@ index 5f0c8a2..2b6419d 100644
  	"sceNpAuthDeleteRequest",
 diff --git a/pkg/graft/graft.go b/pkg/graft/graft.go
 new file mode 100644
-index 0000000..5b41e72
+index 0000000..7898963
 --- /dev/null
 +++ b/pkg/graft/graft.go
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,303 @@
 +// Package graft adds functions of a second executable to the one being translated.
 +//
 +// P3D and P5D are one program compiled twice; a few dozen functions exist in one executable only (the song's
@@ -3357,6 +3434,7 @@ index 0000000..5b41e72
 +
 +import (
 +	"bytes"
++	"cmp"
 +	"crypto/sha256"
 +	"debug/elf"
 +	"encoding/binary"
@@ -3379,12 +3457,16 @@ index 0000000..5b41e72
 +	Description string `json:"description,omitempty"`
 +	From        string `json:"from_executable_sha256"`
 +	Into        string `json:"into_executable_sha256"`
++	// BaseVariable is the runtime's variable that gets Graft.Base ("recomp_graft_base" when left out).
++	BaseVariable string `json:"base,omitempty"`
 +	// Code are the functions to copy, as [start, end) ranges.
 +	Code [][2]string `json:"code"`
 +	// ReadOnly and Own are data the copied code keeps using in the copy: constants, and its own zero-initialized
 +	// variables.
-+	ReadOnly [2]string  `json:"read_only"`
-+	Own      *[2]string `json:"own_variables,omitempty"`
++	ReadOnly [2]string `json:"read_only"`
++	// Tables are more data the copied code only reads.
++	Tables [][2]string `json:"tables,omitempty"`
++	Own    *[2]string  `json:"own_variables,omitempty"`
 +	// Entries are the functions the host calls; the rest is reached from them.
 +	Entries []string `json:"entries"`
 +	// Hooks are the host functions of From's instruction hooks that the copy keeps.
@@ -3395,10 +3477,11 @@ index 0000000..5b41e72
 +
 +// Graft is a copy added to an executable. Base plus an address of From is its address there.
 +type Graft struct {
-+	Base    uint64
-+	Entries []uint64
-+	Hooks   map[uint64]*emitter.InstructionHook
-+	Changed int // references changed to Into's functions and variables
++	Base         uint64
++	BaseVariable string
++	Entries      []uint64
++	Hooks        map[uint64]*emitter.InstructionHook
++	Changed      int // references changed to Into's functions and variables
 +}
 +
 +func address(s string) (uint64, error) {
@@ -3429,7 +3512,7 @@ index 0000000..5b41e72
 +}
 +
 +// Apply copies the functions that the profile names from the executable at elfPath (a plain ELF) into main, whose
-+// file has the hash intoSHA. hooksPath is that executable's own hook profile.
++// file has the hash intoSHA. hooksPath is that executable's own hook profile, or empty.
 +func Apply(main *elfloader.LoadedELF, intoSHA, profilePath, elfPath, hooksPath string) (*Graft, error) {
 +	text, err := os.ReadFile(profilePath)
 +	if err != nil {
@@ -3456,9 +3539,11 @@ index 0000000..5b41e72
 +	if err != nil {
 +		return nil, err
 +	}
-+	hooks, err := emitter.LoadInstructionHooks(hooksPath, p.From)
-+	if err != nil {
-+		return nil, err
++	var hooks map[uint64]*emitter.InstructionHook
++	if hooksPath != "" {
++		if hooks, err = emitter.LoadInstructionHooks(hooksPath, p.From); err != nil {
++			return nil, err
++		}
 +	}
 +	return p.apply(main, other, hooks)
 +}
@@ -3479,6 +3564,14 @@ index 0000000..5b41e72
 +		return nil, fmt.Errorf("read-only data: %w", err)
 +	}
 +	data = append(data, readOnly)
++	for _, t := range p.Tables {
++		r, err := addressRange(t, limit)
++		if err != nil {
++			return nil, fmt.Errorf("table: %w", err)
++		}
++		data = append(data, r)
++	}
++	constants := slices.Clone(data)
 +	if p.Own != nil {
 +		own, err := addressRange(*p.Own, limit)
 +		if err != nil {
@@ -3505,7 +3598,7 @@ index 0000000..5b41e72
 +		shared[f] = t
 +	}
 +
-+	g := &Graft{Base: (main.MaxVAddr + 0xFFFF) &^ 0xFFFF, Hooks: make(map[uint64]*emitter.InstructionHook)}
++	g := &Graft{Base: (main.MaxVAddr + 0xFFFF) &^ 0xFFFF, BaseVariable: cmp.Or(p.BaseVariable, "recomp_graft_base"), Hooks: make(map[uint64]*emitter.InstructionHook)}
 +	kept := map[uint64]*emitter.InstructionHook{}
 +	for at, h := range hooks {
 +		if h.Kind == "" && in(code, at) && slices.Contains(p.Hooks, h.Function) {
@@ -3528,7 +3621,9 @@ index 0000000..5b41e72
 +	}
 +	size = (size + 0xFFF) &^ 0xFFF
 +	image := make([]byte, g.Base+size)
-+	copy(image[g.Base+readOnly.Start:], other.MemoryImage[readOnly.Start:readOnly.End])
++	for _, r := range constants {
++		copy(image[g.Base+r.Start:], other.MemoryImage[r.Start:r.End])
++	}
 +	for _, r := range code {
 +		copy(image[g.Base+r.Start:g.Base+r.End], other.MemoryImage[r.Start:r.End])
 +		for pc := r.Start; pc < r.End; {
@@ -12144,12 +12239,13 @@ index 0000000..c3443b9
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..bce98d5
+index 0000000..e044ef9
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,385 @@
 +// Development control of P3D and P5D (games/p3d/p3d_dev_control.h). Off without its variables.
 +#include "p3d_dev_control.h"
++#include "p3d_persona4.h"
 +#include "p3d_progress.h"
 +
 +#include <pthread.h>
@@ -12226,6 +12322,7 @@ index 0000000..bce98d5
 +static uint64_t now_us(void) { return ps4_game_mouse_now_us(); }
 +
 +void p3d_dev_screen(const char *name, int cursor, int count) {
++    p3d_persona4_screen(name);
 +    if (!control_path()) return;
 +    const uint64_t now = now_us();
 +    pthread_mutex_lock(&g_lock);
@@ -12580,10 +12677,10 @@ index 0000000..883d6e9
 +int p3d_dev_song_hidden(uint32_t song);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
 new file mode 100644
-index 0000000..4d4e8b4
+index 0000000..8e44762
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_start.c
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,189 @@
 +// Direct start of a song for the development control (p3d_dev_control.h, `play`).
 +//
 +// The music select task starts a song like this: it fills a parameter block, creates the dance
@@ -12603,6 +12700,7 @@ index 0000000..4d4e8b4
 +#include "p3d_progress.h"
 +#include "p3d_social.h"
 +#include "p3d_title.h"
++#include "p3d_persona4.h"
 +#include "ps4_game.h"
 +#include "recomp_runtime.h"
 +
@@ -12719,8 +12817,9 @@ index 0000000..4d4e8b4
 +
 +// Replaces 0x1aabb0 (music select update, every frame; rdi = its task).
 +void p3d_music_select_update(GuestContext *ctx) {
-+    P3dDevStart start;
-+    if (!p3d_dev_start_wanted()) {
++    static P3dDevStart start;
++    static int waiting; // for the wipe before a song
++    if (!waiting && !p3d_dev_start_wanted()) {
 +        orig_p3d_music_select_update(ctx);
 +        return;
 +    }
@@ -12737,8 +12836,16 @@ index 0000000..4d4e8b4
 +    // The screen of the menu before must be gone; the wipe is removed here as in the select's state 2 (0x1aafe7).
 +    const uint64_t wipe = state == SELECT_START ? call(ctx, at->wipe[look].task, 0, 0) : 0;
 +    if (state == SELECT_START && call(ctx, at->fader_state, call(ctx, at->fader, 0, 0), 0) &&
-+        (!wipe || call(ctx, at->wipe[look].closed, 12, 0) & 0xff) && p3d_dev_take_start(&start)) {
++        (!wipe || call(ctx, at->wipe[look].closed, 12, 0) & 0xff) && !waiting && p3d_dev_take_start(&start)) {
 +        if (wipe) call(ctx, at->wipe[look].remove, wipe, 0);
++        waiting = p3d_persona4_song(start.song) ? 3 : 2;
++    }
++    if (waiting == 3) {
++        const int wipe_of_4 = p3d_persona4_wipe(ctx);
++        if (wipe_of_4 >= 0) waiting = wipe_of_4 ? 1 : 2;
++    }
++    if (waiting == 2 || (waiting == 1 && !p3d_persona4_wipe_tour(ctx) && p3d_persona4_wipe_covers(ctx))) {
++        waiting = 0;
 +        start_song(ctx, at, &start);
 +        MEM_U32(work) = SELECT_DANCING;
 +    }
@@ -12755,6 +12862,7 @@ index 0000000..4d4e8b4
 +
 +// Before 0x5be90 `push rbp` (dance task create: rsi = the block): says what is started, however it was.
 +void p3d_hook_dance_create(GuestContext *ctx) {
++    p3d_persona4_dance_create(ctx);
 +    if (!p3d_dev_active() || !ctx->rsi) return;
 +    const uint64_t p = ctx->rsi;
 +    fprintf(stderr, "[dev] song: dance %u, partners %u %u, difficulty %u, mode %u, stage %u, costume %u %u, modifiers 0x%08x"
@@ -13626,10 +13734,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..5b15565
+index 0000000..f37d8ec
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,474 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -13938,6 +14046,7 @@ index 0000000..5b15565
 +// Its title sheet gets a name of our own. Each game's menus look for their own sheet, but the picture numbers
 +// come from the running game, so with the other look its sheet is loaded under the other's name too.
 +void p3d_hook_init_resources(GuestContext *ctx) {
++    p3d_persona4_init_resources(ctx);
 +    if (!g_songs_enabled) return;
 +    if (!g_names) {
 +        g_names = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d other game names");
@@ -13991,6 +14100,12 @@ index 0000000..5b15565
 +// The running game's own sheet has the other title's DLC songs too, after its own (0xc4d90 adds 18). But the song's
 +// display from the other executable asks for its own sheet by name, so all songs of a title use that title's sheet.
 +void p3d_song_title_part(GuestContext *ctx) {
++    const uint32_t part_of_4 = p3d_persona4_title_part(ctx, (uint32_t)ctx->rdi);
++    if (part_of_4) {
++        ctx->rax = part_of_4;
++        p3d_guest_return(ctx);
++        return;
++    }
 +    const uint32_t song = (uint32_t)ctx->rdi, first = 100u * g_other->group;
 +    if (!g_songs_enabled || song <= first || song > first + OTHER_SONGS || !g_names) {
 +        orig_p3d_song_title_part(ctx);
@@ -14018,6 +14133,7 @@ index 0000000..5b15565
 +}
 +
 +void p3d_sprite_record(GuestContext *ctx) {
++    p3d_persona4_title_sheet(&ctx->rdi, &ctx->rsi);
 +    if (marked_part((uint32_t)ctx->rsi)) {
 +        ctx->rdi = g_title_sheet;
 +        ctx->rsi = (uint32_t)ctx->rsi & ~TITLE_PART_MARK;
@@ -14026,6 +14142,7 @@ index 0000000..5b15565
 +}
 +
 +void p3d_other_game_sprite_part(GuestContext *ctx) {
++    p3d_persona4_title_sheet(&ctx->rbx, &ctx->rsi);
 +    if (!marked_part((uint32_t)ctx->rsi)) return;
 +    ctx->rbx = g_title_sheet;
 +    ctx->rsi = (uint32_t)ctx->rsi & ~TITLE_PART_MARK;
@@ -14050,6 +14167,7 @@ index 0000000..5b15565
 +// Before 0x1893eb `call 0x203a40`: the same for the artist.
 +void p3d_hook_telop_artist(GuestContext *ctx) {
 +    if (p3d_other_game_song(MEM_U32(ctx->r13 + 0x218))) telop_from_other_game(ctx);
++    p3d_persona4_caption_files(ctx);
 +}
 +
 +// The outfit lists (0xfe4f0 picks a random one, 0xfe950 builds the menu's) compare the character with the
@@ -14137,10 +14255,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..c785b02
+index 0000000..feac3f1
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,532 @@
+@@ -0,0 +1,1242 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14157,6 +14275,7 @@ index 0000000..c785b02
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <unistd.h>
 +#include <sys/mman.h>
 +#include <sys/stat.h>
 +
@@ -14172,21 +14291,38 @@ index 0000000..c785b02
 +void orig_p3d_stage_adjust(GuestContext *ctx);
 +void orig_p3d_stage_screen_count(GuestContext *ctx);
 +void orig_p3d_stage_screen(GuestContext *ctx);
-+void orig_p3d_stage_persona_count(GuestContext *ctx);
-+void orig_p3d_stage_persona(GuestContext *ctx);
++void orig_p3d_stage_enemy_count(GuestContext *ctx);
++void orig_p3d_stage_enemy(GuestContext *ctx);
 +void orig_p3d_stage_event(GuestContext *ctx);
 +void orig_p3d_partner_type(GuestContext *ctx);
 +void orig_p3d_voice_caster(GuestContext *ctx);
 +void orig_p3d_play_record(GuestContext *ctx);
 +void orig_p3d_equip_table(GuestContext *ctx);
++void orig_p3d_cast_place(GuestContext *ctx);
 +void orig_p3d_index_song(GuestContext *ctx);
 +void orig_p3d_song_record(GuestContext *ctx);
 +void orig_p3d_song_exists(GuestContext *ctx);
 +void orig_p3d_song_partner(GuestContext *ctx);
 +void orig_p3d_song_add_partner(GuestContext *ctx);
 +void orig_p3d_is_dancer(GuestContext *ctx);
++void orig_p3d_find_player(GuestContext *ctx);
++void orig_p3d_talk_create(GuestContext *ctx);
++void orig_p3d_talk_costume(GuestContext *ctx);
++void orig_p3d_talk_end(GuestContext *ctx);
++void orig_p3d_talk_time(GuestContext *ctx);
++void orig_p3d_talk_event(GuestContext *ctx);
++void orig_p3d_talk_on_stage(GuestContext *ctx);
++void orig_p3d_talk_resume(GuestContext *ctx);
++void orig_p3d_talk_restart(GuestContext *ctx);
++void orig_p3d_talk_stop(GuestContext *ctx);
++void orig_p3d_talk_pause(GuestContext *ctx);
++void orig_p3d_talk_turn(GuestContext *ctx);
++void orig_p3d_talk_line(GuestContext *ctx);
++void orig_p3d_talk_combo(GuestContext *ctx);
 +
 +#define MOUNT_POINT "/persona4"
++#define JAPANESE_MOUNT_POINT "/persona4jp" // optional: a copy with the Japanese voices
++#define JAPANESE_VOICES 0x19fe             // the game's setting of that name
 +#define SONGS 42u
 +#define DANCERS 32u
 +#define FIRST_INDEX 1000u // above the indices of the other titles' tables
@@ -14195,9 +14331,17 @@ index 0000000..c785b02
 +static const char *const kTables[TABLES] = {"stage_format", "stage_event", "motion_adjust", "screen_effect", "persona_event", "stage_enemy"};
 +
 +static int g_ready;
++uint64_t recomp_persona4_base; // set by the generated code; 0 in a build without Persona 4
 +static uint64_t g_entry[TABLES][SONGS + 1]; // guest address of {u64, u64, u64 data, u32 size}, 0 when there is none
 +static uint64_t g_songs; // SONGS + 1 records of SONG_SIZE
 +static uint64_t g_partner_types, g_voice_casters;
++static uint64_t g_cheers, g_voices2, g_voices3, g_events; // players of its voices and of its other sounds
++static uint64_t g_own_binder;
++static uint64_t g_binders[2]; // English and Japanese voices
++static int g_japanese, g_japanese_there;
++static uint16_t g_outfit[DANCERS + 1]; // the costume each dancer starts with
++static uint32_t g_song;   // the last one started
++static int g_dancing;     // a Persona 4 song was started last
 +
 +static void fail(const char *what, uint64_t value) {
 +    fprintf(stderr, "FATAL: [persona4] %s (0x%llx)\n", what, (unsigned long long)value);
@@ -14319,13 +14463,14 @@ index 0000000..c785b02
 +
 +static Bytes archive_file(FILE *f, const Bytes *toc, uint64_t base, const char *path) {
 +    const uint32_t count = be32(toc->data + 28);
-+    const char *slash = strrchr(path, '/');
++    const char *slash = strrchr(path, '/'), *file = slash ? slash + 1 : path; // some are in no folder
++    const size_t length = slash ? (size_t)(slash - path) : 0;
 +    for (uint32_t i = 0; i < count; i++) {
 +        const char *folder = "", *name = "";
 +        uint64_t offset = 0, size = 0;
-+        if (!utf_cell(toc, i, "FileName", NULL, &name) || strcmp(name, slash + 1)) continue;
++        if (!utf_cell(toc, i, "FileName", NULL, &name) || strcmp(name, file)) continue;
 +        utf_cell(toc, i, "DirName", NULL, &folder);
-+        if (strlen(folder) != (size_t)(slash - path) || strncmp(folder, path, (size_t)(slash - path))) continue;
++        if (strlen(folder) != length || strncmp(folder, path, length)) continue;
 +        if (!utf_cell(toc, i, "FileOffset", &offset, NULL) || !utf_cell(toc, i, "FileSize", &size, NULL)) continue;
 +        return decompress(read_at(f, base + offset, size));
 +    }
@@ -14370,6 +14515,19 @@ index 0000000..c785b02
 +    return 1;
 +}
 +
++// For tests: P4_END=SECONDS ends every song then.
++static void shorten_songs(GuestContext *ctx) {
++    const char *end = getenv("P4_END");
++    for (uint32_t song = 1; end && song <= SONGS; song++) {
++        if (!g_entry[STAGE_FORMAT][song]) continue;
++        const uint64_t record = MEM_U64(g_entry[STAGE_FORMAT][song] + 16) + 0x10;
++        const float length = (float)atof(end), after = length + 0.7f;
++        memcpy(ctx->mem_base + record + 0x0c, &length, 4), memcpy(ctx->mem_base + record + 0x10, &after, 4);
++    }
++}
++
++static Bytes g_shaders; // GFDPS4PRESET.GSC, until they are registered
++
 +static int load_tables(GuestContext *ctx, const char *path) {
 +    FILE *f = fopen(path, "rb");
 +    if (!f) return 0;
@@ -14390,6 +14548,7 @@ index 0000000..c785b02
 +            if (!ok) fprintf(stderr, "[persona4] %s is missing or damaged\n", name);
 +            free(arc.data);
 +        }
++        if (ok) g_shaders = archive_file(f, &toc, base, "GFDPS4PRESET.GSC");
 +    }
 +    free(head.data);
 +    free(toc.data);
@@ -14403,10 +14562,18 @@ index 0000000..c785b02
 +#define P4_SONG_SIZE 0x2cu
 +#define EBOOT_SONGS 0x5466d4u // of song 1 in eboot.bin 01.00
 +
++// The places of tables in eboot.bin 01.00 are those of the signed file (SELF). A dump can also be the plain ELF in it.
++static Bytes eboot_table(FILE *f, uint64_t at, size_t size) {
++    const Bytes magic = read_at(f, 0, 4);
++    if (magic.data && !memcmp(magic.data, "\x7f" "ELF", 4)) at += 0x5e60;
++    free(magic.data);
++    return read_at(f, at, size);
++}
++
 +static int load_songs(GuestContext *ctx, const char *path) {
 +    FILE *f = fopen(path, "rb");
 +    if (!f) return 0;
-+    const Bytes t = read_at(f, EBOOT_SONGS, SONGS * P4_SONG_SIZE);
++    const Bytes t = eboot_table(f, EBOOT_SONGS, SONGS * P4_SONG_SIZE);
 +    fclose(f);
 +    if (!t.data) return 0;
 +    for (uint32_t n = 1; n <= SONGS; n++) {
@@ -14438,22 +14605,190 @@ index 0000000..c785b02
 +    return 1;
 +}
 +
-+static uint32_t bind(GuestContext *ctx, const char *path) {
-+    const uint64_t rsp = ctx->rsp;
-+    ctx->rsp = (rsp - 0x200) & ~15ULL;
-+    const uint64_t text = ctx->rsp + 0x40, frame = ctx->rsp;
-+    memcpy(ctx->mem_base + text, path, strlen(path) + 1);
-+    ctx->rdi = text;
-+    recomp_call_guest(ctx, 0x20b930);
-+    if (ctx->rsp != frame) fail("bind left the stack unbalanced", ctx->rsp);
-+    const uint32_t id = (uint32_t)ctx->rax;
-+    if (id) {
-+        ctx->rdi = id, ctx->rsi = 0xfffffffeULL; // -2, below the other game's
-+        recomp_call_guest(ctx, 0x3ab020);
-+        if (ctx->rsp != frame) fail("bind priority left the stack unbalanced", ctx->rsp);
++// Its outfits are 24 bytes: u16 kind, costume number, flags (2: worn from the start), unused, u32 dancers (bit = id).
++#define EBOOT_OUTFITS 0x530940u // in eboot.bin 01.00
++#define OUTFITS 211u
++#define OUTFIT_SIZE 24u
++
++static int load_outfits(const char *path) {
++    FILE *f = fopen(path, "rb");
++    if (!f) return 0;
++    const Bytes t = eboot_table(f, EBOOT_OUTFITS, OUTFITS * OUTFIT_SIZE);
++    fclose(f);
++    if (!t.data) return 0;
++    for (uint32_t i = 1; i < OUTFITS; i++) {
++        const uint8_t *r = t.data + i * OUTFIT_SIZE;
++        const uint32_t costume = le32(r) >> 16, flags = le32(r + 4) & 0xffff, dancers = le32(r + 8);
++        for (uint32_t id = 1; id < 32; id++)
++            if (dancers >> id & 1 && (!g_outfit[id] || flags & 2)) g_outfit[id] = (uint16_t)costume;
 +    }
++    free(t.data);
++    return g_outfit[1] != 0;
++}
++
++// Calls a guest function below the hooked code's stack.
++static uint64_t call(GuestContext *ctx, uint64_t fn, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 0x100) & ~15ULL;
++    const uint64_t frame = ctx->rsp;
++    ctx->rdi = a, ctx->rsi = b, ctx->rdx = c, ctx->rcx = d;
++    recomp_call_guest(ctx, fn);
++    if (ctx->rsp != frame) fail("a call left the stack unbalanced", fn);
 +    ctx->rsp = rsp;
++    return ctx->rax;
++}
++
++static uint32_t bind(GuestContext *ctx, const char *path) {
++    ctx->rsp -= 0x100;
++    const uint64_t text = ctx->rsp;
++    memcpy(ctx->mem_base + text, path, strlen(path) + 1);
++    const uint32_t id = (uint32_t)call(ctx, 0x20b930, text, 0, 0, 0);
++    ctx->rsp += 0x100;
 +    return id;
++}
++
++// Persona 4's cheers: sound/dance/dcommon.awb, a file of the same name as the other titles', so it is found through a
++// binder of its own. Lines are numbered alike: 1000 for each voice caster.
++#define FILE_BINDER 0x8009a8u // the game's own binder
++#define CHEERS 0x55ef         // the last line of the archive
++
++#define OWN_MARK "p4:"
++
++// Its other sounds (sound/bgm/p4d_bgm), numbered from 70000 as Persona 4 does for its player "EVENT".
++#define EVENT_FIRST 70000
++#define EVENT_LAST 79999
++
++static void answer(GuestContext *ctx, uint64_t value) {
++    ctx->rax = value;
++    p3d_guest_return(ctx);
++}
++
++static uint64_t text(GuestContext *ctx, uint64_t at, const char *words) {
++    memcpy(ctx->mem_base + at, words, strlen(words) + 1);
++    return at;
++}
++
++static uint64_t own_binder(GuestContext *ctx) {
++    uint64_t *binder = &g_binders[g_japanese];
++    if (*binder) return g_own_binder = *binder;
++    const uint64_t at = guest_block(ctx, 0x4000, "persona4 sounds");
++    if ((int32_t)call(ctx, 0x3a7f30, at, 0, 0, 0) || !MEM_U64(at)) {
++        fprintf(stderr, "[persona4] no binder left for the sounds\n");
++        return 0;
++    }
++    const uint64_t shared = MEM_U64(FILE_BINDER);
++    MEM_U64(FILE_BINDER) = MEM_U64(at);
++    const uint32_t media = bind(ctx, g_japanese ? JAPANESE_MOUNT_POINT "/data/ps4.cpk" : MOUNT_POINT "/data/ps4.cpk");
++    const uint32_t data = bind(ctx, MOUNT_POINT "/data/data.cpk");
++    MEM_U64(FILE_BINDER) = shared;
++    if (media && data) *binder = MEM_U64(at);
++    return g_own_binder = *binder;
++}
++
++// A player of the lines first to last of a sheet. As the game loads one (0x1f4670); its loader thread comes to
++// p3d_hook_sound_binder.
++static uint64_t player(GuestContext *ctx, const char *name, uint32_t kind, const char *bank, const char *stream,
++                       uint32_t offset, uint32_t first, uint32_t last) {
++    if (!own_binder(ctx)) return 0;
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 0x400) & ~15ULL;
++    const uint64_t request = ctx->rsp, one = request + 0x240, two = request + 0x2c0;
++    const uint64_t sheet = call(ctx, 0x1f4530, 0, 0, 0, 0);
++    if (bank) {
++        ctx->r8 = 0; // told when it is done: nobody
++        call(ctx, 0x213500, MEM_U32(sheet + 8), request, text(ctx, one, bank), text(ctx, two, stream));
++    } else {
++        call(ctx, 0x213590, MEM_U32(sheet + 8), request, text(ctx, two, stream), 0);
++    }
++    call(ctx, 0x2132d0, request, 0, 0, 0);
++    const uint64_t made = call(ctx, 0x1f4ab0, text(ctx, one, name), 0, kind, sheet);
++    call(ctx, 0x1f4ca0, made, offset, first, last);
++    ctx->rsp = rsp;
++    return made;
++}
++
++static uint64_t cheers(GuestContext *ctx) {
++    if (!g_cheers) g_cheers = player(ctx, "p4_dcommon", 3, NULL, OWN_MARK "sound/dance/dcommon.awb", 0, 0, CHEERS);
++    return g_cheers;
++}
++
++// The voices of the partner and the others are in two more archives, which go on from 22000 and 24000.
++static uint64_t voices2(GuestContext *ctx) {
++    if (!g_voices2) g_voices2 = player(ctx, "p4_dcommon2", 3, NULL, OWN_MARK "sound/dance/dcommon2.awb", (uint32_t)-22000, 0, 1999);
++    return g_voices2;
++}
++static uint64_t voices3(GuestContext *ctx) {
++    if (!g_voices3) g_voices3 = player(ctx, "p4_dcommon3", 3, NULL, OWN_MARK "sound/dance/dcommon3.awb", (uint32_t)-24000, 0, 999);
++    return g_voices3;
++}
++
++static uint64_t events(GuestContext *ctx) {
++    if (!g_events)
++        g_events = player(ctx, "p4_event", 2, OWN_MARK "sound/bgm/p4d_bgm.acb", OWN_MARK "sound/bgm/p4d_bgm.awb",
++                          EVENT_FIRST, EVENT_FIRST, EVENT_LAST);
++    return g_events;
++}
++
++// The loader thread opens a sheet. Before 0x211c73 `mov rdi, rax`: a stream alone, rax = binder, rsi = file.
++void p3d_hook_stream_binder(GuestContext *ctx) {
++    if (memcmp(ctx->mem_base + ctx->rsi, OWN_MARK, sizeof OWN_MARK - 1)) return;
++    ctx->rsi += sizeof OWN_MARK - 1;
++    ctx->rax = g_own_binder;
++}
++
++// Before 0x211c28 `xor r8d, r8d`: r14, rsi = binder and file of a bank, rax, rcx = those of its stream.
++void p3d_hook_bank_binder(GuestContext *ctx) {
++    if (memcmp(ctx->mem_base + ctx->rsi, OWN_MARK, sizeof OWN_MARK - 1)) return;
++    ctx->rsi += sizeof OWN_MARK - 1;
++    if (ctx->rcx) ctx->rcx += sizeof OWN_MARK - 1;
++    ctx->r14 = ctx->rax = g_own_binder;
++}
++
++// A player can be used once this was true: it is what gives it its loaded sheet.
++static int loaded(GuestContext *ctx, uint64_t made) { return made && call(ctx, 0x1f4e30, made, 0, 0, 0) & 0xff; }
++
++// The game's setting for the voices changed since the last song: its sounds are loaded again in that language.
++static void choose_voices(GuestContext *ctx) {
++    const int japanese = g_japanese_there && call(ctx, 0x1fa1d0, JAPANESE_VOICES, 0, 0, 0) & 0xff;
++    if (japanese == g_japanese) return;
++    uint64_t *const all[] = {&g_events, &g_cheers, &g_voices2, &g_voices3};
++    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
++        if (*all[i]) call(ctx, 0x1f4c20, *all[i], 0, 0, 0);
++        *all[i] = 0;
++    }
++    g_japanese = japanese;
++}
++
++// All its sounds are ready (asking makes the game load them), or there are none.
++static int sounds_ready(GuestContext *ctx) {
++    choose_voices(ctx);
++    const uint64_t all[] = {events(ctx), cheers(ctx), voices2(ctx), voices3(ctx)};
++    int ready = 1;
++    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) ready &= !all[i] || loaded(ctx, all[i]);
++    return ready;
++}
++
++// Replaces 0x1f58f0 (finds a player by its name rdi). In Persona 4's songs and their results "EVENT" is Persona 4's: it
++// plays the events' sounds, and the summoning at the end lasts as long as it plays. So are the voices, "DCOMMON".
++void p3d_find_player(GuestContext *ctx) {
++    static const struct { const char *name; uint64_t *player; } kOwn[] = {
++        {"EVENT", &g_events}, {"DCOMMON", &g_cheers}, {"DCOMMON2", &g_voices2}, {"DCOMMON3", &g_voices3}};
++    const uint64_t name = ctx->rdi;
++    for (unsigned i = 0; g_dancing && i < sizeof kOwn / sizeof kOwn[0]; i++) {
++        if (strcmp((const char *)ctx->mem_base + name, kOwn[i].name) || !loaded(ctx, *kOwn[i].player)) continue;
++        answer(ctx, *kOwn[i].player);
++        return;
++    }
++    ctx->rdi = name;
++    orig_p3d_find_player(ctx);
++}
++
++// Before 0x66ddf `mov r14, rax`: the voices of a dance scene found their sounds (rax).
++void p3d_hook_dance_voices(GuestContext *ctx) {
++    if (g_dancing) {
++        const uint64_t found = ctx->rax;
++        ctx->rax = cheers(ctx) ? g_cheers : found;
++    }
 +}
 +
 +void p3d_persona4_mount(GuestContext *ctx) {
@@ -14474,8 +14809,18 @@ index 0000000..c785b02
 +    if (!load_tables(ctx, path)) { fprintf(stderr, "[persona4] cannot use %s; ignored\n", path); return; }
 +    snprintf(path, sizeof path, "%s/eboot.bin", folder);
 +    if (!load_songs(ctx, path)) { fprintf(stderr, "[persona4] no song table in %s; ignored\n", path); return; }
++    shorten_songs(ctx);
++    if (!load_outfits(path)) fprintf(stderr, "[persona4] no outfits in %s\n", path);
 +    if (ps4_vfs_mount(MOUNT_POINT, folder)) return;
++    const char *japanese = getenv("PS4_PERSONA4_JAPANESE_DIR");
++    if (japanese && *japanese) {
++        snprintf(path, sizeof path, "%s/data/ps4.cpk", japanese);
++        g_japanese_there = !access(path, R_OK) && !ps4_vfs_mount(JAPANESE_MOUNT_POINT, japanese);
++        if (!g_japanese_there) fprintf(stderr, "[persona4] no Japanese voices in %s\n", japanese);
++    }
 +    const uint32_t media = bind(ctx, MOUNT_POINT "/data/ps4.cpk"), data = bind(ctx, MOUNT_POINT "/data/data.cpk");
++    if (media) call(ctx, 0x3ab020, media, (uint32_t)-2, 0, 0); // below the other game's
++    if (data) call(ctx, 0x3ab020, data, (uint32_t)-2, 0, 0);
 +    g_ready = media && data;
 +    fprintf(stderr, "[persona4] archives bound (%u, %u), %u songs\n", media, data, SONGS);
 +}
@@ -14485,11 +14830,6 @@ index 0000000..c785b02
 +static int own_index(GuestContext *ctx, uint32_t *song) {
 +    *song = (uint32_t)ctx->rdi - FIRST_INDEX;
 +    return g_ready && *song >= 1 && *song <= SONGS;
-+}
-+
-+static void answer(GuestContext *ctx, uint64_t value) {
-+    ctx->rax = value;
-+    p3d_guest_return(ctx);
 +}
 +
 +void p3d_stage_index(GuestContext *ctx) {
@@ -14536,17 +14876,125 @@ index 0000000..c785b02
 +void p3d_stage_screen_count(GuestContext *ctx) {
 +    stage_count(ctx, SCREEN_EFFECT, orig_p3d_stage_screen_count);
 +}
-+void p3d_stage_persona(GuestContext *ctx) {
-+    stage_records(ctx, PERSONA_EVENT, orig_p3d_stage_persona);
++void p3d_stage_enemy(GuestContext *ctx) {
++    stage_records(ctx, STAGE_ENEMY, orig_p3d_stage_enemy);
 +}
-+void p3d_stage_persona_count(GuestContext *ctx) {
-+    stage_count(ctx, PERSONA_EVENT, orig_p3d_stage_persona_count);
++void p3d_stage_enemy_count(GuestContext *ctx) {
++    stage_count(ctx, STAGE_ENEMY, orig_p3d_stage_enemy_count);
 +}
 +
 +void p3d_stage_event(GuestContext *ctx) {
 +    uint32_t song;
 +    if (own_index(ctx, &song)) answer(ctx, g_entry[STAGE_EVENT][song]);
 +    else orig_p3d_stage_event(ctx);
++}
++
++static int own_dancer(uint32_t id);
++
++// Before the four `call 0x205060` in 0x9e250 that draw a picture of the eyes before the summoning around its middle:
++// xmm0, xmm1 = its corner on a grid of 960x544, xmm3, xmm4 = half its size. Persona 4 has its pictures in pixels of
++// 1920x1080 and halves the size (0x56a0 in P4D); Persona 3 no longer does.
++void p3d_hook_cutin_draw(GuestContext *ctx) {
++    if (!g_dancing) return;
++    for (int i = 0; i < 2; i++) {
++        ctx->xmm[3 + i].f32[0] /= 2;
++        ctx->xmm[i].f32[0] += ctx->xmm[3 + i].f32[0];
++    }
++}
++
++// Persona 4's songs with a persona number in their stage record end with a summoning: a second list of events, which
++// the dance scene still plays (state 0x10) but no longer creates. Here, after its first list was created
++// (0x5cc53; r12 = scene).
++void p3d_hook_persona_events(GuestContext *ctx) {
++    const uint64_t scene = ctx->r12;
++    const uint32_t song = MEM_U16(scene + 0x230) - FIRST_INDEX;
++    if (!g_ready || song < 1 || song > SONGS || (int32_t)MEM_U32(scene + 0x24) <= 0) return;
++    const uint64_t data = table_data(ctx, PERSONA_EVENT, song), rsp = ctx->rsp;
++    if (!data) return;
++    ctx->rsp = (rsp - 0x100) & ~15ULL;
++    const uint64_t frame = ctx->rsp;
++    ctx->rdi = data, ctx->rsi = MEM_U32(g_entry[PERSONA_EVENT][song] + 24); // the whole file: it is copied
++    ctx->rdx = 0x5e8c0, ctx->rcx = 0x5ebc0, ctx->r8 = 0x5ec30, ctx->r9 = scene; // the callbacks of the first list
++    recomp_call_guest(ctx, 0x57520);
++    if (ctx->rsp != frame) fail("persona events left the stack unbalanced", ctx->rsp);
++    ctx->rsp = rsp;
++    MEM_U64(scene + 0x450) = ctx->rax;
++}
++
++// Before 0x5270a `mov edx, dword ptr [r14+0x34]`: the song's cameras rbx have their first two motions, of the song and
++// of the partner. The third is the summoning's, as Persona 4 loads it at 0x55bfd.
++void p3d_hook_persona_camera(GuestContext *ctx) {
++    if (!g_dancing || !g_entry[STAGE_FORMAT][g_song]) return;
++    const uint32_t persona = MEM_U32(MEM_U64(g_entry[STAGE_FORMAT][g_song] + 16) + 0x30);
++    fprintf(stderr, "[persona4] camera of persona %u for song %u\n", persona, g_song);
++    if (!persona) return;
++    ctx->rsp -= 0x100;
++    char file[64];
++    snprintf(file, sizeof file, "dance/persona/b%03u.GFS", g_song); // some songs have their own
++    if (!(call(ctx, 0x66b40, text(ctx, ctx->rsp, file), 0, 0, 0) & 0xff)) {
++        snprintf(file, sizeof file, "dance/persona/c%03u_%02u.GFS", persona & 15, (persona >> 4) + 1);
++        text(ctx, ctx->rsp, file);
++    }
++    call(ctx, 0x56420, ctx->rbx, 2, ctx->rsp, 0);
++    ctx->rsp += 0x100;
++}
++
++// Before 0x52c40 `cmp dword ptr [r13+0x260], 2`: the finale is on (r13 = the song's cameras). P3D's program leaves the
++// camera of the dance there; Persona 4's (0x560d2) takes the summoning's, as both do for a partner's at 0x52cba.
++void p3d_hook_finale_camera(GuestContext *ctx) {
++    enum { SUMMONING = 2 };
++    if (!g_dancing) return;
++    const uint64_t cameras = ctx->r13, wanted = MEM_U64(cameras + 0x268 + 8 * SUMMONING), camera = MEM_U64(cameras + 0x290);
++    if (!wanted || call(ctx, 0x2655d0, camera, 0, 0, 0) == wanted) return;
++    call(ctx, 0x265590, camera, wanted, 0, 0);
++    MEM_U64(camera + 0x180) = 0x53230, MEM_U64(camera + 0x188) = 0; // what it does to its picture
++    MEM_U16(cameras + 0x298) = SUMMONING;
++}
++
++// Before 0x5d60c `test al, al`: is the summoning still playing (r12 = scene)? P3D's program always says no, as it has
++// none; Persona 4's (0x56600) goes by the camera's motion for it.
++void p3d_hook_finale_plays(GuestContext *ctx) {
++    if (!g_dancing) return;
++    const uint64_t camera = MEM_U64(MEM_U64(ctx->r12 + 0x420) + 0x228);
++    float now;
++    memcpy(&now, ctx->mem_base + ctx->r12 + 0x490, 4);
++    const uint64_t motion = MEM_U64(camera + 0x30 + 8 * 2);
++    float length = 0;
++    const uint64_t player = motion && MEM_U64(motion + 0x20) ? call(ctx, 0x257c70, MEM_U64(motion + 0x20), 0, 0, 0) : 0;
++    if (player) { // as 0x5af10 with 0x21f9d0
++        const uint32_t slot = MEM_U16(player + 0x66);
++        if (MEM_U16(player + 0x64) >> (slot & 15) & 1) {
++            call(ctx, 0x2c2bc0, MEM_U64(player + 8), MEM_U16(player + 0x24 + 16 * slot), 0, 0);
++            length = ctx->xmm[0].f32[0];
++        }
++    }
++    ctx->rax = now < length;
++}
++
++// A Persona 4 song starts (rsi = its settings, p3d_dev_start.c): without a partner chosen one of the song's is, by chance,
++// as Persona 4 does for AUTO.
++void p3d_persona4_dance_create(GuestContext *ctx) {
++    const uint64_t params = ctx->rsi;
++    if (!g_ready || !params) return;
++    const uint32_t song = MEM_U16(params) - FIRST_INDEX;
++    g_dancing = song >= 1 && song <= SONGS;
++    if (!g_dancing) return;
++    g_song = song;
++    const uint64_t record = g_songs + song * SONG_SIZE, offered = MEM_U64(record + 0x30);
++    uint32_t ids[DANCERS], count = 0;
++    for (uint32_t id = 1; id < 32; id++)
++        if (offered >> id & 1) ids[count++] = id;
++    if (getenv("P4_PARTNER")) MEM_U32(params + 4) = (uint32_t)atoi(getenv("P4_PARTNER")); // for tests
++    if (count && !MEM_U32(params + 4)) MEM_U32(params + 4) = ids[arc4random_uniform(count)];
++    // The outfits: costume, hair (0xffff the costume's own) and four accessories. First of the dancer and the two partners,
++    // then of the whole cast by its place in its title, which counts for more. The places hold the cast of the menu's title.
++    const uint32_t who[] = {MEM_U32(record + 0x20), MEM_U32(params + 4), MEM_U32(params + 8)};
++    for (uint32_t i = 0; i < 3 + DANCERS + 1; i++) {
++        const uint64_t entry = params + 0x20 + 12 * (uint64_t)i;
++        const uint32_t id = i < 3 ? who[i] : i - 3;
++        memset(ctx->mem_base + entry, 0, 12);
++        if (own_dancer(id)) MEM_U16(entry) = g_outfit[id], MEM_U16(entry + 2) = 0xffff;
++    }
 +}
 +
 +static int own_dancer(uint32_t id) { return g_ready && id >= 1 && id <= DANCERS; }
@@ -14603,6 +15051,12 @@ index 0000000..c785b02
 +    else orig_p3d_equip_table(ctx);
 +}
 +
++// The place of dancer edi in the cast tables, as p3d_persona4_dance_create fills them.
++void p3d_cast_place(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, (uint32_t)ctx->rdi);
++    else orig_p3d_cast_place(ctx);
++}
++
 +#define RECORD_SIZE 0x1acu
 +static uint64_t g_records; // [4 difficulties][SONGS]
 +
@@ -14611,6 +15065,106 @@ index 0000000..c785b02
 +    if (!p3d_persona4_song(song) || difficulty > 3) { orig_p3d_play_record(ctx); return; }
 +    if (!g_records) g_records = guest_block(ctx, 4 * SONGS * RECORD_SIZE, "persona4 records");
 +    answer(ctx, g_records + (difficulty * SONGS + song - 1) * RECORD_SIZE);
++}
++
++// ---- the song's name, dancer and logo when it starts ----
++
++// Persona 4 shows them its own way (0x1274d6 in P4D): two black bars that open, the name and the dancer as pictures
++// and a turning box with the logo in the dancer's colour. The bars and the box are in Persona 4's own sheet.
++#define CAPTION_FRAMES 90
++static const struct { uint32_t points; float at[20]; } kCurves[] = {
++    {4, {0, 136, 13, -68, 80, -68, 85, -136}}, // the upper bar
++    {4, {0, 408, 13, 616, 80, 616, 85, 680}},  // the lower one
++    {4, {0, 136, 13, -68, 40, -68, 45, -136}}, // both in a song with something before it
++    {4, {0, 408, 13, 616, 40, 616, 45, 680}},
++    {4, {10, 0, 15, 1, 80, 1, 90, 0}}, // the dancer's opacity
++    {4, {8, 0, 16, 1, 80, 1, 90, 0}},  // the name's
++    {4, {0, 1470, 16, 794, 80, 794, 90, 692}},
++    {4, {0, 0, 8, 1, 80, 1, 86, 0}}, // the box's opacity
++    {10, {8, -1, 9, -.8f, 11, 0, 13, .8f, 14, 1, 80, 1, 81, .8f, 83, 0, 85, -.8f, 86, -1}}, // it turns
++    {2, {0, 1010, 8, 898}},
++};
++enum { BARS, BARS_LATER = 2, DANCER_ALPHA = 4, NAME_ALPHA, NAME_X, BOX_ALPHA, BOX_TURN, BOX_X };
++static const uint32_t kBoxColors[] = {0xffffffff, 0xe6e6e6ff, 0xff9225ff, 0x76ff4cff, 0xff4040ff, 0xff66ccff,
++                                      0x9626ffff, 0x0582ffff, 0xffff4cff, 0xffd633ff, 0xff9dffff, 0x4d4cffff};
++static uint64_t g_caption; // {whole picture, curve, texts}
++#define CAPTION_CURVE 0x20
++#define CAPTION_SHEET_NAME 0x80
++#define CAPTION_FILE_NAME 0xa0
++#define CAPTION_FILE 0xc0
++
++// Its sheet, with the files of the song's display (r13): the program is about to ask for the name's picture.
++void p3d_persona4_caption_files(GuestContext *ctx) {
++    if (!g_dancing) return;
++    const GuestContext kept = *ctx;
++    if (!g_caption) {
++        g_caption = guest_block(ctx, 0x100, "persona4 caption");
++        static const float whole[4] = {0, 0, 1, 1};
++        memcpy(ctx->mem_base + g_caption, whole, sizeof whole);
++        text(ctx, g_caption + CAPTION_SHEET_NAME, "P4_DANCE_UI_SPR");
++        text(ctx, g_caption + CAPTION_FILE_NAME, "P4_DANCE_UI_ARC");
++        text(ctx, g_caption + CAPTION_FILE, OWN_MARK "dance/ui/dance_ui.bin");
++    }
++    const uint64_t resources = MEM_U64(ctx->r13 + 8);
++    ctx->r8 = 0;
++    call(ctx, 0x203a40, resources, 0xf8, g_caption + CAPTION_FILE_NAME, g_caption + CAPTION_FILE);
++    ctx->r8 = ctx->r9 = 0;
++    call(ctx, 0x203b00, resources, 0xf5, g_caption + CAPTION_SHEET_NAME, g_caption + CAPTION_FILE_NAME);
++    *ctx = kept;
++}
++
++static float curve(GuestContext *ctx, int which, float frame) {
++    memcpy(ctx->mem_base + g_caption + CAPTION_CURVE, kCurves[which].at, sizeof kCurves[which].at);
++    ctx->xmm[0].f32[0] = frame;
++    call(ctx, 0x1cd920, g_caption + CAPTION_CURVE, kCurves[which].points, 0, 0);
++    return ctx->xmm[0].f32[0];
++}
++
++static uint32_t faded(uint32_t color, float alpha) {
++    return (color & 0xffffff00) | (uint32_t)((float)(color & 0xff) * alpha);
++}
++
++static void caption_part(GuestContext *ctx, uint64_t sheet, uint32_t part, uint32_t color, uint32_t blend, float x, float y,
++                         float anchor, float width) {
++    const float at[8] = {x, y, 0, anchor, anchor, width, 1, 0};
++    for (int i = 0; i < 8; i++) ctx->xmm[i].f32[0] = at[i];
++    const uint64_t frame = (ctx->rsp - 0x100) & ~15ULL;
++    MEM_U64(frame) = MEM_U64(frame + 8) = 0; // two more arguments
++    call(ctx, 0x45e20, color, part, sheet, blend);
++}
++
++static void caption_picture(GuestContext *ctx, uint64_t picture, float alpha, float x, float y) {
++    if (!picture) return;
++    ctx->xmm[0].f32[0] = x, ctx->xmm[1].f32[0] = y, ctx->xmm[2].f32[0] = 0;
++    call(ctx, 0x205150, faded(0xffffffff, alpha), g_caption, picture, 1);
++}
++
++// r13 = the song's display, r14d = the frames before the song, ebx = the frame of the song, eax = how long Persona 3
++// shows its own caption: neither its triangles nor its text is drawn when ebx is past it.
++void p3d_hook_caption(GuestContext *ctx) {
++    if (!g_dancing || !g_caption) return;
++    const uint64_t display = ctx->r13;
++    const int32_t frame = (int32_t)ctx->rbx, before = (int32_t)ctx->r14;
++    ctx->rax = 0, ctx->rbx = 1;
++    if (frame >= CAPTION_FRAMES || MEM_U8(display + 4) & 0x18) return;
++    const uint64_t sheet = call(ctx, 0x203d70, MEM_U64(display + 8), g_caption + CAPTION_SHEET_NAME, 0, 0);
++    if (sheet) {
++        const int bars = before > 0 ? BARS_LATER : BARS;
++        for (int i = 0; i < 2; i++)
++            caption_part(ctx, sheet, 0x7d, 0xffffffff, 1, 0, curve(ctx, bars + i, frame > 0 ? (float)frame : 0) - 136, 0, 1);
++    }
++    const float shown = (float)MEM_U32(display + 0x440);
++    caption_picture(ctx, MEM_U64(display + 0x28), curve(ctx, DANCER_ALPHA, shown), 476, 447);
++    const float name = curve(ctx, NAME_ALPHA, shown);
++    caption_picture(ctx, MEM_U64(display + 0x20), name, curve(ctx, NAME_X, shown) - 512, 349);
++    if (sheet) {
++        const uint64_t record = call(ctx, 0x19fb80, MEM_U32(display + 0x218), 0, 0, 0);
++        const uint32_t dancer = record ? MEM_U32(record + 0x20) : 0;
++        const uint32_t color = kBoxColors[dancer < sizeof kBoxColors / 4 ? dancer : 0];
++        const float alpha = curve(ctx, BOX_ALPHA, shown), turn = curve(ctx, BOX_TURN, shown);
++        caption_part(ctx, sheet, 0x7f, faded(color, alpha), 0, curve(ctx, BOX_X, shown) - 64, 308, 64, turn);
++    }
++    ctx->rax = 0, ctx->rbx = 1;
 +}
 +
 +// ---- file names ----
@@ -14624,6 +15178,10 @@ index 0000000..c785b02
 +    }
 +    if (sscanf(path, "dance/ui/telop/P%*1[35]/artist_%3u.gnf", &number) == 1 && number < 100) {
 +        snprintf(to, size, "dance/ui/musictitle/mt%03u.tga", number);
++        return 1;
++    }
++    if (sscanf(path, "dance/ui/chara/c%3u.gnf", &number) == 1 && number < 100) {
++        snprintf(to, size, "dance/ui/chara/c%03u.tga", number);
 +        return 1;
 +    }
 +    static const char root[] = "dance/player/p4/";
@@ -14646,7 +15204,6 @@ index 0000000..c785b02
 +    char to[128];
 +    if (!g_ready || !ctx->rdi || ctx->rdi + sizeof to > ctx->mem_size) return;
 +    const char *path = (const char *)ctx->mem_base + ctx->rdi;
-+    if (getenv("P4_LOG") && !strncmp(path, "dance/", 6)) fprintf(stderr, "[persona4] file %s\n", path);
 +    if (!persona4_path(path, to, sizeof to)) return;
 +    if (!page) page = guest_block(ctx, 0x4000, "persona4 paths");
 +    const uint64_t at = page + 128 * (__atomic_fetch_add(&next, 1, __ATOMIC_RELAXED) % 128);
@@ -14654,13 +15211,16 @@ index 0000000..c785b02
 +    ctx->rdi = at;
 +}
 +
-+static int assert_log(void) {
-+    static int log = -1;
-+    if (log < 0) log = getenv("P4_ASSERT") != NULL;
-+    return log;
++// The file worker looks for a file in the game's binder. "p4:..." is a file whose name the game's own disc has too.
++static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
++    if (strncmp((const char *)ctx->mem_base + *path, OWN_MARK, sizeof OWN_MARK - 1)) return;
++    *path += sizeof OWN_MARK - 1;
++    *binder = g_own_binder;
 +}
++void p3d_hook_find_own_file(GuestContext *ctx) { own_file(ctx, &ctx->rdi, &ctx->rsi); } // before 0x20c11e and 0x20c1e0
++void p3d_hook_load_own_file(GuestContext *ctx) { own_file(ctx, &ctx->rsi, &ctx->rdx); } // before 0x20c20a
++
 +void p3d_hook_assert_text(GuestContext *ctx) {
-+    if (!assert_log()) return;
 +    const char *text = (const char *)ctx->mem_base + ctx->rdi;
 +    if (strncmp(text, "ABORT", 5)) return;
 +    char chain[200] = "";
@@ -14670,15 +15230,283 @@ index 0000000..c785b02
 +    const char *file = strrchr(text, '\\');
 +    fprintf(stderr, "[assert] %.60s from%s\n", file ? file + 1 : text, chain);
 +}
-+void p3d_hook_assert_go_on(GuestContext *ctx) {
-+    if (assert_log()) ctx->rax = 0;
++
++// ---- the talk during a song (danceVoiceSub.c) ----
++//
++// The partner and the others in the background talk by rules of each title: who may say what, when and how often. In a
++// Persona 4 song Persona 4's own task does it, copied by pkg/graft. The dance scene and the results use it as they use
++// P3D's, by functions that match one to one.
++static uint64_t g_talk; // the task, while the song's is Persona 4's
++
++static uint64_t talk(GuestContext *ctx, uint64_t function) {
++    return call(ctx, recomp_persona4_base + function, ctx->rdi, ctx->rsi, ctx->rdx, ctx->rcx);
++}
++
++// rdi = the task, or 0 for the one there is.
++static int own_talk(const GuestContext *ctx) { return g_talk && (!ctx->rdi || ctx->rdi == g_talk); }
++
++static void talk_as(GuestContext *ctx, uint64_t function, void (*orig)(GuestContext *)) {
++    if (own_talk(ctx)) answer(ctx, function ? talk(ctx, function) : 0);
++    else orig(ctx);
++}
++
++// edi = song, esi = level, rdx = {u32 partners[2]}, ecx = flags. Persona 4's takes the song's index and one partner.
++void p3d_talk_create(GuestContext *ctx) {
++    g_talk = 0;
++    if (!g_dancing || !recomp_persona4_base) { orig_p3d_talk_create(ctx); return; }
++    const uint64_t songs = recomp_persona4_base + 0x548530;
++    for (uint32_t i = 0; i < SONGS; i++) {
++        if (MEM_U16(songs + 0x2c * i + 6) != g_song) continue;
++        ctx->rdi = MEM_U16(songs + 0x2c * i + 4);
++        ctx->rdx = MEM_U32(ctx->rdx);
++        g_talk = talk(ctx, 0x6b1a0);
++        answer(ctx, g_talk);
++        return;
++    }
++    fail("a song without its record", g_song);
++}
++
++void p3d_talk_costume(GuestContext *ctx) { talk_as(ctx, 0, orig_p3d_talk_costume); }    // Persona 4 has no lines about it
++void p3d_talk_end(GuestContext *ctx) { talk_as(ctx, 0x6bd00, orig_p3d_talk_end); }
++void p3d_talk_time(GuestContext *ctx) { talk_as(ctx, 0x6bd10, orig_p3d_talk_time); }    // xmm0 = time
++void p3d_talk_event(GuestContext *ctx) { talk_as(ctx, 0x6bde0, orig_p3d_talk_event); }  // esi = what happened
++void p3d_talk_restart(GuestContext *ctx) { talk_as(ctx, 0x6c4e0, orig_p3d_talk_restart); }
++void p3d_talk_stop(GuestContext *ctx) { talk_as(ctx, 0x6dd60, orig_p3d_talk_stop); }
++void p3d_talk_pause(GuestContext *ctx) { talk_as(ctx, 0x6de20, orig_p3d_talk_pause); }
++void p3d_talk_combo(GuestContext *ctx) { talk_as(ctx, 0x72800, orig_p3d_talk_combo); }
++void p3d_talk_resume(GuestContext *ctx) { talk_as(ctx, 0, orig_p3d_talk_resume); }      // P3D's own states
++void p3d_talk_turn(GuestContext *ctx) { talk_as(ctx, 0, orig_p3d_talk_turn); }          // of two partners; Persona 4 has one
++
++// esi = dancer, edx = is on the stage. The scene made the number from the place in the cast (0xc8790).
++void p3d_talk_on_stage(GuestContext *ctx) {
++    if (own_talk(ctx)) {
++        const uint32_t id = (uint32_t)ctx->rsi;
++        ctx->rsi = id >= 200 ? id - 200 + 17 : id >= 100 ? id - 100 : id;
++    }
++    talk_as(ctx, 0x6c4a0, orig_p3d_talk_on_stage);
++}
++
++// Picks a line: esi = its kind, edx = who says it (from 300 in P3D, from 32 in Persona 4).
++void p3d_talk_line(GuestContext *ctx) {
++    static const uint8_t who[] = {0x20, 0x21, 0x22, 0, 0x23};
++    const uint32_t from = (uint32_t)ctx->rdx - 300;
++    if (!own_talk(ctx)) { orig_p3d_talk_line(ctx); return; }
++    ctx->rdx = from < sizeof who ? who[from] : 0;
++    answer(ctx, ctx->rdx ? talk(ctx, 0x6dee0) & 0xffff : 0);
++}
++
++// What the copied talk asks Persona 4's save data, answered as if all was played. It asks three functions that P3D has
++// but never calls (0x53170, 0x5af10, 0x21f9d0), which are replaced here.
++void p3d_persona4_may_talk(GuestContext *ctx) { // edi = song, esi = partner
++    const uint64_t songs = recomp_persona4_base + 0x548530;
++    for (uint32_t i = 0; i < SONGS; i++)
++        if (MEM_U16(songs + 0x2c * i + 6) == (uint32_t)ctx->rdi) {
++            answer(ctx, MEM_U16(songs + 0x2c * i + 0x28) >> ((uint32_t)ctx->rsi & 15) & 1);
++            return;
++        }
++    answer(ctx, 0);
++}
++void p3d_persona4_flag(GuestContext *ctx) { answer(ctx, (uint32_t)ctx->rdi != 0x61d); } // 0x61d switches the talk off
++void p3d_persona4_value(GuestContext *ctx) { answer(ctx, 0); }                          // 10: the chapter of the story
++
++// A screen of the menus is shown: the song and its results are over.
++void p3d_persona4_screen(const char *name) {
++    if (g_dancing && (!strcmp(name, "song list") || !strcmp(name, "main menu"))) g_dancing = 0, g_talk = 0;
++}
++
++// ---- titles and results ----
++//
++// All titles are in one sheet of P4D's menus. As for the other title's songs (p3d_other_game.c), a part number that is
++// marked stands for a part of that sheet, wherever a song's title is drawn.
++#define PART_OF_4 0x4000u
++#define TITLES_ARCHIVE "P4_COMMON"
++#define TITLES "P4_MUSIC_TITLE"
++static uint64_t g_titles;
++
++static uint64_t static_text(GuestContext *ctx, int which) {
++    static uint64_t page;
++    if (!page) {
++        page = guest_block(ctx, 0x4000, "persona4 names");
++        text(ctx, page, TITLES_ARCHIVE), text(ctx, page + 0x40, TITLES), text(ctx, page + 0x80, OWN_MARK "mainmenu/common.bin");
++    }
++    return page + 0x40 * (uint64_t)which;
++}
++
++// The init task (rbx = its resources) asked for the game's own files.
++// Both games' engines draw only what they find a compiled shader for, by a key of the material and the scene. P3D has not
++// all those of P4D's material kinds (the personas', some of the enemies'): the ones it lacks are taken from P4D's file, as
++// 0x269b80 reads its own. A key that is there already keeps its shader.
++static void add_shaders(GuestContext *ctx) {
++    static const uint8_t kHead[] = {'G', 'F', 'S', '0', 0x01, 0x10};
++    enum { HEAD = 0x20, RECORD = 0x24, KEY = 0x1c };
++    const Bytes b = g_shaders;
++    if (!b.data) return;
++    uint32_t added = 0;
++    if (b.size < HEAD || memcmp(b.data, kHead, sizeof kHead) || be32(b.data + 0x10) != 0x47534330 ||
++        be32(b.data + 0x14) != 0x01087171 || be32(b.data + 0x18) != 6) {
++        fprintf(stderr, "[persona4] GFDPS4PRESET.GSC is of another version; ignored\n");
++    } else {
++        const uint64_t block = guest_block(ctx, b.size + KEY, "persona4 shaders"), key = block + b.size;
++        memcpy(ctx->mem_base + block, b.data, b.size);
++        for (size_t at = HEAD; at + RECORD <= b.size;) {
++            const uint8_t *r = b.data + at; // {tag, u16 pixel, size, key}
++            const uint32_t pixel = be32(r + 2) & 0xffff, size = be32(r + 6);
++            if (size > b.size - at - RECORD) { fprintf(stderr, "[persona4] GFDPS4PRESET.GSC is damaged\n"); break; }
++            memset(ctx->mem_base + key, 0, KEY);
++            MEM_U16(key) = (uint16_t)(r[10] << 8 | r[11]);
++            for (int i = 0; i < 6; i++) MEM_U32(key + 4 + 4 * i) = be32(r + 12 + 4 * i);
++            const uint64_t shader = pixel ? call(ctx, 0x2679a0, key, block + at + RECORD, size, 2)
++                                          : call(ctx, 0x2672d0, key, block + at + RECORD, size, 0);
++            if (shader) MEM_U8(shader) |= 1, added++;
++            at += RECORD + size;
++        }
++        fprintf(stderr, "[persona4] %u shaders added\n", added);
++    }
++    free(b.data);
++    g_shaders = (Bytes){0};
++}
++
++void p3d_persona4_init_resources(GuestContext *ctx) {
++    if (!g_ready || !own_binder(ctx)) return;
++    add_shaders(ctx);
++    const uint64_t list = ctx->rbx;
++    ctx->r8 = 0;
++    call(ctx, 0x203a40, list, 0xf8, static_text(ctx, 0), static_text(ctx, 2));
++    ctx->r8 = 1, ctx->r9 = 0; // the second file in it
++    call(ctx, 0x203b00, list, 0xf5, static_text(ctx, 1), static_text(ctx, 0));
++}
++
++uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) {
++    // As at 0x8c110 of Persona 4: 1-30 in order, then the later ones.
++    static const uint8_t later[] = {60, 61, 62, 79, 66, 67, 68, 69, 70, 71};
++    if (!p3d_persona4_song(song) || song == 31 || song == 42) return 0;
++    if (!g_titles) g_titles = call(ctx, 0xd8a80, static_text(ctx, 1), 0, 0, 0);
++    ctx->rdi = song;
++    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[song - 32]) : 0;
++}
++
++void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part) {
++    const uint32_t p = (uint32_t)*part;
++    if (g_titles && p >= PART_OF_4 && p < PART_OF_4 + 80) *sheet = g_titles, *part = p - PART_OF_4;
++}
++
++// Before 0x777fa `call 0x205060`: the results draw the dancer's picture (r15 x r14) at (xmm0, xmm1). Positions are on
++// 960x544, where the picture is half its size. Persona 4 has its middle at (708, 288) (0x3b9f64 and 0x3ba770 of its
++// program).
++void p3d_hook_result_picture(GuestContext *ctx) {
++    if (!g_dancing) return;
++    ctx->xmm[0].f32[0] = 708 - (uint32_t)ctx->r15 / 4.0f;
++    ctx->xmm[1].f32[0] = 288 - (uint32_t)ctx->r14 / 4.0f;
++}
++
++// ---- the screen wipe before a song (mainMenuWipe.c) ----
++//
++// P4D draws 22 of them, each with a function of its own: 11 with "MIDNIGHT STAGE", 11 with
++// its logo. The three games run a wipe with the same task and work: +0x0c which one, +0x10 frames, +0x18 the function that draws it, +0x20 its files.
++// P3D's task runs P4D's functions, which pkg/graft copied (runtime/boot/graft-p4d-into-p3d.json).
++
++enum { WIPE_FAMILIES = 2, WIPES = 11, WIPE_OF_4 = 100 };
++static const uint32_t kWipes[WIPE_FAMILIES][WIPES] = {
++    {0xe9ac0, 0xec6f0, 0xeec80, 0xf1360, 0xf3060, 0xf6810, 0xf96b0, 0xfc320, 0xfe940, 0x102440, 0x1046d0},
++    {0x105bf0, 0x106580, 0x106dc0, 0x1078d0, 0x10aaf0, 0x10cf40, 0x10ef20, 0x110090, 0x112f10, 0x117250, 0x117c70},
++};
++static int g_wipe_wanted;
++
++static float chance(void) { return (float)arc4random_uniform(1u << 24) / (float)(1u << 24); }
++
++// As its song select chooses (0x134918): the first family never twice in a row.
++static uint32_t choose_wipe(void) {
++    static int family = -1;
++    const char *fixed = getenv("P4_WIPE"); // family * 11 + number, for tests
++    static uint32_t tour;
++    if (fixed && !strcmp(fixed, "all")) return WIPE_OF_4 + tour++ % (WIPE_FAMILIES * WIPES);
++    if (fixed) return WIPE_OF_4 + (uint32_t)atoi(fixed) % (WIPE_FAMILIES * WIPES);
++    family = family == 1 ? chance() > 0.3f : 1;
++    return WIPE_OF_4 + (uint32_t)family * WIPES + (uint32_t)(chance() * WIPES);
++}
++
++// 1: it runs, 0: there is none, -1: ask again, its sounds are not loaded yet.
++int p3d_persona4_wipe(GuestContext *ctx) {
++    if (!g_ready || !recomp_persona4_base) return 0;
++    if (!sounds_ready(ctx)) return -1;
++    g_wipe_wanted = 1;
++    call(ctx, 0x180040, call(ctx, 0x17fb10, 0, 0, 0, 0), 0, 0, 0); // goes away by itself, as the song select's
++    g_wipe_wanted = 0;
++    return 1;
++}
++
++// For tests: P4_WIPE=all shows every one before the song.
++int p3d_persona4_wipe_tour(GuestContext *ctx) {
++    static int left = -1;
++    if (left < 0) left = getenv("P4_WIPE") && !strcmp(getenv("P4_WIPE"), "all") ? WIPE_FAMILIES * WIPES - 1 : 0;
++    if (!left) return 0;
++    if (!call(ctx, 0x180070, 0, 0, 0, 0)) left--, p3d_persona4_wipe(ctx);
++    return 1;
++}
++
++// Its picture covers the screen, or there is none.
++int p3d_persona4_wipe_covers(GuestContext *ctx) {
++    const uint64_t task = call(ctx, 0x180070, 0, 0, 0, 0);
++    return !task || call(ctx, 0x17ffe0, task, 0, 0, 0) & 0xff;
++}
++
++#define WIPE_SHARED "P4_WIPE"
++
++// Before 0x17fcac `xor r8d, r8d`: the wipe rbx loads the file rcx under the name rdx into rax.
++void p3d_hook_wipe_file(GuestContext *ctx) {
++    if (!g_wipe_wanted) return;
++    const uint32_t wipe = choose_wipe(), n = wipe - WIPE_OF_4;
++    const uint64_t work = ctx->rbx, group = ctx->rax, kind = ctx->rsi, name = ctx->rdx, path = ctx->rcx, rsp = ctx->rsp;
++    MEM_U32(work + 0x0c) = wipe;
++    MEM_U64(work + 0x18) = recomp_persona4_base + kWipes[n / WIPES][n % WIPES];
++    char file[48];
++    snprintf(file, sizeof file, "mainmenu/wipe/%02u_%03u.bin", n / WIPES + 1, n % WIPES + 1);
++    ctx->rsp -= 0x100;
++    const uint64_t shared = text(ctx, ctx->rsp, WIPE_SHARED), at = text(ctx, ctx->rsp + 0x40, "mainmenu/wipe/00_000.bin");
++    ctx->r8 = 0;
++    call(ctx, 0x203a40, group, kind, shared, at);
++    ctx->rsp = rsp;
++    ctx->rax = group, ctx->rsi = kind, ctx->rdx = name, ctx->rcx = text(ctx, path, file);
++    fprintf(stderr, "[persona4] wipe %s\n", file);
++}
++
++// Before 0x17fd86 `mov eax, dword ptr [r15 + 0xc]`: the files of the wipe r15 are loaded. Their textures get their names.
++void p3d_hook_wipe_loaded(GuestContext *ctx) {
++    if (MEM_U32(ctx->r15 + 0x0c) < WIPE_OF_4) return;
++    const uint64_t rsp = ctx->rsp, group = MEM_U64(ctx->r15 + 0x20);
++    ctx->rsp -= 0x100;
++    const uint64_t name = ctx->rsp, size = name + 0x60;
++    const uint64_t files[] = {0x446706, text(ctx, name + 0x80, WIPE_SHARED)};
++    for (int f = 0; f < 2; f++) {
++        const uint64_t archive = call(ctx, 0x203d70, group, files[f], 0, 0);
++        if (!archive) fail("a wipe without its file", (uint64_t)f);
++        const uint32_t count = (uint32_t)call(ctx, 0x1f9ec0, archive, 0, 0, 0);
++        for (uint32_t i = 0; i < count; i++) {
++            snprintf((char *)ctx->mem_base + name, 0x60, "%s", (const char *)ctx->mem_base + call(ctx, 0x1f9ee0, archive, i, 0, 0));
++            char *dot = strrchr((char *)ctx->mem_base + name, '.');
++            if (dot) *dot = 0;
++            const uint64_t texture = call(ctx, 0x1f9cc0, archive, i, size, 0);
++            ctx->r8 = MEM_U32(size), ctx->r9 = 0;
++            call(ctx, 0x203940, group, 0xf2, name, texture);
++        }
++    }
++    ctx->rsp = rsp;
++}
++
++// Before 0x17ff23 `mov dword ptr [r15], 0x5`: the wipe r15 starts. Each has its sound.
++void p3d_hook_wipe_starts(GuestContext *ctx) {
++    const uint32_t wipe = MEM_U32(ctx->r15 + 0x0c);
++    if (wipe < WIPE_OF_4 || !g_events) return;
++    const uint64_t rcx = ctx->rcx;
++    call(ctx, 0x1f51b0, g_events, 9000 + (wipe - WIPE_OF_4) / WIPES * 20 + (wipe - WIPE_OF_4) % WIPES, 0, 0);
++    ctx->rcx = rcx;
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..19cb1b3
+index 0000000..705f527
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,54 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -14686,6 +15514,12 @@ index 0000000..19cb1b3
 +
 +// Called when the game has bound its own archives.
 +void p3d_persona4_mount(GuestContext *ctx);
++// Called when a song starts, rsi = its settings.
++void p3d_persona4_dance_create(GuestContext *ctx);
++// Starts the screen wipe before a Persona 4 song, one of 22 by chance. Returns 0 without them.
++int p3d_persona4_wipe(GuestContext *ctx);
++int p3d_persona4_wipe_tour(GuestContext *ctx);
++int p3d_persona4_wipe_covers(GuestContext *ctx);
 +int p3d_persona4_ready(void);
 +int p3d_persona4_song(uint32_t song);
 +
@@ -14697,8 +15531,8 @@ index 0000000..19cb1b3
 +void p3d_stage_adjust(GuestContext *ctx);       // 0x591b0
 +void p3d_stage_screen_count(GuestContext *ctx); // 0x592c0
 +void p3d_stage_screen(GuestContext *ctx);       // 0x593d0
-+void p3d_stage_persona_count(GuestContext *ctx); // 0x594e0
-+void p3d_stage_persona(GuestContext *ctx);      // 0x595f0
++void p3d_stage_enemy_count(GuestContext *ctx); // 0x594e0
++void p3d_stage_enemy(GuestContext *ctx);      // 0x595f0
 +void p3d_stage_event(GuestContext *ctx);        // 0x59740 (index) -> {.., +0x10 data, +0x18 size}
 +void p3d_partner_type(GuestContext *ctx);       // 0x59870 (character)
 +void p3d_voice_caster(GuestContext *ctx);       // 0x59970 (character)
@@ -14711,11 +15545,22 @@ index 0000000..19cb1b3
 +void p3d_song_exists(GuestContext *ctx);        // 0x19fc60 (song) -> al
 +void p3d_song_partner(GuestContext *ctx);       // 0x19ff50 (song, character) -> al: can be chosen as a partner
 +void p3d_song_add_partner(GuestContext *ctx);   // 0x1a0280 (song, character)
++void p3d_play_event(GuestContext *ctx);         // 0x1f6310 (line)
 +
 +// Instruction hooks: rdi = the path of a file that is opened or looked for.
 +void p3d_hook_file_path(GuestContext *ctx);
 +void p3d_hook_assert_text(GuestContext *ctx);
-+void p3d_hook_assert_go_on(GuestContext *ctx);
++
++void p3d_hook_caption(GuestContext *ctx);
++void p3d_persona4_caption_files(GuestContext *ctx); // r13 = the song's display
++
++void p3d_persona4_screen(const char *name); // a screen of the menus is shown (p3d_dev_screen)
++
++// Its songs' titles: a marked part number for a song (0: not one of its songs), and the sheet and part it stands for.
++uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song);
++void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part);
++void p3d_persona4_init_resources(GuestContext *ctx); // rbx = the init task's resources
++
 diff --git a/pkg/runtime/games/p3d/p3d_portrait_data.c b/pkg/runtime/games/p3d/p3d_portrait_data.c
 new file mode 100644
 index 0000000..371dbc2
