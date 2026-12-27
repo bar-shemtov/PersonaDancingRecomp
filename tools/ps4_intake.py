@@ -22,7 +22,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 MAX_METADATA = 64 * 1024 * 1024
 MAX_ELF = 512 * 1024 * 1024
-EXPECTED_TITLES = {"P3D": "CUSA12636", "P5D": "CUSA12380"}
+EXPECTED_TITLES = {"P3D": "CUSA12636", "P5D": "CUSA12380", "P4D": "CUSA12112"}
 
 
 class FormatError(ValueError):
