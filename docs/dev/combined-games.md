@@ -60,7 +60,8 @@ functions differ.
 - `init_P3.bin` or `init_P5.bin`, the pictures all menus share, is requested for both. Each game's menus open the
   song title sheet by its own name, but the picture numbers come from the running game. With the other look the
   running game's sheet is therefore loaded a second time under the other's name, and the other sheet gets a
-  name of ours.
+  name of ours. All songs of the other title, DLC included, show their title from that sheet (`p3d_song_title_part`):
+  their display looks for the sheet of its own title only.
 - SOCIAL (`1160e0`, P5D `119220`) follows the look as a whole: both executables have both versions, both event
   tables (P3D `63aea0` and `63bfa0`) and both reward tables. The events' save flags are 0x1c00 to 0x1cb7 for
   Persona 3 and 0x1cc0 to 0x1d77 for Persona 5, so they never meet. `commuRewardTable.c` and the conditions in
