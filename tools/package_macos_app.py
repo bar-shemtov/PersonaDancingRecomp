@@ -199,6 +199,7 @@ LICENSE_FILES = [
     ("Mesa-KosmicKrisp", ROOT / "references/mesa-kosmickrisp/externals/mesa/licenses"),
     ("Mesa-KosmicKrisp", ROOT / "references/mesa-kosmickrisp/LICENSE.txt"),
     ("Dear-ImGui", ROOT / "references/imgui/LICENSE.txt"), ("sirit", ROOT / "references/sirit/LICENSE.txt"),
+    ("Barlow", ROOT / "runtime/gpu/ps4gpu/fonts/OFL.txt"),
     ("SPIRV-Headers", ROOT / "references/SPIRV-Headers/LICENSE"),
     ("Vulkan-Headers", ROOT / "references/Vulkan-Headers/LICENSE.md"),
     ("Vulkan-Headers", ROOT / "references/Vulkan-Headers/LICENSES"),

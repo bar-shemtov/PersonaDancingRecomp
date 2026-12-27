@@ -1,3 +1,4 @@
 runtime/boot/*.patch -whitespace
 runtime/gpu/shadps4/*.patch -whitespace
 runtime/gpu/kosmickrisp/*.patch -whitespace
+runtime/gpu/ps4gpu/fonts/OFL.txt -whitespace

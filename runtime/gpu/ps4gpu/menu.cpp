@@ -33,8 +33,11 @@
 #include "menu_theme.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 
-// NotoSans-Regular.ttf (SIL OFL 1.1) from the exported shadPS4 sources, compressed at build time
-// by ImGui's misc/fonts/binary_to_compressed_c (-u8 -nostatic).
+// The fonts (menu_font.cpp): headings, text, and NotoSans for the characters the text font lacks.
+extern const unsigned int ps4gpu_menu_heading_compressed_size;
+extern const unsigned char ps4gpu_menu_heading_compressed_data[];
+extern const unsigned int ps4gpu_menu_text_compressed_size;
+extern const unsigned char ps4gpu_menu_text_compressed_data[];
 extern const unsigned int ps4gpu_menu_font_compressed_size;
 extern const unsigned char ps4gpu_menu_font_compressed_data[];
 
@@ -92,6 +95,7 @@ std::mutex g_mutex; // guards everything below except g_open
 std::atomic<bool> g_open{false};
 std::atomic<bool> g_quit_prompt{false}; // "Quit the game?" is up (set under g_mutex)
 std::atomic<bool> g_dlc_stale{true};   // the DLC snapshot is taken again before the page is drawn
+std::atomic<bool> g_games_stale{true}; // the same for the games' view
 std::atomic<bool> g_save_stale{true};  // the save folder snapshot is taken again before the System page is drawn
 // The settings menu shows a question of its own or a folder is being typed: Escape answers that first.
 std::atomic<bool> g_inner_modal{false};
@@ -112,6 +116,7 @@ struct RenderState {
     std::array<vk::Format, 1> formats{};
     std::chrono::steady_clock::time_point last;
     ImDrawData* draw_data = nullptr;
+    ImFont* heading = nullptr;
     bool opened = false;          // the menu (re)opened this frame: reset focus and play the opening
     bool quit_shown = false;      // the quit prompt was drawn last frame
     bool touch_source = false;    // the latest pointer event came from a finger (iOS host, button bit 2)
@@ -200,6 +205,7 @@ void SetOpenLocked(bool open) {
     if (open) {
         g_clear_input = true;
         g_dlc_stale = true;
+        g_games_stale = true;
         g_save_stale = true;
     }
     std::fprintf(stderr, "[ps4gpu] settings menu %s\n", open ? "opened" : "closed");
@@ -243,16 +249,20 @@ void InitImGui(const Vulkan::Instance& instance, vk::Format format, u32 frames_i
     io.KeyRepeatDelay = 0.4f;
     io.KeyRepeatRate = 0.1f;
 
-    ImFontConfig font_cfg;
-    font_cfg.FontDataOwnedByAtlas = true;
-    ImFont* font = io.Fonts->AddFontFromMemoryCompressedTTF(
-        ps4gpu_menu_font_compressed_data, static_cast<int>(ps4gpu_menu_font_compressed_size),
-        kBaseFontPx, &font_cfg);
-    if (!font) {
-        std::fprintf(stderr, "[ps4gpu] FATAL menu font could not be loaded\n");
-        std::abort();
-    }
-    io.FontDefault = font;
+    const auto add_font = [&io](const unsigned char* data, unsigned size, bool merge) {
+        ImFontConfig config;
+        config.FontDataOwnedByAtlas = true;
+        config.MergeMode = merge;
+        ImFont* font = io.Fonts->AddFontFromMemoryCompressedTTF(data, static_cast<int>(size), kBaseFontPx, &config);
+        if (!font) {
+            std::fprintf(stderr, "[ps4gpu] FATAL menu font could not be loaded\n");
+            std::abort();
+        }
+        return font;
+    };
+    io.FontDefault = add_font(ps4gpu_menu_text_compressed_data, ps4gpu_menu_text_compressed_size, false);
+    add_font(ps4gpu_menu_font_compressed_data, ps4gpu_menu_font_compressed_size, true);
+    g_render.heading = add_font(ps4gpu_menu_heading_compressed_data, ps4gpu_menu_heading_compressed_size, false);
 
     ImGuiStyle& style = ImGui::GetStyle();
     ps4gpu_theme::ApplyStyle(style);
@@ -417,6 +427,9 @@ char g_dlc_edit[1024] = "";
 Ps4GpuControlsView g_controls_view;
 bool g_controls_valid = false;
 Ps4GpuMenuActions g_actions;
+void (*g_games_view)(Ps4GpuGamesView*) = nullptr; // the game's (set under g_mutex)
+Ps4GpuGamesView g_games;
+bool g_games_known = false;
 void (*g_progress_view)(Ps4GpuProgressView*) = nullptr; // the game's (set under g_mutex)
 void (*g_progress_run)(int) = nullptr;
 Ps4GpuProgressView g_progress;
@@ -562,10 +575,10 @@ namespace ui {
 using namespace ps4gpu_draw;
 
 constexpr int PageCount = PS4GPU_MENU_PAGE_COUNT;
-constexpr const char* PageNames[PageCount] = {"DISPLAY", "SYSTEM", "PROGRESS", "CONTROLS", "DLC"};
+constexpr const char* PageNames[PageCount] = {"GAMES", "DISPLAY", "SYSTEM", "PROGRESS", "CONTROLS", "DLC"};
 
 // Layout units (docs/dev/ui-design.md): the drawable is a canvas at least 1280 units wide or 720 high.
-constexpr float kHeaderH = 76.f, kBarH = 56.f, kRowH = 54.f, kSectionH = 44.f, kBindHeaderH = 40.f;
+constexpr float kHeaderH = 76.f, kBarH = 56.f, kRowH = 54.f, kSectionH = 44.f, kBindHeaderH = 40.f, kNavW = 208.f;
 
 enum class RowKind { Section, Toggle, Choice, Slider, Action, Field, Info, BindHeader, Binding };
 
@@ -589,6 +602,8 @@ struct Row {
     std::function<void()> activate;     // Action
     int field = -1;             // Field: 0 save folder, 1 DLC folder
     int bind = -1;              // Binding: the Controls view row
+    int game = -1;              // Action: a button of this game on the Games page, or its add-ons on the DLC page
+    int open = -1;              // Action: its rows are listed below it (1) or not (0)
 };
 
 bool Focusable(const Row& r) {
@@ -642,6 +657,10 @@ struct State {
     std::vector<Hit> hits;          // this frame's targets, topmost last (used by the next frame)
     float list_top = 0.f, list_bottom = 0.f;
     bool close = false, close_by_pad = false;
+    int dlc_from = -1;              // the Games page asked for this game's add-ons: put the focus there
+    unsigned dlc_open = 0;          // DLC page: bit of each game whose add-ons are listed
+    int look_game = 0;              // the restart question is about the menus of this game (3 or 5)
+    std::vector<ImVec4> cards;      // Games page: where each row's button was drawn (units)
     bool keep_visible = false;      // a key or button moved the focus: scroll it into view
 };
 State g_ui;
@@ -650,6 +669,7 @@ State g_ui;
 struct Frame {
     ImDrawList* dl = nullptr;
     ImFont* font = nullptr;
+    ImFont* heading = nullptr;
     float s = 1.f;              // pixels per unit
     float cw = 1280.f, ch = 720.f; // canvas, units
     float x0 = 24.f, x1 = 1256.f;  // content edges inside the safe insets, units
@@ -662,6 +682,11 @@ struct Frame {
     void Label(float size, float x, float y, ImU32 col, const char* t, bool bold = false, float outline = 0.f,
                float alpha = 1.f) const {
         Text(dl, font, size * s, P(x, y), col, t, outline * s, Col(PS4_UI_INK, alpha), bold);
+    }
+    float HeadW(float size, const char* t) const { return TextSize(heading, size * s, t).x / s; }
+    // A heading; y is the middle of its capitals.
+    void Head(float size, float x, float y, ImU32 col, const char* t, float outline = 0.f, float alpha = 1.f) const {
+        Text(dl, heading, size * s, P(x, y - size * 0.54f), col, t, outline * s, Raw(PS4_UI_INK, alpha));
     }
 };
 
@@ -688,6 +713,7 @@ Frame MakeFrame(vk::Extent2D extent) {
     f.x1 = f.cw - std::max(28.f, inset_r + 14.f);
     f.dl = ImGui::GetForegroundDrawList();
     f.font = ImGui::GetFont();
+    f.heading = g_render.heading;
     f.source = static_cast<Source>(g_source.load());
     if (f.touch && f.source == Source::Mouse) {
         f.source = Source::Touch; // a pointer on a touch screen is a finger
@@ -790,14 +816,19 @@ bool LaunchPending(const HostCopy& host, const Ps4GpuMenuSettings& next) {
     return size_pending || pro_pending || next.menu_look != host.menu_look_at_launch;
 }
 
+void AskRestart(int look_game) {
+    g_ui.look_game = look_game;
+    g_ui.dialog = Dialog::Restart;
+    g_ui.dialog_focus = 0;
+    g_ui.dialog_t = g_ui_time;
+}
+
 void AddRestart(const HostCopy& host, const Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
     if (!LaunchPending(host, next) || !RestartHandler()) {
         return;
     }
     Row r = Action("Restart now to apply", [] {
-        g_ui.dialog = Dialog::Restart;
-        g_ui.dialog_focus = 0;
-        g_ui.dialog_t = g_ui_time;
+        AskRestart(0);
     }, true);
     r.note = "The game boots again with the new settings.";
     rows.push_back(std::move(r));
@@ -996,7 +1027,9 @@ void BuildSystem(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& row
     }
     AddHostActions(host, PS4GPU_MENU_PAGE_SYSTEM, rows);
     rows.push_back(Section("About"));
-    rows.push_back(Info("Game", host.title.empty() ? "Unknown" : host.title));
+    if (!g_games_known) {
+        rows.push_back(Info("Game", host.title.empty() ? "Unknown" : host.title));
+    }
     Row file = Info("Settings file", host.config_path.empty() ? "None" : host.config_path);
     file.path = true;
     rows.push_back(std::move(file));
@@ -1043,6 +1076,128 @@ void BuildControls(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& r
     rows.push_back(Action("Reset all", [command] { command(PS4GPU_CONTROLS_RESET, 0, -1, 0); }));
 }
 
+// ---- The games of this run ----
+
+constexpr int kNumbers[PS4GPU_GAMES] = {3, 5, 4};
+constexpr const char* kNames[PS4GPU_GAMES] = {"PERSONA 3", "PERSONA 5", "PERSONA 4"};
+constexpr const char* kSubtitles[PS4GPU_GAMES] = {"DANCING IN MOONLIGHT", "DANCING IN STARLIGHT", "DANCING ALL NIGHT"};
+
+bool Mounted(int game) { return g_games_known && g_games.games[game].state >= PS4GPU_GAME_ADDED; }
+
+int RunningGame() {
+    return g_games_known && g_games.games[PS4GPU_GAME_PERSONA5].state == PS4GPU_GAME_RUNNING ? PS4GPU_GAME_PERSONA5 : PS4GPU_GAME_PERSONA3;
+}
+
+void ReadGames(const HostCopy& host) {
+    if (!g_games_stale.exchange(false)) {
+        return;
+    }
+    void (*view)(Ps4GpuGamesView*);
+    {
+        std::scoped_lock lk{g_mutex};
+        view = g_games_view;
+    }
+    std::memset(&g_games, 0, sizeof(g_games));
+    g_games_known = view != nullptr;
+    if (view) {
+        view(&g_games);
+    }
+}
+
+// Why a game is not there, and what to do.
+const char* AbsentNote(int game) {
+    switch (g_games.games[game].state) {
+    case PS4GPU_GAME_UNSUPPORTED:
+        return "Can be added to Persona 3 only.";
+    case PS4GPU_GAME_NOT_USABLE:
+        return kIos ? "Its files could not be used." : "Its folder could not be used. Check it in the launcher.";
+    default:
+        return kIos ? "Not set up in this app." : "Choose its folder in the launcher.";
+    }
+}
+
+void SwitchPage(int page, int dir);
+
+// The buttons of the Games page: each game's add-ons, and its menus if they are not in use.
+void BuildGames(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
+    if (!g_games_known) {
+        rows.push_back(Info("Game", host.title.empty() ? "Unknown" : host.title));
+        return;
+    }
+    const int running = RunningGame();
+    const int look = next.menu_look ? next.menu_look - 1 : running; // whose menus the next start has
+    for (int game = 0; game < PS4GPU_GAMES; ++game) {
+        if (!Mounted(game)) {
+            continue;
+        }
+        if (game != PS4GPU_GAME_PERSONA4 && look != game) {
+            Row menus = Action("USE ITS MENUS", [&next, game, running] {
+                next.menu_look = game == running ? 0 : game + 1;
+                if (RestartHandler()) {
+                    AskRestart(kNumbers[game]);
+                }
+            });
+            menus.note = std::string("The main menu, song list and other menus. Applies when the game restarts.") +
+                         (RestartHandler() ? "" : " Close and reopen the app to apply.");
+            menus.game = game;
+            rows.push_back(std::move(menus));
+        }
+        if (game != running && g_games.games[game].dlc.entry_count == 0) {
+            continue;
+        }
+        Row dlc = Action("SEE ITS DLC", [game] {
+            g_ui.dlc_open = 1u << game;
+            g_ui.dlc_from = game;
+            SwitchPage(PS4GPU_MENU_PAGE_DLC, 1);
+        });
+        dlc.game = game;
+        rows.push_back(std::move(dlc));
+    }
+}
+
+// The add-ons' titles start with the games they are for, which the list says already.
+std::string AddonTitle(const char* title) {
+    for (const char* prefix : {"P3D/P5D: ", "P3D: ", "P5D: ", "P4D: "}) {
+        if (std::strncmp(title, prefix, std::strlen(prefix)) == 0) {
+            return title + std::strlen(prefix);
+        }
+    }
+    return title[0] ? title : "(no title)";
+}
+
+void AddGamesDlc(std::vector<Row>& rows) {
+    rows.push_back(Section("Add-ons"));
+    for (int game = 0; game < PS4GPU_GAMES; ++game) {
+        const Ps4GpuDlcView& dlc = g_games.games[game].dlc;
+        const bool open = g_ui.dlc_open >> game & 1;
+        Row head = Action(std::string("Persona ") + std::to_string(kNumbers[game]), [game] { g_ui.dlc_open ^= 1u << game; });
+        head.game = game;
+        head.open = open;
+        head.value = !Mounted(game) ? "Not added" : std::to_string(dlc.entry_count);
+        head.dim = !Mounted(game) || dlc.entry_count == 0;
+        head.note = !Mounted(game)          ? AbsentNote(game)
+                    : dlc.entry_count == 0 ? "No add-ons found. Each is a folder with sce_sys/param.sfo."
+                                           : "";
+        const bool list = open && !head.dim;
+        rows.push_back(std::move(head));
+        if (!list) {
+            continue;
+        }
+        for (int i = 0; i < dlc.shown && i < PS4GPU_DLC_MAX_ENTRIES; ++i) {
+            const auto& e = dlc.entries[i];
+            Row r = Info(AddonTitle(e.title), std::strchr(e.title, '"') ? "Song" : "", e.content_id);
+            rows.push_back(std::move(r));
+        }
+        if (dlc.entry_count > dlc.shown) {
+            rows.push_back(Info("More add-ons", std::to_string(dlc.entry_count - dlc.shown), "All of them are listed to the game."));
+        }
+        if (dlc.skipped_count > 0) {
+            rows.push_back(Info("Skipped folder entries", std::to_string(dlc.skipped_count),
+                                "Each one is named in a WARNING line of the log at launch."));
+        }
+    }
+}
+
 void BuildDlc(HostCopy& host, std::vector<Row>& rows) {
     if (!host.dlc_view || !host.dlc_set_folder) {
         rows.push_back(Info("DLC", "Not available"));
@@ -1082,6 +1237,10 @@ void BuildDlc(HostCopy& host, std::vector<Row>& rows) {
     }
     rows.push_back(std::move(now));
     AddHostActions(host, PS4GPU_MENU_PAGE_DLC, rows);
+    if (g_games_known) {
+        AddGamesDlc(rows);
+        return;
+    }
     rows.push_back(Section("Add-ons (" + std::to_string(g_dlc_view.entry_count) + ")"));
     if (g_dlc_view.shown == 0) {
         rows.push_back(Info("No add-ons found", "", "Copy add-on folders, each with sce_sys/param.sfo, into the DLC folder."));
@@ -1156,6 +1315,9 @@ void BuildProgress(std::vector<Row>& rows) {
 
 void BuildRows(HostCopy& host, Ps4GpuMenuSettings& next, int page, std::vector<Row>& rows) {
     switch (page) {
+    case PS4GPU_MENU_PAGE_GAMES:
+        BuildGames(host, next, rows);
+        break;
     case PS4GPU_MENU_PAGE_DISPLAY:
         BuildDisplay(host, next, rows);
         break;
@@ -1650,6 +1812,34 @@ bool AtDefault(const Row& r) {
     return r.kind == RowKind::Toggle ? (r.on ? 1 : 0) == r.default_value : r.index == r.default_value;
 }
 
+// The Games page's buttons stand in two columns and a strip: the arrows go to the nearest one that way.
+void CardInput(Input& in, size_t count) {
+    int& focus = g_ui.focus[g_ui.page];
+    const auto& cards = g_ui.cards;
+    if (cards.size() != count || focus < 0 || focus >= static_cast<int>(count)) {
+        return;
+    }
+    const float dx = in.right ? 1.f : in.left ? -1.f : 0.f, dy = in.down ? 1.f : in.up ? -1.f : 0.f;
+    in.left = in.right = in.up = in.down = false;
+    if (dx == 0.f && dy == 0.f) {
+        return;
+    }
+    const auto middle = [&cards](int i) { return ImVec2((cards[i].x + cards[i].z) * 0.5f, (cards[i].y + cards[i].w) * 0.5f); };
+    const ImVec2 at = middle(focus);
+    float best = 1e30f;
+    int to = focus;
+    for (int i = 0; i < static_cast<int>(count); ++i) {
+        const ImVec2 p = middle(i);
+        const float x = p.x - at.x, y = p.y - at.y;
+        const float ahead = dx != 0.f ? x * dx : y * dy, aside = std::fabs(dx != 0.f ? y : x);
+        if (ahead > 8.f && ahead + 2.f * aside < best) {
+            best = ahead + 2.f * aside;
+            to = i;
+        }
+    }
+    focus = to;
+}
+
 // ---- Drawing ----
 
 // Text on the focus band, and what is filled on it: Persona 3's band is white, Persona 5's red.
@@ -1704,9 +1894,9 @@ void DrawBackdrop(const Frame& f, float k) {
         Sparkle(dl, f.P(x, y), f.U(r), Col(sparkle_tints[i % 4], (0.45f + 0.4f * rnd()) * k));
     }
     static constexpr unsigned confetti[] = {PS4_UI_CYAN, PS4_UI_PINK, PS4_UI_YELLOW, PS4_UI_LIME, PS4_UI_CYAN, PS4_UI_PURPLE};
-    for (int i = 0; i < 16; ++i) {
-        const float x = rnd() * std::max(60.f, f.cw * 0.15f), y = kHeaderH + rnd() * (f.ch - kHeaderH - kBarH);
-        const float r = 8.f + rnd() * 12.f, a = rnd() * 6.2831853f;
+    for (int i = 0; i < 12; ++i) { // between the page list and the disc
+        const float x = f.x0 + kNavW - 50.f + rnd() * 44.f, y = kHeaderH + rnd() * (f.ch - kHeaderH - kBarH);
+        const float r = 6.f + rnd() * 9.f, a = rnd() * 6.2831853f;
         ImVec2 pts[3];
         for (int v = 0; v < 3; ++v) {
             const float ang = a + 2.0943951f * static_cast<float>(v);
@@ -1714,86 +1904,6 @@ void DrawBackdrop(const Frame& f, float k) {
         }
         dl->AddTriangleFilled(pts[0], pts[1], pts[2], Col(confetti[i % 6], 0.9f * k));
     }
-}
-
-// The menu's title: white capitals, or cut-out letters in Persona 5's look.
-void DrawTitle(const Frame& f, float size, float x, float y, float k) {
-    if (!g_p5) {
-        f.Label(size, x, y, Col(PS4_UI_WHITE, k), "SETTINGS", true, 3.f, k);
-        return;
-    }
-    static constexpr float drops[] = {0.f, -4.f, 2.f, -2.f}, grow[] = {0.f, 4.f, 1.f, 3.f, 0.f};
-    int i = 0;
-    for (const char* c = "SETTINGS"; *c; ++c, ++i) {
-        const char letter[2] = {*c, 0};
-        const bool dark = i % 3 == 1;
-        const float w = f.TextW(size, letter), top = y + 2.f + drops[i % 4], more = grow[i % 5];
-        CrookedBox(f.dl, f.P(x + 1.f, top - more), f.P(x + w - 1.f, top + size * 1.25f + more), f.U(i % 2 == 0 ? 5.f : -4.f),
-                   Col(dark ? PS4_UI_P5_BLACK : PS4_UI_WHITE, k));
-        const float text = size * 0.86f, tw = f.TextW(text, letter);
-        f.Label(text, x + (w - tw) * 0.5f, top + size * 0.06f, Col(dark ? PS4_UI_WHITE : PS4_UI_P5_BLACK, k), letter, true);
-        x += w + 3.f;
-    }
-}
-
-void DrawHeader(const Frame& f, float k) {
-    ImDrawList* dl = f.dl;
-    float title = 40.f, tab = 21.f;
-    const auto tabs_width = [&](float size) {
-        float w = 0.f;
-        for (const char* name : PageNames) {
-            w += f.TextW(size, name) + 34.f;
-        }
-        return w + 2.f * 50.f;
-    };
-    while (title > 26.f && f.x0 + f.TextW(title, "SETTINGS") + 40.f + tabs_width(tab) > f.x1) {
-        title -= 2.f;
-        tab = std::max(16.f, tab - 1.f);
-    }
-    const float ty = (kHeaderH - title * 1.25f) * 0.5f + 4.f;
-    const float slide = (1.f - k) * -30.f;
-    DrawTitle(f, title, f.x0 + slide, ty, k);
-    const float tw = f.TextW(title, "SETTINGS") + (g_p5 ? 24.f : 0.f);
-    if (!g_p5) {
-        Sparkle(dl, f.P(f.x0 + tw + 14.f + slide, ty + 6.f), f.U(9.f), Col(PS4_UI_YELLOW, k));
-    }
-
-    // Tabs: L1 / Q, the four pages, R1 / E.
-    float x = f.x0 + tw + 46.f;
-    const float cy = kHeaderH * 0.5f + 2.f, gh = 30.f;
-    auto page_mark = [&](bool next) {
-        const float w = 44.f;
-        const ImVec2 a = f.P(x, cy - 22.f), b = f.P(x + w, cy + 22.f);
-        if (f.source == Source::Pad) {
-            const Button btn = next ? Button::R1 : Button::L1;
-            const float gw = GlyphWidth(btn, gh);
-            Glyph(dl, f.font, f.P(x + (w - gw) * 0.5f, cy - gh * 0.5f), f.U(gh), btn, f.style);
-        } else if (f.source == Source::Touch) {
-            ArrowButton(dl, f.P(x + w * 0.5f, cy), f.U(15.f), next, true, false);
-        } else {
-            const char* key = next ? "E" : "Q";
-            const float kw = KeyCapWidth(f.font, f.U(gh), key) / f.s;
-            KeyCap(dl, f.font, f.P(x + (w - kw) * 0.5f, cy - gh * 0.5f), f.U(gh), key);
-        }
-        g_ui.hits.push_back({a, b, next ? HitKind::PageNext : HitKind::PagePrev});
-        x += w + 8.f;
-    };
-    page_mark(false);
-    for (int i = 0; i < PageCount; ++i) {
-        const float w = f.TextW(tab, PageNames[i]) + 34.f;
-        const float h = tab * 1.6f;
-        const ImVec2 a = f.P(x, cy - h * 0.5f), b = f.P(x + w, cy + h * 0.5f);
-        if (i == g_ui.page) {
-            NameTag(dl, a, b, Col(PS4_UI_WHITE, k));
-            f.Label(tab, x + 17.f, cy - tab * 0.62f, Col(PS4_UI_ROW, k), PageNames[i], true);
-        } else {
-            f.Label(tab, x + 17.f, cy - tab * 0.62f, Col(PS4_UI_WHITE, 0.92f * k), PageNames[i], true, 2.f, k);
-        }
-        g_ui.hits.push_back({f.P(x, cy - 24.f), f.P(x + w, cy + 24.f), HitKind::Tab, i});
-        x += w + 4.f;
-    }
-    x += 4.f;
-    page_mark(true);
 }
 
 // A path shortened at its start so that it fits max_w units.
@@ -1838,9 +1948,9 @@ void DrawToggle(const Frame& f, float xr, float cy, const Row& r, int index, flo
                       ImDrawFlags_RoundCornersRight);
     const float size = 18.f;
     const float on_w = f.TextW(size, "ON"), off_w = f.TextW(size, "OFF");
-    f.Label(size, x + w * 0.25f - on_w * 0.5f, cy - size * 0.62f, Col(r.on ? PS4_UI_INK : PS4_UI_WHITE, (r.on ? 1.f : 0.55f) * alpha),
+    f.Label(size, x + w * 0.25f - on_w * 0.5f, cy - size * 0.54f, Col(r.on ? PS4_UI_INK : PS4_UI_WHITE, (r.on ? 1.f : 0.55f) * alpha),
             "ON", true);
-    f.Label(size, x + w * 0.75f - off_w * 0.5f, cy - size * 0.62f, Col(PS4_UI_WHITE, (r.on ? 0.55f : 1.f) * alpha), "OFF", true);
+    f.Label(size, x + w * 0.75f - off_w * 0.5f, cy - size * 0.54f, Col(PS4_UI_WHITE, (r.on ? 0.55f : 1.f) * alpha), "OFF", true);
     g_ui.hits.push_back({a, ImVec2(m.x, b.y), HitKind::SwitchOn, index});
     g_ui.hits.push_back({ImVec2(m.x, a.y), b, HitKind::SwitchOff, index});
 }
@@ -1867,7 +1977,7 @@ void DrawChoice(const Frame& f, float xr, float cy, const Row& r, int index, boo
     ArrowButton(f.dl, f.P(xr - rad, cy), f.U(rad), true, active && can(1), focused);
     const char* value = r.options[static_cast<size_t>(r.index)].c_str();
     const float vw = f.TextW(size, value);
-    f.Label(size, x + (w - vw) * 0.5f, cy - size * 0.66f, Col(focused ? OnBand() : PS4_UI_WHITE, alpha), value, true);
+    f.Label(size, x + (w - vw) * 0.5f, cy - size * 0.54f, Col(focused ? OnBand() : PS4_UI_WHITE, alpha), value, true);
     g_ui.hits.push_back({f.P(x - 6.f, cy - 26.f), f.P(x + 2.f * rad + 8.f, cy + 26.f), HitKind::ArrowLeft, index});
     g_ui.hits.push_back({f.P(xr - 2.f * rad - 8.f, cy - 26.f), f.P(xr + 6.f, cy + 26.f), HitKind::ArrowRight, index});
 }
@@ -1884,7 +1994,7 @@ void DrawSlider(const Frame& f, float xr, float cy, const Row& r, int index, boo
     dl->AddCircleFilled(f.P(kx, cy), f.U(8.f), Col(PS4_UI_WHITE, alpha), 20);
     const std::string num = std::to_string(r.index);
     const float size = 20.f, w = f.TextW(size, num.c_str());
-    f.Label(size, xr - w, cy - size * 0.66f, Col(focused ? OnBand() : PS4_UI_WHITE, alpha), num.c_str(), true);
+    f.Label(size, xr - w, cy - size * 0.54f, Col(focused ? OnBand() : PS4_UI_WHITE, alpha), num.c_str(), true);
     g_ui.hits.push_back({f.P(x0 - 12.f, cy - 24.f), f.P(x1 + 12.f, cy + 24.f), HitKind::Track, index});
 }
 
@@ -1949,19 +2059,26 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             g_ui.hits.push_back({f.P(arc, y0), f.P(xr, y1), HitKind::Row, index});
         }
         if (r.kind == RowKind::Section) {
-            const std::string label = "[" + r.label + "]";
-            f.Label(17.f, lx - 10.f, y1 - 28.f, white, label.c_str(), false);
-            const float lw = f.TextW(17.f, label.c_str());
-            dl->AddLine(f.P(lx + lw + 4.f, y1 - 18.f), f.P(xr, y1 - 18.f), Col(PS4_UI_WHITE, 0.35f * alpha), f.U(2.f));
+            std::string label = r.label;
+            std::transform(label.begin(), label.end(), label.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            const float lw = f.HeadW(23.f, label.c_str()), my = y1 - 17.f;
+            if (g_p5) {
+                CrookedBox(dl, f.P(lx - 16.f, my - 13.f), f.P(lx + lw + 12.f, my + 13.f), f.U(5.f), Col(PS4_UI_WHITE, alpha));
+                f.Head(23.f, lx - 2.f, my, Col(PS4_UI_P5_BLACK, alpha), label.c_str());
+            } else {
+                Sparkle(dl, f.P(lx - 10.f, my), f.U(8.f), Col(PS4_UI_YELLOW, alpha));
+                f.Head(23.f, lx + 4.f, my, white, label.c_str());
+            }
+            dl->AddLine(f.P(lx + lw + 20.f, my), f.P(xr, my), Col(PS4_UI_WHITE, 0.35f * alpha), f.U(2.f));
             continue;
         }
         if (!focused && i + 1 < rows.size() && rows[i + 1].kind != RowKind::Section) {
             dl->AddLine(f.P(arc + 16.f, y1), f.P(xr, y1), Col(PS4_UI_WHITE, 0.14f * alpha), f.U(1.f));
         }
-        const float size = 21.f;
-        const float ty = cy - size * 0.66f;
+        const float size = 23.f;
+        const float ty = cy - size * 0.54f;
         if (r.kind == RowKind::BindHeader) {
-            f.Label(16.f, lx, cy - 11.f, white, "Button", false);
+            f.Label(19.f, lx, cy - 10.f, white, "Button", false);
             continue;
         }
         if (r.kind == RowKind::Action && r.primary) {
@@ -1972,8 +2089,11 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
                             f.U(3.f));
             }
             f.Label(size, lx + 4.f, ty, Col(PS4_UI_INK, alpha), r.label.c_str(), true);
+        } else if (r.game >= 0) {
+            GameMark(dl, f.heading, f.P(lx + 16.f, cy), f.U(18.f), kNumbers[r.game], Mounted(r.game), alpha);
+            f.Head(27.f, lx + 46.f, cy, text, r.label.c_str());
         } else {
-            f.Label(size, lx, ty, text, r.label.c_str(), focused);
+            f.Label(size, lx, ty, text, r.label.c_str());
         }
         // The value at the trailing end.
         float value_left = xr;
@@ -1994,15 +2114,19 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         case RowKind::Action: {
             if (r.kind == RowKind::Action && !r.primary) {
                 const float k = 8.f;
-                dl->AddTriangleFilled(f.P(xr - k * 0.2f, cy), f.P(xr - k * 1.4f, cy - k), f.P(xr - k * 1.4f, cy + k), text);
+                if (r.open > 0) {
+                    dl->AddTriangleFilled(f.P(xr - k * 1.8f, cy - k * 0.6f), f.P(xr + k * 0.2f, cy - k * 0.6f), f.P(xr - k * 0.8f, cy + k * 0.6f), text);
+                } else {
+                    dl->AddTriangleFilled(f.P(xr - k * 0.2f, cy), f.P(xr - k * 1.4f, cy - k), f.P(xr - k * 1.4f, cy + k), text);
+                }
             }
             if (!r.value.empty()) {
-                const float vs = 18.f;
+                const float vs = 20.f;
                 const float room = xr - (r.kind == RowKind::Action ? 26.f : 0.f) - (lx + f.TextW(size, r.label.c_str()) + 30.f);
                 const std::string v = r.path ? FitPath(f, vs, r.value, room) : r.value;
                 const float right = xr - (r.kind == RowKind::Action ? 26.f : 0.f);
                 const float vw = std::min(f.TextW(vs, v.c_str()), std::max(0.f, room));
-                TextFit(dl, f.font, f.U(vs), f.P(right - vw, cy - vs * 0.64f),
+                TextFit(dl, f.font, f.U(vs), f.P(right - vw, cy - vs * 0.54f),
                         Col(focused ? OnBand() : PS4_UI_WHITE, (focused ? 1.f : 0.9f) * alpha * (r.dim ? 0.5f : 1.f)),
                         v.c_str(), f.U(std::max(0.f, room)));
                 value_left = right - vw;
@@ -2019,12 +2143,12 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             if (editing) {
                 dl->AddRect(f.P(x0 - 3.f, cy - 22.f), f.P(xr + 3.f, cy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
             }
-            const float vs = 18.f, room = xr - x0 - 24.f;
+            const float vs = 20.f, room = xr - x0 - 24.f;
             const bool empty = buffer[0] == '\0';
             std::string shown = empty && !editing ? r.value : FitPath(f, vs, buffer, room - 6.f);
             const ImU32 col = editing ? Col(PS4_UI_INK, alpha)
                                       : Col(focused ? OnBand() : PS4_UI_WHITE, (empty ? 0.7f : 1.f) * alpha * fade);
-            TextFit(dl, f.font, f.U(vs), f.P(x0 + 12.f, cy - vs * 0.64f), col, shown.c_str(), f.U(room));
+            TextFit(dl, f.font, f.U(vs), f.P(x0 + 12.f, cy - vs * 0.54f), col, shown.c_str(), f.U(room));
             if (editing) {
                 const float cx = x0 + 12.f + std::min(room, f.TextW(vs, shown.c_str())) + 2.f;
                 dl->AddRectFilled(f.P(cx, cy - 12.f), f.P(cx + 2.f, cy + 12.f), Col(PS4_UI_ROW, alpha));
@@ -2050,7 +2174,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
                     tx += 26.f;
                 }
                 const ImU32 col = cell_focus ? Col(PS4_UI_WHITE, alpha) : Col(focused ? OnBand() : PS4_UI_WHITE, alpha);
-                TextFit(dl, f.font, f.U(18.f), f.P(tx, cy - 18.f * 0.64f), col, v.binding[d], f.U(cx1 - tx - 8.f));
+                TextFit(dl, f.font, f.U(20.f), f.P(tx, cy - 20.f * 0.54f), col, v.binding[d], f.U(cx1 - tx - 8.f));
                 g_ui.hits.push_back({a, b, HitKind::Cell, index, d});
             }
             break;
@@ -2077,7 +2201,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         const char* titles[2] = {"Keyboard", g_controls_view.pad_column};
         for (int d = 0; d < 2; ++d) {
             const float cx0 = xr - (2 - d) * cell_w - (1 - d) * 12.f;
-            TextFit(dl, f.font, f.U(16.f), f.P(cx0 + 12.f, cy - 11.f), white, titles[d], f.U(cell_w - 16.f));
+            TextFit(dl, f.font, f.U(19.f), f.P(cx0 + 12.f, cy - 10.f), white, titles[d], f.U(cell_w - 16.f));
         }
     }
     dl->PopClipRect();
@@ -2171,7 +2295,7 @@ float DrawPrompts(const Frame& f, const std::vector<Prompt>& prompts, float xr, 
             const ImVec2 a = f.P(x - w, cy - 21.f), b = f.P(x, cy + 21.f);
             dl->AddRectFilled(a, b, on_paper ? Col(PS4_UI_ROW) : Col(PS4_UI_WHITE, 0.16f), f.U(21.f));
             dl->AddRect(a, b, Col(PS4_UI_WHITE, on_paper ? 0.f : 0.6f), f.U(21.f), 0, f.U(1.5f));
-            f.Label(size, x - w + 18.f, cy - size * 0.64f, Col(PS4_UI_WHITE), it->label.c_str(), true);
+            f.Label(size, x - w + 18.f, cy - size * 0.54f, Col(PS4_UI_WHITE), it->label.c_str(), true);
             g_ui.hits.push_back({a, b, HitKind::Prompt, it->act});
             x -= w + 12.f;
             continue;
@@ -2199,14 +2323,377 @@ float DrawPrompts(const Frame& f, const std::vector<Prompt>& prompts, float xr, 
             gx += KeyCapWidth(f.font, f.U(gh), g.keys[i]) / f.s + 4.f;
         }
         if (on_paper) {
-            f.Label(size, gx + 4.f, cy - size * 0.66f, Col(PS4_UI_INK), it->label.c_str(), true);
+            f.Label(size, gx + 4.f, cy - size * 0.54f, Col(PS4_UI_INK), it->label.c_str(), true);
         } else {
-            f.Label(size, gx + 4.f, cy - size * 0.66f, Col(PS4_UI_WHITE), it->label.c_str(), true, 1.5f);
+            f.Label(size, gx + 4.f, cy - size * 0.54f, Col(PS4_UI_WHITE), it->label.c_str(), true, 1.5f);
         }
         g_ui.hits.push_back({f.P(start - 4.f, cy - 24.f), f.P(x + 4.f, cy + 24.f), HitKind::Prompt, it->act});
         x = start - 22.f;
     }
     return x;
+}
+
+// ---- The page list, the header and the Games page ----
+
+// The torn edge between the two games, as in the launcher: across 0..1 of its width, down 0..1.
+constexpr ImVec2 kTear[] = {{1.f, 0.f}, {0.83f, 0.14f}, {0.97f, 0.17f}, {0.63f, 0.38f}, {0.78f, 0.41f},
+                            {0.30f, 0.63f}, {0.47f, 0.66f}, {0.08f, 0.86f}, {0.18f, 0.89f}, {0.f, 1.f}};
+constexpr ImVec2 kSmallTear[] = {{1.f, 0.f}, {0.6f, 0.44f}, {0.82f, 0.52f}, {0.f, 1.f}}; // of the header's corner
+
+struct Tear {
+    float x0, x1, y0, y1; // units: its leftmost and rightmost x, top and bottom
+    const ImVec2* shape = kTear;
+    int points = static_cast<int>(std::size(kTear));
+    ImVec2 At(int i) const { return ImVec2(x0 + shape[i].x * (x1 - x0), y0 + shape[i].y * (y1 - y0)); }
+    float X(float y) const {
+        const float t = std::clamp((y - y0) / (y1 - y0), 0.f, 1.f);
+        int i = 0;
+        while (i < points - 2 && shape[i + 1].y < t) {
+            ++i;
+        }
+        const float u = (t - shape[i].y) / (shape[i + 1].y - shape[i].y);
+        return x0 + (shape[i].x + u * (shape[i + 1].x - shape[i].x)) * (x1 - x0);
+    }
+};
+
+// The torn white paper along the edge.
+void DrawTearPaper(const Frame& f, const Tear& t, float k) {
+    static constexpr float left[] = {8.f, 14.f, 9.f, 13.f, 8.f, 15.f, 9.f, 14.f, 9.f, 13.f}, right[] = {9.f, 6.f, 12.f, 7.f, 11.f, 6.f, 12.f, 7.f, 10.f, 7.f};
+    std::vector<ImVec2> pts;
+    for (int i = 0; i < t.points; ++i) {
+        pts.push_back(f.P(t.At(i).x + right[i], t.At(i).y));
+    }
+    for (int i = t.points - 1; i >= 0; --i) {
+        pts.push_back(f.P(t.At(i).x - left[i], t.At(i).y));
+    }
+    f.dl->AddConcavePolyFilled(pts.data(), static_cast<int>(pts.size()), Raw(PS4_UI_WHITE, k));
+}
+
+// Persona 5's red in a box of units: shards, cracks and stars inside each other around (cx, cy).
+void DrawRedArea(const Frame& f, float x0, float y0, float x1, float y1, float cx, float cy, float star, float k) {
+    ImDrawList* dl = f.dl;
+    dl->PushClipRect(f.P(x0, y0), f.P(x1, y1), true);
+    dl->AddRectFilled(f.P(x0, y0), f.P(x1, y1), Raw(PS4_UI_P5_RED, k));
+    const float w = x1 - x0, h = y1 - y0;
+    const auto p = [&](float x, float y) { return f.P(x0 + x * w, y0 + y * h); };
+    dl->AddTriangleFilled(p(0.05f, 0.f), p(0.42f, 0.f), p(0.2f, 0.4f), Raw(PS4_UI_P5_DEEP, k));
+    dl->AddTriangleFilled(p(1.f, 0.42f), p(1.f, 0.86f), p(0.74f, 0.62f), Raw(PS4_UI_P5_DEEP, k));
+    dl->AddTriangleFilled(p(0.66f, 0.f), p(1.f, 0.f), p(1.f, 0.3f), Raw(PS4_UI_P5_BLACK, k));
+    dl->AddTriangleFilled(p(0.93f, 0.f), p(1.f, 0.f), p(1.f, 0.09f), Raw(PS4_UI_P5_CYAN, k));
+    if (star > 0.f) {
+        for (int i = 0; i < 5; ++i) {
+            const float grow = static_cast<float>(i);
+            Star(dl, f.P(cx, cy), f.U(star * (0.4f + 0.3f * grow)), 0.16f, Raw(PS4_UI_P5_BLACK, (0.55f - 0.09f * grow) * k), f.U(5.f));
+        }
+        const ImVec2 crack[] = {p(0.12f, 0.f), p(0.42f, 0.36f), p(1.f, 0.2f)}, other[] = {p(0.42f, 0.36f), p(0.76f, 0.64f), p(0.6f, 1.f)};
+        dl->AddPolyline(crack, 3, Raw(PS4_UI_P5_BLACK, 0.8f * k), ImDrawFlags_None, f.U(5.f));
+        dl->AddPolyline(other, 3, Raw(PS4_UI_P5_BLACK, 0.8f * k), ImDrawFlags_None, f.U(5.f));
+    }
+    dl->PopClipRect();
+}
+
+// Persona 3's triangle mosaic: a cluster hanging from the top, its right end at x (units).
+void DrawMosaic(const Frame& f, float x, float y, float side, float k) {
+    static constexpr struct { int column, row; bool up; unsigned tint; } tiles[] = {
+        {0, 0, false, PS4_UI_PINK}, {1, 0, true, PS4_UI_CYAN}, {2, 0, false, PS4_UI_YELLOW}, {3, 0, true, PS4_UI_PURPLE},
+        {4, 0, false, PS4_UI_CYAN}, {5, 0, true, PS4_UI_LIME}, {3, 1, false, PS4_UI_LIME}, {4, 1, true, PS4_UI_PINK},
+        {5, 1, false, PS4_UI_YELLOW}, {5, 2, true, PS4_UI_CYAN}, {4, 2, false, PS4_UI_PURPLE}};
+    const float half = side * 0.5f, tall = side * 0.866f;
+    for (const auto& t : tiles) {
+        const float cx = x - (6.f - static_cast<float>(t.column)) * half, top = y + static_cast<float>(t.row) * tall;
+        const float tip = t.up ? top : top + tall, base = t.up ? top + tall : top;
+        f.dl->AddTriangleFilled(f.P(cx, tip), f.P(cx + half, base), f.P(cx - half, base), Raw(t.tint, 0.9f * k));
+    }
+}
+
+bool BothGames() { return Mounted(PS4GPU_GAME_PERSONA3) && Mounted(PS4GPU_GAME_PERSONA5); }
+
+// The other game shows through a tear in the header's corner.
+void DrawCorner(const Frame& f, float k) {
+    const float x1 = f.x1 - 150.f, x0 = x1 - 44.f, y1 = kHeaderH - (g_p5 ? 4.f : 0.f);
+    const Tear tear{x0, x1, 0.f, y1, kSmallTear, static_cast<int>(std::size(kSmallTear))};
+    std::vector<ImVec2> pts{f.P(f.cw, 0.f), f.P(f.cw, y1)};
+    for (int i = tear.points - 1; i >= 0; --i) {
+        pts.push_back(f.P(tear.At(i).x, tear.At(i).y));
+    }
+    f.dl->AddConcavePolyFilled(pts.data(), static_cast<int>(pts.size()), Raw(g_p5 ? PS4_UI_PANEL : PS4_UI_P5_RED, k));
+    if (g_p5) {
+        DrawMosaic(f, f.cw + 4.f, 0.f, 24.f, k);
+    } else {
+        f.dl->AddTriangleFilled(f.P(f.cw - 90.f, 0.f), f.P(f.cw, 0.f), f.P(f.cw, y1 * 0.8f), Raw(PS4_UI_P5_BLACK, k));
+        f.dl->AddTriangleFilled(f.P(x1 + 6.f, y1), f.P(x1 + 60.f, y1), f.P(x1 + 40.f, 24.f), Raw(PS4_UI_P5_DEEP, k));
+    }
+    DrawTearPaper(f, tear, k);
+    if (!g_p5) {
+        f.dl->AddRectFilled(f.P(x0 - 10.f, y1 - 1.f), f.P(f.cw, y1 + 5.f), Raw(PS4_UI_WHITE, k));
+    }
+}
+
+// The title, the marks of the games and, down the side, the pages: like the main menus of the two games.
+void DrawHeader(const Frame& f, const ListGeometry& g, bool cards, float k) {
+    ImDrawList* dl = f.dl;
+    const bool corner = BothGames() && !(cards && !g_p5);
+    if (corner) {
+        DrawCorner(f, k);
+    }
+    const float slide = (1.f - k) * -30.f, title = 50.f, middle = kHeaderH * 0.5f + 2.f;
+    if (g_p5) {
+        CutLetters(dl, f.heading, f.U(title * 0.86f), f.P(f.x0 + slide, middle - title * 0.48f), "SETTINGS", k);
+    } else {
+        f.Head(title, f.x0 + slide + 3.f, middle + 3.f, Col(PS4_UI_INK, k), "SETTINGS");
+        f.Head(title, f.x0 + slide, middle, Col(PS4_UI_WHITE, k), "SETTINGS");
+        Sparkle(dl, f.P(f.x0 + f.HeadW(title, "SETTINGS") + 14.f + slide, middle - 18.f), f.U(10.f), Col(PS4_UI_YELLOW, k));
+    }
+    if (g_games_known) {
+        static constexpr int order[] = {PS4GPU_GAME_PERSONA3, PS4GPU_GAME_PERSONA4, PS4GPU_GAME_PERSONA5};
+        float x = f.x1 - 2.f * 46.f - 18.f;
+        for (int game : order) {
+            GameMark(dl, f.heading, f.P(x, kHeaderH * 0.5f), f.U(19.f), kNumbers[game], Mounted(game), k);
+            x += 46.f;
+        }
+        g_ui.hits.push_back({f.P(f.x1 - 140.f, 4.f), f.P(f.cw, kHeaderH), HitKind::Tab, PS4GPU_MENU_PAGE_GAMES});
+    }
+
+    // The pages, following the leading edge of the list.
+    const bool marks = f.source != Source::Touch;
+    const float top = g.top + 14.f + (marks ? 34.f : 0.f), bottom = g.bottom - 14.f - (marks ? 34.f : 0.f);
+    const float step = std::min(58.f, (bottom - top) / static_cast<float>(PageCount));
+    const auto page_mark = [&](bool next, float y) {
+        const float gh = 28.f, x = f.x0 + 4.f;
+        if (f.source == Source::Pad) {
+            Glyph(dl, f.font, f.P(x, y - gh * 0.5f), f.U(gh), next ? Button::R1 : Button::L1, f.style);
+        } else {
+            KeyCap(dl, f.font, f.P(x, y - gh * 0.5f), f.U(gh), next ? "E" : "Q");
+        }
+        g_ui.hits.push_back({f.P(x - 6.f, y - 20.f), f.P(x + 60.f, y + 20.f), next ? HitKind::PageNext : HitKind::PagePrev});
+    };
+    if (marks) {
+        page_mark(false, top - 16.f);
+    }
+    for (int i = 0; i < PageCount; ++i) {
+        const bool here = i == g_ui.page;
+        const float y = top + step * (static_cast<float>(i) + 0.5f);
+        const float size = std::min(here ? 46.f : 36.f, step * (here ? 0.86f : 0.68f));
+        const float x = f.x0 + 4.f + slide, w = f.HeadW(size, PageNames[i]);
+        if (g_p5) {
+            if (here) {
+                CrookedBox(dl, f.P(x - 14.f, y - size * 0.54f), f.P(x + w + 18.f, y + size * 0.56f), f.U(9.f), Col(PS4_UI_WHITE, k));
+                CrookedBox(dl, f.P(x - 9.f, y - size * 0.46f), f.P(x + w + 13.f, y + size * 0.47f), f.U(8.f), Col(PS4_UI_P5_BLACK, k));
+            }
+            f.Head(size, x, y, Col(PS4_UI_WHITE, k), PageNames[i], here ? 0.f : 2.5f, k);
+        } else {
+            f.Head(size, x, y, here ? Col(PS4_UI_WHITE, k) : Raw(PS4_UI_PALE, k), PageNames[i], here ? 4.f : 2.5f, k);
+            if (here) {
+                Sparkle(dl, f.P(x + w + 12.f, y - size * 0.3f), f.U(8.f), Col(PS4_UI_YELLOW, k));
+            }
+        }
+        g_ui.hits.push_back({f.P(0.f, y - step * 0.5f), f.P(f.x0 + kNavW - 10.f, y + step * 0.5f), HitKind::Tab, i});
+    }
+    if (marks) {
+        page_mark(true, top + step * static_cast<float>(PageCount) + 16.f);
+    }
+}
+
+// A button of the Games page in its game's style.
+void DrawCardButton(const Frame& f, const Row& r, int index, float x, float y, float w, float h, bool focused, float k) {
+    ImDrawList* dl = f.dl;
+    const float size = 25.f, tx = x + (w - f.HeadW(size, r.label.c_str())) * 0.5f, cy = y + h * 0.5f;
+    if (r.game == PS4GPU_GAME_PERSONA3) {
+        dl->AddRectFilled(f.P(x + 5.f, y + 5.f), f.P(x + w + 5.f, y + h + 5.f), Raw(PS4_UI_INK, k), f.U(h * 0.5f));
+        dl->AddRectFilled(f.P(x, y), f.P(x + w, y + h), Raw(PS4_UI_WHITE, k), f.U(h * 0.5f));
+        dl->AddRectFilled(f.P(x + 4.f, y + 4.f), f.P(x + w - 4.f, y + h - 4.f), Raw(focused ? PS4_UI_ORANGE : PS4_UI_ROW, k), f.U(h * 0.5f));
+        f.Head(size, tx, cy, Raw(focused ? PS4_UI_INK : PS4_UI_WHITE, k), r.label.c_str());
+    } else {
+        // Black paper on white, or turned around with the focus; Persona 4's has the yellow under it.
+        const unsigned edge = focused ? PS4_UI_P5_BLACK : r.game == PS4GPU_GAME_PERSONA5 ? PS4_UI_WHITE : PS4_UI_P5_BLACK;
+        CrookedBox(dl, f.P(x + 5.f, y + 7.f), f.P(x + w + 7.f, y + h + 7.f), f.U(7.f), Raw(r.game == PS4GPU_GAME_PERSONA5 ? PS4_UI_P5_DEEP : PS4_UI_P4_SHADE, k));
+        CrookedBox(dl, f.P(x, y), f.P(x + w, y + h), f.U(7.f), Raw(edge, k));
+        CrookedBox(dl, f.P(x + 4.f, y + 4.f), f.P(x + w - 4.f, y + h - 4.f), f.U(6.f), Raw(focused ? PS4_UI_WHITE : PS4_UI_P5_BLACK, k));
+        f.Head(size, tx, cy, Raw(focused ? PS4_UI_P5_BLACK : PS4_UI_WHITE, k), r.label.c_str());
+    }
+    if (focused && f.source != Source::Touch) {
+        Sparkle(dl, f.P(x + 2.f, y + 2.f), f.U(13.f), Raw(r.game == PS4GPU_GAME_PERSONA4 ? PS4_UI_P5_BLACK : PS4_UI_YELLOW, k));
+    }
+    g_ui.cards[static_cast<size_t>(index)] = ImVec4(x, y, x + w, y + h);
+    if (!Modal()) {
+        g_ui.hits.push_back({f.P(x, y), f.P(x + w, y + h), HitKind::Row, index});
+    }
+}
+
+const char* StateText(int game) {
+    switch (g_games.games[game].state) {
+    case PS4GPU_GAME_RUNNING:
+        return "PLAYING NOW";
+    case PS4GPU_GAME_ADDED:
+        return "ADDED";
+    case PS4GPU_GAME_NOT_USABLE:
+        return "NOT USABLE";
+    default:
+        return "NOT ADDED";
+    }
+}
+
+std::string Count(int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
+
+// What a game brings: "25 songs", "53 add-ons", its note, and whose menus are used.
+std::vector<std::string> Facts(const HostCopy& host, int game, bool narrow) {
+    const auto& g = g_games.games[game];
+    const std::string songs = Count(g.songs, "song", "songs"), add_ons = Count(g.dlc.entry_count, "add-on", "add-ons");
+    std::vector<std::string> out;
+    if (narrow) {
+        out.push_back(songs + ", " + add_ons);
+    } else {
+        out = {songs + " on the disc", add_ons};
+    }
+    if (g.note[0]) {
+        out.push_back(g.note);
+    }
+    const int look = LookIsP5(host) ? PS4GPU_GAME_PERSONA5 : PS4GPU_GAME_PERSONA3;
+    const int next = host.settings.menu_look ? host.settings.menu_look - 1 : RunningGame();
+    if (game == look) {
+        out.push_back("Its menus are used");
+    } else if (game == next) {
+        out.push_back("Its menus after a restart");
+    }
+    return out;
+}
+
+// The Games page: the two games on either side of a tear, as in the launcher, and Persona 4 on a strip below.
+void DrawGames(const Frame& f, const HostCopy& host, const std::vector<Row>& rows, const ListGeometry& g, float k_open, float k_page) {
+    ImDrawList* dl = f.dl;
+    const float k = k_open, text_k = k_open * (0.25f + 0.75f * k_page);
+    const float y0 = g_p5 ? g.top : 0.f, y1 = g.bottom + 2.f, height = g.bottom - g.top;
+    const float strip = std::clamp(height * 0.24f, 84.f, 140.f), split = y1 - strip;
+    const float edge = ListEdge(g, (g.top + g.bottom) * 0.5f), wide = f.cw - edge;
+    const Tear tear{edge + wide * 0.45f, edge + wide * 0.56f, y0, split + 12.f};
+    const auto edge_at = [&](float y) { return std::min(ListEdge(g, y), f.cw); };
+    // Persona 5's half, then Persona 3's over it.
+    DrawRedArea(f, tear.x0, y0, f.cw + 2.f, split + 12.f, f.cw - 110.f, split - 40.f, 130.f, k);
+    if (!Mounted(PS4GPU_GAME_PERSONA5)) {
+        dl->AddRectFilled(f.P(tear.x0, y0), f.P(f.cw + 2.f, split + 12.f), Raw(PS4_UI_P5_BLACK, 0.72f * k));
+    }
+    std::vector<ImVec2> half;
+    for (int i = 0; i < tear.points; ++i) {
+        half.push_back(f.P(tear.At(i).x, tear.At(i).y));
+    }
+    constexpr int steps = 24;
+    for (int i = steps; i >= 0; --i) {
+        const float y = y0 + (split + 12.f - y0) * static_cast<float>(i) / steps;
+        half.push_back(f.P(edge_at(y), y));
+    }
+    dl->AddConcavePolyFilled(half.data(), static_cast<int>(half.size()), Raw(PS4_UI_PANEL, k));
+    DrawMosaic(f, tear.X(y0) - 34.f, y0, f.touch ? 34.f : 44.f, k);
+    if (!Mounted(PS4GPU_GAME_PERSONA3)) {
+        dl->AddConcavePolyFilled(half.data(), static_cast<int>(half.size()), Raw(PS4_UI_INK, 0.72f * k));
+    }
+    DrawTearPaper(f, tear, k);
+    // Persona 4's strip.
+    const float rise = 12.f;
+    const auto quad = [&](float up, ImU32 col) {
+        dl->AddQuadFilled(f.P(edge_at(split + rise), split + rise - up), f.P(f.cw + 2.f, split - rise - up), f.P(f.cw + 2.f, y1), f.P(edge_at(y1), y1), col);
+    };
+    quad(8.f, Raw(PS4_UI_WHITE, k));
+    quad(0.f, Raw(PS4_UI_P4_YELLOW, k));
+    dl->PushClipRect(f.P(edge, split + rise), f.P(f.cw, y1), true);
+    for (int row = 0; row < 12; ++row) {
+        for (int column = 0; column < 26; ++column) {
+            const float t = static_cast<float>(column) / 26.f;
+            dl->AddCircleFilled(f.P(f.cw - 380.f + static_cast<float>(column) * 15.f + (row % 2 ? 7.5f : 0.f), split + 14.f + static_cast<float>(row) * 13.f),
+                                f.U(0.8f + 5.4f * t), Raw(PS4_UI_P4_SHADE, 0.8f * k), 12);
+        }
+    }
+    dl->PopClipRect();
+    if (!Mounted(PS4GPU_GAME_PERSONA4)) {
+        quad(0.f, Raw(PS4_UI_P5_BLACK, 0.74f * k));
+    }
+    // The leading edge over all of it.
+    if (g_p5) {
+        dl->AddQuadFilled(f.P(edge_at(y0) - 14.f, y0), f.P(edge_at(y0) + 3.f, y0), f.P(edge_at(y1) + 2.f, y1), f.P(edge_at(y1) - 9.f, y1), Raw(PS4_UI_WHITE, k));
+        dl->AddQuadFilled(f.P(edge_at(y0) - 14.f, y0 - 1.f), f.P(f.cw + 2.f, y0 - 9.f), f.P(f.cw + 2.f, y0 + 1.f), f.P(edge_at(y0), y0 + 5.f), Raw(PS4_UI_WHITE, k));
+    } else {
+        dl->PushClipRect(f.P(0.f, 0.f), f.P(f.cw, y1), true);
+        dl->AddCircle(f.P(g.c.x, g.c.y), f.U(g.r), Raw(PS4_UI_WHITE, k), 0, f.U(6.f));
+        DottedRing(dl, f.P(g.c.x, g.c.y), f.U(g.r + 26.f), f.U(10.f), f.U(14.f), f.U(5.f), Raw(PS4_UI_WHITE, 0.9f * k), 2.2f, 4.1f);
+        dl->PopClipRect();
+    }
+
+    g_ui.cards.assign(rows.size(), ImVec4());
+    const float scale = std::clamp((split - g.top) / 420.f, 0.6f, 1.3f);
+    for (int game = 0; game < PS4GPU_GAMES; ++game) {
+        const bool there = Mounted(game), four = game == PS4GPU_GAME_PERSONA4;
+        std::vector<int> buttons;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].game == game) {
+                buttons.push_back(static_cast<int>(i));
+            }
+        }
+        const auto button = [&](int index, float x, float y, float h) {
+            const float w = f.HeadW(25.f, rows[static_cast<size_t>(index)].label.c_str()) + 44.f;
+            DrawCardButton(f, rows[static_cast<size_t>(index)], index, x, y, w, h, index == g_ui.focus[g_ui.page], text_k);
+            return w;
+        };
+        const std::vector<std::string> facts = there ? Facts(host, game, scale < 0.8f) : std::vector<std::string>{AbsentNote(game)};
+        const bool playing = g_games.games[game].state == PS4GPU_GAME_RUNNING;
+        const float tag_size = 21.f;
+        if (four) {
+            const float cy = (split + rise + y1) * 0.5f, x = edge_at(cy) + 40.f, size = std::min(54.f, strip * 0.46f);
+            const unsigned ink = there ? PS4_UI_P5_BLACK : PS4_UI_WHITE;
+            f.Head(size, x, cy - size * 0.24f, Raw(ink, text_k), kNames[game]);
+            f.Head(size * 0.4f, x + 2.f, cy + size * 0.42f, Raw(ink, text_k), kSubtitles[game]);
+            float fx = x + f.HeadW(size, kNames[game]) + 44.f, fy = cy - 16.f * static_cast<float>(facts.size() - 1) * 0.5f * 1.5f;
+            const float tw = f.HeadW(tag_size, StateText(game));
+            CrookedBox(dl, f.P(fx, cy - 16.f), f.P(fx + tw + 26.f, cy + 16.f), f.U(5.f), Raw(there ? PS4_UI_P5_BLACK : PS4_UI_WHITE, text_k));
+            f.Head(tag_size, fx + 13.f, cy, Raw(there ? PS4_UI_P4_YELLOW : PS4_UI_P5_BLACK, text_k), StateText(game));
+            fx += tw + 50.f;
+            for (const auto& fact : facts) {
+                f.Label(22.f, fx, fy - 12.f, Raw(ink, text_k), fact.c_str());
+                fy += 24.f;
+            }
+            for (int index : buttons) {
+                const float w = f.HeadW(25.f, rows[static_cast<size_t>(index)].label.c_str()) + 44.f;
+                button(index, f.x1 - w - 6.f, cy - 25.f, 50.f);
+            }
+            continue;
+        }
+        const bool five = game == PS4GPU_GAME_PERSONA5;
+        float y = g.top + 26.f * scale;
+        const float room = five ? f.x1 - tear.x1 - 40.f : tear.x0 - edge - 70.f;
+        const float size = std::min(74.f * scale, 74.f * room / (f.HeadW(74.f, kNames[game]) * (five ? 1.45f : 1.f)));
+        const auto left = [&](float at) { return five ? tear.x1 + (tear.x0 - tear.x1) * (at - tear.y0) / (tear.y1 - tear.y0) + 62.f : edge_at(at) + 40.f; };
+        const float lead = left(y + 20.f);
+        if (five) {
+            CutLetters(dl, f.heading, f.U(size * 0.92f), f.P(lead, y), kNames[game], text_k * (there ? 1.f : 0.6f));
+        } else {
+            f.Head(size, lead + 4.f, y + size * 0.54f + 4.f, Raw(PS4_UI_INK, text_k), kNames[game]);
+            f.Head(size, lead, y + size * 0.54f, Raw(PS4_UI_WHITE, text_k * (there ? 1.f : 0.6f)), kNames[game]);
+        }
+        y += size + 8.f * scale;
+        const float sub = 27.f * std::max(scale, 0.8f), sx = left(y + 12.f);
+        if (five) {
+            CrookedBox(dl, f.P(sx - 4.f, y - 2.f), f.P(sx + f.HeadW(sub, kSubtitles[game]) + 18.f, y + sub + 2.f), f.U(5.f), Raw(PS4_UI_P5_BLACK, text_k));
+        }
+        f.Head(sub, sx + (five ? 8.f : 2.f), y + sub * 0.5f, Raw(PS4_UI_WHITE, text_k), kSubtitles[game]);
+        y += sub + 18.f * scale;
+        const float tw = f.HeadW(tag_size, StateText(game)), tx = left(y + 14.f);
+        const unsigned tag = playing ? (five ? PS4_UI_P5_CYAN : PS4_UI_YELLOW) : PS4_UI_WHITE;
+        if (five) {
+            CrookedBox(dl, f.P(tx, y), f.P(tx + tw + 26.f, y + 30.f), f.U(5.f), Raw(tag, text_k));
+        } else {
+            dl->AddRectFilled(f.P(tx, y), f.P(tx + tw + 26.f, y + 30.f), Raw(tag, text_k), f.U(15.f));
+        }
+        f.Head(tag_size, tx + 13.f, y + 15.f, Raw(PS4_UI_INK, text_k), StateText(game));
+        y += 30.f + 14.f * scale;
+        for (const auto& fact : facts) {
+            const float at = left(y + 12.f);
+            f.Label(23.f, at + 2.f, y, Raw(PS4_UI_WHITE, text_k), fact.c_str());
+            y += 23.f + 6.f * scale;
+        }
+        y += 14.f * scale;
+        float bx = left(y + 25.f);
+        for (int index : buttons) {
+            bx += button(index, bx, y, 50.f) + 16.f;
+        }
+    }
 }
 
 void DrawBottomBar(const Frame& f, const std::vector<Prompt>& prompts, const std::string& help, unsigned help_color,
@@ -2218,8 +2705,8 @@ void DrawBottomBar(const Frame& f, const std::vector<Prompt>& prompts, const std
     const float cy = y0 + kBarH * 0.5f;
     const float left = DrawPrompts(f, prompts, f.x1, cy, false, binding);
     if (!help.empty()) {
-        const float size = 18.f;
-        TextFit(dl, f.font, f.U(size), f.P(f.x0, cy - size * 0.66f), Col(help_color, k), help.c_str(),
+        const float size = 20.f;
+        TextFit(dl, f.font, f.U(size), f.P(f.x0, cy - size * 0.54f), Col(help_color, k), help.c_str(),
                 f.U(std::max(40.f, left - f.x0 - 16.f)));
     }
 }
@@ -2240,7 +2727,7 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
     const float k = EaseOut(static_cast<float>((g_ui_time - opened) / 0.15));
     dl->AddRectFilled(ImVec2(0, 0), ImGui::GetIO().DisplaySize, Col(PS4_UI_INK, 0.55f * k));
     const float w = std::min(static_cast<float>(PS4_UI_PANEL_WIDTH) + 60.f, f.x1 - f.x0 - 20.f);
-    const float body_size = 19.f, pad = 28.f;
+    const float body_size = 22.f, pad = 28.f;
     const float wrap = w - 2.f * pad - (d.ring >= 0.f ? 90.f : 0.f);
     const float body_h = d.body.empty() ? 0.f : TextSize(f.font, f.U(body_size), d.body.c_str(), nullptr).y / f.s;
     float body_lines_h = body_h;
@@ -2261,9 +2748,9 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
         dl->AddRect(f.P(x0, y0), f.P(x1, y1), Col(PS4_UI_WHITE, k), f.U(10.f), 0, f.U(3.f));
     }
     // Name tag over the top edge.
-    const float ts = 22.f, tw = f.TextW(ts, d.title.c_str()) + 44.f;
+    const float ts = 27.f, tw = f.HeadW(ts, d.title.c_str()) + 44.f;
     NameTag(dl, f.P(x0 + 24.f, y0 - 22.f), f.P(x0 + 24.f + tw, y0 + 20.f), Col(PS4_UI_ROW, k));
-    f.Label(ts, x0 + 46.f, y0 - 15.f, Col(PS4_UI_WHITE, k), d.title.c_str(), true);
+    f.Head(ts, x0 + 46.f, y0 - 1.f, Col(PS4_UI_WHITE, k), d.title.c_str());
     float y = y0 + 40.f;
     float text_x = x0 + pad;
     if (d.ring >= 0.f) {
@@ -2283,7 +2770,7 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
     float bx = x1 - pad;
     std::vector<std::pair<float, float>> spans(d.buttons.size());
     for (int i = static_cast<int>(d.buttons.size()) - 1; i >= 0; --i) {
-        const float bw = std::max(140.f, f.TextW(20.f, d.buttons[static_cast<size_t>(i)].c_str()) + 48.f);
+        const float bw = std::max(140.f, f.HeadW(25.f, d.buttons[static_cast<size_t>(i)].c_str()) + 52.f);
         spans[static_cast<size_t>(i)] = {bx - bw, bx};
         bx -= bw + 14.f;
     }
@@ -2315,8 +2802,7 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
             Sparkle(dl, f.P(a + 14.f, y + btn_h * 0.5f), f.U(7.f), Col(primary ? PS4_UI_ROW : PS4_UI_ORANGE, k));
         }
         const char* label = d.buttons[i].c_str();
-        const float lw = f.TextW(20.f, label);
-        f.Label(20.f, (a + b - lw) * 0.5f, y + btn_h * 0.5f - 20.f * 0.66f, Col(ink, k), label, true);
+        f.Head(25.f, (a + b - f.HeadW(25.f, label)) * 0.5f, y + btn_h * 0.5f, Col(ink, k), label);
         g_ui.hits.push_back({p0, p1, HitKind::DialogButton, static_cast<int>(i)});
     }
     if (prompts && !prompts->empty()) {
@@ -2410,8 +2896,19 @@ void BuildUi(vk::Extent2D extent) {
 
     Input in = ReadInput(g_ui.editing >= 0);
     Ps4GpuMenuSettings next = host.settings;
+    ReadGames(host);
     std::vector<Row> rows;
     BuildRows(host, next, g_ui.page, rows);
+    if (g_ui.page == PS4GPU_MENU_PAGE_DLC && g_ui.dlc_from >= 0) {
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].game == g_ui.dlc_from) {
+                g_ui.focus[g_ui.page] = static_cast<int>(i);
+            }
+        }
+        g_ui.dlc_from = -1;
+        g_ui.keep_visible = true;
+    }
+    const bool cards = g_ui.page == PS4GPU_MENU_PAGE_GAMES && g_games_known;
 
     // Row positions (list units) and the list geometry.
     std::vector<float> ys(rows.size());
@@ -2420,7 +2917,7 @@ void BuildUi(vk::Extent2D extent) {
         ys[i] = y;
         y += RowHeight(rows[i]);
     }
-    const float content = y + 20.f;
+    const float content = cards ? 0.f : y + 20.f;
     ListGeometry g;
     g.top = kHeaderH + 4.f;
     g.bottom = f.ch - kBarH - 2.f;
@@ -2429,7 +2926,7 @@ void BuildUi(vk::Extent2D extent) {
     const float k_open = EaseOut(static_cast<float>((g_ui_time - g_ui.open_t) / static_cast<double>(PS4_UI_MOTION_ENTER)));
     const float k_page = EaseOut(static_cast<float>((g_ui_time - g_ui.page_t) / 0.15));
     g.r = std::max(f.ch * 1.35f, 900.f);
-    const float arc_x = std::clamp(f.cw * 0.15f, f.x0 + 20.f, 260.f) + (1.f - k_open) * 160.f;
+    const float arc_x = f.x0 + kNavW + (1.f - k_open) * 160.f;
     g.c = ImVec2(arc_x + g.r, (g.top + g.bottom) * 0.5f);
     g.value_r = std::min(f.x1 - 14.f, arc_x + 1160.f);
 
@@ -2463,6 +2960,9 @@ void BuildUi(vk::Extent2D extent) {
         if (in.prev || in.next) {
             SwitchPage(g_ui.page + (in.next ? 1 : -1), in.next ? 1 : -1);
         } else {
+            if (cards) {
+                CardInput(in, rows.size());
+            }
             ListInput(host, rows, in);
         }
     }
@@ -2588,8 +3088,12 @@ void BuildUi(vk::Extent2D extent) {
     // Draw: backdrop, disc and rows, header, bottom bar, then any dialog. Targets are collected for the next frame.
     g_ui.hits.clear();
     DrawBackdrop(f, k_open);
-    DrawList(f, host, rows, ys, g, k_open, k_page);
-    DrawHeader(f, k_open);
+    if (cards) {
+        DrawGames(f, host, rows, g, k_open, k_page);
+    } else {
+        DrawList(f, host, rows, ys, g, k_open, k_page);
+    }
+    DrawHeader(f, g, cards, k_open);
     DrawBottomBar(f, prompts, help, help_color, binding, k_open);
     if (question) {
         DialogSpec d{"ALREADY IN USE", g_controls_view.question_text, {"Move it here", "Keep both", "Cancel"}, 0};
@@ -2609,8 +3113,11 @@ void BuildUi(vk::Extent2D extent) {
     } else if (g_ui.dialog == Dialog::Restart) {
         DialogSpec d{"RESTART THE GAME?",
                      "The game boots again with the new settings. Progress since your last in-game save is lost.",
-                     {"Restart", "Cancel"},
+                     {"Restart", "Later"},
                      0};
+        if (g_ui.look_game) {
+            d.body = "Persona " + std::to_string(g_ui.look_game) + "'s menus are used from the next start. Progress since your last in-game save is lost.";
+        }
         DrawDialog(f, d, g_ui.dialog_focus, g_ui.dialog_t, nullptr);
     }
     g_inner_modal = g_ui.dialog != Dialog::None || g_ui.editing >= 0 || question;
@@ -3020,6 +3527,11 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.input_changed = host->input_changed;
 }
 
+extern "C" void ps4gpu_menu_set_games(void (*view)(Ps4GpuGamesView*)) {
+    std::scoped_lock lk{g_mutex};
+    g_games_view = view;
+}
+
 extern "C" void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView*), void (*run)(int)) {
     std::scoped_lock lk{g_mutex};
     g_progress_view = view;
@@ -3037,7 +3549,7 @@ extern "C" void ps4gpu_menu_set_open(int open) {
 
 extern "C" int ps4gpu_menu_open_page(int page) {
     std::scoped_lock lk{g_mutex};
-    if (page < 0 || page >= PS4GPU_MENU_PAGE_COUNT || !g_host.attached || InputActive()) return 0;
+    if (page < 0 || page >= PS4GPU_MENU_PAGE_COUNT || !g_host.attached || g_quit_prompt.load() || g_inner_modal.load()) return 0;
     g_requested_page = page;
     SetOpenLocked(true);
     return 1;

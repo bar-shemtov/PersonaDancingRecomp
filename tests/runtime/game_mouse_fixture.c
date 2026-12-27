@@ -704,13 +704,13 @@ static void option_list_checks(void) {
     snprintf(why, sizeof(why), "rax=0x%llx", (unsigned long long)g_ctx.rax);
     check("config OK focused: the pointer on the rows answers the Down test", g_ctx.rax == 0x701, why);
 
-    // The game's optional rows can change the absolute indices of the five trailing pages.
+    // The game's optional rows can change the absolute indices of the six trailing pages.
     for (int count = 36; count <= 38; count++) {
         list_setup(CONFIG_CALLER, 9, count, 4);
         wr32(TOP, count - 9);
         advance_ms(400);
         frame(0, 0, &moved);
-        for (int row = 3; row < 9; ++row) {
+        for (int row = 2; row < 9; ++row) {
             const float x = row == 5 ? 300.f : 700.f;
             at(x, cfg_y(row), 0);
             frame(0, 0, &moved);
@@ -718,7 +718,7 @@ static void option_list_checks(void) {
             at(x, cfg_y(row), 0);
             frame(0, 0, &moved);
             p1 = frame(0, 0, &moved);
-            check("config: only the five action rows confirm across the row", p1 == (row < 4 ? 1u : 0x80u),
+            check("config: only the six action rows confirm across the row", p1 == (row < 3 ? 1u : 0x80u),
                   "incorrect action boundary");
         }
     }

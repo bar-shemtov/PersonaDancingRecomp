@@ -47,6 +47,12 @@ inline ImU32 Col(unsigned rgb, float alpha = 1.f) {
     return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, a);
 }
 
+// A colour as it is in both looks: what belongs to one of the games.
+inline ImU32 Raw(unsigned rgb, float alpha = 1.f) {
+    const int a = static_cast<int>(std::clamp(alpha, 0.f, 1.f) * 255.f + 0.5f);
+    return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, a);
+}
+
 inline float EaseOut(float t) {
     t = std::clamp(t, 0.f, 1.f);
     return 1.f - (1.f - t) * (1.f - t) * (1.f - t);
@@ -174,6 +180,51 @@ inline void Star(ImDrawList* dl, ImVec2 c, float r, float turn, ImU32 color, flo
         dl->PathLineTo(ImVec2(c.x + std::cos(a) * k, c.y + std::sin(a) * k));
     }
     dl->PathStroke(color, ImDrawFlags_Closed, thickness);
+}
+
+// Words cut from a newspaper, one box for each letter: Persona 5's headings. pos is the top left corner of the
+// letters; returns the width.
+inline float CutLetters(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, const char* text, float alpha = 1.f) {
+    static constexpr float drops[] = {0.f, -0.06f, 0.04f, -0.03f}, grow[] = {0.f, 0.08f, 0.02f, 0.06f, 0.f};
+    const float x0 = pos.x;
+    int i = 0;
+    for (const char* c = text; *c; ++c) {
+        if (*c == ' ') {
+            pos.x += size * 0.24f;
+            continue;
+        }
+        const char letter[2] = {*c, 0};
+        const bool dark = i % 3 == 1;
+        const float w = TextSize(font, size, letter).x + size * 0.16f, y = pos.y + size * drops[i % 4], more = size * grow[i % 5];
+        CrookedBox(dl, ImVec2(pos.x, y + size * 0.06f - more), ImVec2(pos.x + w, y + size * 1.02f + more),
+                   size * (i % 2 == 0 ? 0.1f : -0.08f), Raw(dark ? PS4_UI_P5_BLACK : PS4_UI_WHITE, alpha));
+        Text(dl, font, size, ImVec2(pos.x + size * 0.08f, y), Raw(dark ? PS4_UI_WHITE : PS4_UI_P5_BLACK, alpha), letter);
+        pos.x += w + size * 0.05f;
+        ++i;
+    }
+    return pos.x - x0;
+}
+
+// The marks of the three games, r = half the height: 3 on a ringed blue disc, 5 on crooked black paper, 4 on a yellow
+// screen. on = false: the game is not there.
+inline void GameMark(ImDrawList* dl, ImFont* font, ImVec2 c, float r, int number, bool on, float alpha = 1.f) {
+    const float a = alpha * (on ? 1.f : 0.45f);
+    unsigned ink = PS4_UI_WHITE;
+    if (number == 3) {
+        dl->AddCircleFilled(c, r, Raw(PS4_UI_WHITE, a), 32);
+        dl->AddCircleFilled(c, r * 0.86f, Raw(PS4_UI_ROW, a), 32);
+    } else if (number == 5) {
+        CrookedBox(dl, ImVec2(c.x - r * 0.98f, c.y - r), ImVec2(c.x + r * 0.98f, c.y + r), r * 0.22f, Raw(PS4_UI_WHITE, a));
+        CrookedBox(dl, ImVec2(c.x - r * 0.8f, c.y - r * 0.82f), ImVec2(c.x + r * 0.8f, c.y + r * 0.82f), r * 0.2f, Raw(PS4_UI_P5_BLACK, a));
+    } else {
+        dl->AddRectFilled(ImVec2(c.x - r, c.y - r * 0.9f), ImVec2(c.x + r, c.y + r * 0.9f), Raw(PS4_UI_P5_BLACK, a), r * 0.45f);
+        dl->AddRectFilled(ImVec2(c.x - r * 0.86f, c.y - r * 0.76f), ImVec2(c.x + r * 0.86f, c.y + r * 0.76f), Raw(PS4_UI_P4_YELLOW, a), r * 0.34f);
+        ink = PS4_UI_P5_BLACK;
+    }
+    const char text[2] = {static_cast<char>('0' + number), 0};
+    const float size = r * 1.7f;
+    const ImVec2 t = TextSize(font, size, text);
+    Text(dl, font, size, ImVec2(c.x - t.x * 0.5f, c.y - size * 0.54f), Raw(ink, a), text);
 }
 
 // A slanted name tag (parallelogram leaning right) holding text, the open page tab and dialog titles.

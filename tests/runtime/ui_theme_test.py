@@ -20,6 +20,7 @@ PAIRS = [
     *((text, ground) for text in ("WHITE", "MUTED") for ground in ("DEEP", "SKY", "DISC", "ROW")),
     # the settings menu: white on its list disc; help and prompts on its bottom bar
     ("WHITE", "PANEL"), *((text, "NIGHT") for text in ("WHITE", "MUTED", "YELLOW", "DANGER_ON_BLUE")),
+    ("PALE", "NIGHT"), ("PALE", "DEEP"),
     ("YELLOW", "ROW"), ("YELLOW", "DEEP"), ("YELLOW", "SKY"), ("DANGER_ON_BLUE", "ROW"), ("DANGER_ON_BLUE", "DEEP"),
     # on the white selected band, dialogue boxes and pills
     *((text, ground) for text in ("ROW", "INK", "INK_SOFT", "DANGER", "AMBER_TEXT") for ground in ("WHITE", "PAPER")),
@@ -29,6 +30,8 @@ PAIRS = [
     *(("WHITE", ground) for ground in ("P5_RED", "P5_DEEP", "P5_BLACK", "P5_SMOKE")),
     *(("P5_MUTED", ground) for ground in ("P5_BLACK", "P5_SMOKE", "P5_DEEP")),
     ("P5_BLACK", "WHITE"), ("P5_BLACK", "P5_CYAN"), ("P5_RED", "WHITE"),
+    # Persona 4's strip on the Games page
+    ("P5_BLACK", "P4_YELLOW"), ("P4_YELLOW", "P5_BLACK"),
     # the button symbols
     ("CROSS", "INK"), ("CIRCLE", "INK"), ("SQUARE", "INK"), ("TRIANGLE", "INK"),
 ]

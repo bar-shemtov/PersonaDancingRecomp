@@ -52,6 +52,7 @@ pairs in use and that this table matches the header.
 | `CYAN` | `#35D4F5` | rings and ornaments, never text |
 | `WHITE` | `#FFFFFF` | the selected band; text on blue |
 | `MUTED` | `#CFE0FF` | secondary text on blue |
+| `PALE` | `#9DA6E6` | the settings menu's pages that are not open |
 | `PAPER` | `#F0F3FA` | dialogue boxes |
 | `PAPER_LINE` | `#A9B4CC` | edges of white pills |
 | `INK` | `#141A33` | text on light and on amber; text shadows |
@@ -74,6 +75,8 @@ pairs in use and that this table matches the header.
 | `P5_SMOKE` | `#2A272B` | Persona 5's look: rows on black |
 | `P5_MUTED` | `#D9D2D4` | Persona 5's look: secondary text on black |
 | `P5_CYAN` | `#6CF0EE` | Persona 5's look: switches that are on (black text), ornaments |
+| `P4_YELLOW` | `#FFD21E` | Persona 4's strip and mark on the Games page; only black text on it |
+| `P4_SHADE` | `#F2A900` | dots on that strip |
 
 ## Type, spacing and shape
 
@@ -129,7 +132,11 @@ rules. It follows the game's CONFIG and song list screens, drawn from scratch.
 description below is Persona 3's. `ps4gpu_draw::Tone` gives Persona 5's colour for each token. In its look the
 backdrop is red with shards, black cracks and stars; SETTINGS is in cut-out letters; the disc is a black
 panel with a slanted edge on torn white paper; the focused row is a red band with white text; ON is cyan;
-tabs, tags, dialogs and their buttons are crooked boxes, the primary answer red.
+the open page, section labels, dialogs and their buttons are crooked boxes, the primary answer red. What belongs
+to one game keeps its colours in both looks (`ps4gpu_draw::Raw`).
+
+Headings are Barlow Condensed Black and text is Barlow Semi Condensed SemiBold (`runtime/gpu/ps4gpu/fonts`, SIL OFL
+1.1), with Noto Sans for the characters they lack.
 
 **Layout.** Laid out in units on a canvas at least 1280 units wide or 720 high (the drawable scaled to fit;
 on touch screens a unit is never smaller than 0.85 points, so rows stay at least 44 points high). The
@@ -137,12 +144,16 @@ canvas keeps clear of the side insets the host reports.
 
 - Backdrop over the whole drawable: `NIGHT` to `DEEP` from top to bottom, a few still four-point sparkles
   and a scatter of confetti triangles (cyan, pink, yellow, lime) along the leading edge.
-- Header: SETTINGS in heavy white capitals with an `INK` outline; under it the page tabs DISPLAY, SYSTEM,
-  CONTROLS, DLC between L1 and R1 prompts. The open tab is a white slanted name tag with `ROW` text.
+- Header: SETTINGS in heavy white capitals with an `INK` shadow. At the other end the marks of the three games:
+  3 on a blue disc, 4 on a yellow screen, 5 on black paper, dimmed for a game that is not there. With Persona 3
+  and 5 both there, the corner is torn off and shows the other game's look. The marks open the Games page.
+- The pages stand in a column at the leading side, as in the games' main menus: GAMES, DISPLAY, SYSTEM, PROGRESS,
+  CONTROLS, DLC between the L1 and R1 prompts (none for touch). The open one is larger, with an outline.
 - The list disc: a large `PANEL` circle whose leading arc shows, a white rim and a dotted white ring
   outside it. Rows lie across it and are clipped by the arc, as in the song list.
 - Rows: white text on the disc. The focused row is a full-width white band with `ROW` text and a short
-  `INK` bar at its leading edge. Section labels are white in brackets, smaller.
+  `INK` bar at its leading edge. Section labels are heavy capitals with a
+  sparkle and a line.
 - Values sit at the trailing end of the row: a choice is `◀ value ▶` with round `INK` arrow buttons that
   dim at either end; a switch is a two-part ON | OFF pill (the active part amber with `INK` text for ON,
   `INK` with white text for OFF); a level is a track with a knob and its number. A locked value (an
@@ -152,6 +163,15 @@ canvas keeps clear of the side insets the host reports.
   restart, locked by a variable, a failed save, a binding conflict. Self-explanatory rows have none.
 - Dialogs (quit, restart, press-to-bind, binding conflict): a `PAPER` box with a slanted `ROW` name tag
   over a dimmed screen, answers as buttons in a row; the primary answer is amber.
+
+**Games page.** The menu's first page is torn in two like the launcher: Persona 3 on blue at the left, Persona 5 on red
+at the right, and Persona 4 on a yellow strip below. Each part says if the game is playing now, added or not, how many
+songs its disc has and how many add-ons were found, and whose menus are used. Its buttons open its list on the DLC
+page and switch to its menus, which asks for the restart. A game that is not there is dark and says what to do.
+The arrows go to the nearest button that way. The game fills the view (`ps4gpu_menu_set_games`, `p3d_games_menu.c`);
+without it the page has one row with the running game.
+
+**DLC page.** The folder, then one row for each game with its number of add-ons. Selecting it lists them.
 
 **Controls page.** A switch for mouse and touch, the controller choice, then a binding table: input name,
 keyboard cell, controller cell. The focus moves between cells with left and right. A cell whose input also
@@ -171,7 +191,7 @@ import saves, licenses), which open the system document picker or a text view
 | Change a value | left / right | left / right | the arrows, the switch halves, the track |
 | Select, change | Cross | Return, Space | click or tap the row |
 | Back, close | Circle | Escape | the Close prompt |
-| Page | L1 / R1 | Q / E | the tabs and their L1 / R1 marks |
+| Page | L1 / R1 | Q / E | the page names and their L1 / R1 marks |
 | Default of the focused setting | Square | Backspace | |
 | Controls cell: add, clear | Square, Triangle | right click, Backspace | |
 | Close the menu | L3+R3 held | F1 | |
@@ -183,6 +203,10 @@ prompt is also a button.
 
 **Motion.** The disc and rows ease in over 0.22 s when the menu opens and slide 0.15 s on a page change; the
 focus band glides 0.12 s; dialogs grow in 0.15 s. Nothing moves on its own.
+
+**Preview.** `tools/dev/settings_menu_preview.py --output generated/settings-menu-preview` draws every page to PNG files in
+both looks, for several sets of games and for the sizes of a Mac window, a phone and a tablet. It compiles the real
+`menu.cpp` with placeholder data and needs no game and no GPU, only the build folder of `tools/build_ps4gpu.py`.
 
 Escape with the menu closed opens the quit question. The game's own QUIT item on the main menu asks in
 the game's style instead and quits through `ps4gpu_menu_quit_now()`.

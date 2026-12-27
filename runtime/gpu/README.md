@@ -22,7 +22,8 @@ The complete list of third-party components, revisions and licenses is `THIRD_PA
   `videoout/driver.cpp`. License texts: shadPS4 `LICENSES/` in the export.
 - Settings menu: Dear ImGui from shadPS4's pinned `externals/imgui` fork (shadexternals/imgui
   `7e1b65d`, MIT; fetched as the `imgui` dependency), drawn by shadPS4's exported
-  `src/imgui/renderer/imgui_impl_vulkan.cpp` with the exported `NotoSans-Regular.ttf` (OFL-1.1).
+  `src/imgui/renderer/imgui_impl_vulkan.cpp` with the exported `NotoSans-Regular.ttf` and the Barlow
+  fonts in `ps4gpu/fonts/` (both OFL-1.1).
 - Pinned dependencies, Homebrew versions and the KosmicKrisp (Mesa `b628375`, wrapper
   `af7dd0a`) build are listed in `tools/build_ps4gpu.py` and recorded per build in
   `build/ps4gpu/stage/ps4gpu-build.json`.
@@ -210,8 +211,8 @@ no menu: Esc quits at once there.) The menu updates only while the game presents
 
 The menu is one implementation for macOS, Linux, iPhone and iPad (`ps4gpu/menu.cpp`, shapes in
 `ps4gpu/menu_draw.h`; design in `docs/dev/ui-design.md`, "In-game settings menu"), drawn in the game's style with
-ImGui draw lists (ImGui gives the font, the input state and the renderer; no ImGui widgets). Pages: Display,
-System, Controls, DLC, as tabs (L1 / R1, Q / E, or a click or tap). Rows: ON/OFF switches, "< value >" choices
+ImGui draw lists (ImGui gives the font, the input state and the renderer; no ImGui widgets). Pages: Games, Display,
+System, Progress, Controls, DLC, in a list at the side (L1 / R1, Q / E, or a click or tap). Rows: ON/OFF switches, "< value >" choices
 (left / right, or Cross to step), a slider, folder fields (desktop), actions and information. Square or
 Backspace returns the focused setting to its default. The prompt bar at the bottom right shows what works now in
 the last input's terms: PlayStation or Xbox buttons for a controller (`[display] buttonIcons`), key caps for the

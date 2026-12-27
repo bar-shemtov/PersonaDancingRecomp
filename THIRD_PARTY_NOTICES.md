@@ -34,6 +34,7 @@ How third-party code reaches you:
 | **Vulkan loader** (`libvulkan.1.dylib`, Homebrew `vulkan-loader` 1.4.363.0) | https://github.com/KhronosGroup/Vulkan-Loader | Homebrew bottle | Apache-2.0 | Copied unchanged next to the macOS binary (iOS loads the ICD directly). | none |
 | **Dear ImGui** (shadPS4 docking fork) | https://github.com/shadexternals/imgui | `7e1b65d26d52e9dd199d889c148c72184de647b4` ("1.93.0 WIP") | MIT, Copyright (c) 2014-2026 Omar Cornut (`LICENSE.txt`) | In-game settings menu; core + shadPS4's `imgui_impl_vulkan.cpp`. Built and linked. | `runtime/gpu/ps4gpu/menu.cpp`, `menu.h`, `menu_font.cpp`, `menu_gesture.h` use its API |
 | **Noto Sans Regular** font | shadPS4 `src/imgui/renderer/fonts/NotoSans-Regular.ttf` | as shadPS4 | SIL OFL 1.1, Copyright 2022 The Noto Project Authors | Embedded in the menu at build time | none |
+| **Barlow** fonts (Condensed Black, Semi Condensed SemiBold) | https://github.com/google/fonts (`ofl/barlowcondensed`, `ofl/barlowsemicondensed`) | `d50d12f162efc7bde4ce60f64b03949c56c9f317` | SIL OFL 1.1, Copyright 2017 The Barlow Project Authors (`runtime/gpu/ps4gpu/fonts/OFL.txt`) | Embedded in the menu at build time | none |
 | **sirit** (SPIR-V emitter) | https://github.com/shadps4-emu/sirit | `fc2b42d5e57ee2f638676c0c02f7fd71934b596a` | BSD-3-Clause style, Copyright (c) 2019 sirit (`LICENSE.txt`) | Built and linked (`libsirit.a`) | none |
 | **SPIRV-Headers** | https://github.com/KhronosGroup/SPIRV-Headers | `2acb319af38d43be3ea76bfabf3998e5281d8d12` | MIT-style Khronos license, Copyright (c) 2015-2024 The Khronos Group Inc. (`LICENSE`) | Headers for sirit | none |
 | **Vulkan-Headers** | https://github.com/KhronosGroup/Vulkan-Headers | `ee3b5caaa7e372715873c7b9c390ee1c3ca5db25` | Apache-2.0 OR MIT, Copyright 2015-2023 The Khronos Group Inc. (`LICENSE.md`) | Headers | none |
@@ -123,6 +124,7 @@ Component and revision are in the tables above.
 | shadPS4 | `shadPS4/LICENSE`, `shadPS4/LICENSES/` (GPL-2.0-or-later, MIT, BSD-3-Clause, BSL-1.0, CC0-1.0, OFL-1.1), `shadPS4/REUSE.toml` (copyright of FSR 1, stb, renderdoc, Noto) |
 | Mesa / KosmicKrisp | `mesa-kosmickrisp/externals/mesa/docs/license.rst`, `mesa-kosmickrisp/externals/mesa/licenses/`, `mesa-kosmickrisp/LICENSE.txt` |
 | Dear ImGui | `imgui/LICENSE.txt` |
+| Barlow | `runtime/gpu/ps4gpu/fonts/OFL.txt` (in this repository) |
 | sirit | `sirit/LICENSE.txt` |
 | SPIRV-Headers | `SPIRV-Headers/LICENSE` |
 | Vulkan-Headers | `Vulkan-Headers/LICENSE.md`, `Vulkan-Headers/LICENSES/` |

@@ -412,6 +412,8 @@ def assemble(translator_record: dict) -> dict:
                 (licenses / name).mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, licenses / name / Path(file).name)
     shutil.copytree(gpu.EXPORT / "LICENSES", licenses / "shadPS4")
+    (licenses / "Barlow").mkdir()
+    shutil.copy2(ROOT / "runtime/gpu/ps4gpu/fonts/OFL.txt", licenses / "Barlow/OFL.txt")
     (APP / "bin").mkdir()
     shutil.copy2(WORK / "build/launcher/persona-dancing-launcher", APP / "bin/persona-dancing-launcher")
     revision = subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=12"], cwd=ROOT,
