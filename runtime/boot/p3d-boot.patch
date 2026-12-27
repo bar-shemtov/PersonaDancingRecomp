@@ -14892,7 +14892,7 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..504b302
+index 0000000..5274f52
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
 @@ -0,0 +1,2356 @@
@@ -16831,8 +16831,8 @@ index 0000000..504b302
 +        rows[slot] = own_accessory(MEM_U32(at));
 +        int fits = rows[slot] && accessory_goes(outfit, rows[slot]);
 +        for (int s = FIRST; s < slot; s++) fits = fits && go_together(rows[slot], rows[s]);
++        if (fits || !rows[slot]) parts |= 4u << slot; // the menu shows the others in gray
 +        if (!fits) rows[slot] = 0, MEM_U32(at) = nothing(category_in(slot));
-+        parts |= 4u << slot;
 +    }
 +    answer(ctx, parts);
 +}

@@ -105,7 +105,7 @@ Persona 3 can also play the songs of Persona 4: Dancing All Night, with your own
 (CUSA12112, version 01.00). In the launcher, open **Folders & options…** on Persona 3's side and choose the folder under
 **Persona 4**, then build the game again. Its DLC folder is a choice of its own.
 
-The songs come with their dancers, outfits, partners and voices, the notes and FEVER of Persona 4, its logo at the start and
+The songs come with their dancers, outfits, accessories, partners and voices, the notes and FEVER of Persona 4, its logo at the start and
 the personas at the end. They are open from the start. Its story is not included. Scores, outfits and replays are saved in
 `persona4.bin` next to the game's save; copy both when you move a save.
 

@@ -34,7 +34,8 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md).
 | Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
 | Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read |
 | Faces | P4D has no round faces for the settings of a song. `p3d_face_badge.c` draws them at the start from the portraits on the user's disc, in the ink and white of P3D's. The sheet replaces `mainmenu/commonP3.spr6` as it is read: the game never loads that file itself. A file it does load must not be used, as both requests would get the faces |
-| Save | `persona4.bin` next to the game's own save: records, crowns, outfits and replays. The game's save has no room for them |
+| Accessories | Glasses, masks, headphones, contact lenses and wigs come after P3D's own items in its lists, with P4D's names, help texts and rules for what goes together. `p3d_accessory_places.c` turns P4D's files of where a dancer wears them into the lists P3D reads |
+| Save | `persona4.bin` next to the game's own save: records, crowns, outfits, accessories and replays. The game's save has no room for them |
 
 Differences between the two programs that have caused faults:
 
@@ -53,10 +54,13 @@ Differences between the two programs that have caused faults:
   "a click is not a button now" depend on this.
 - **Characters.** P3D's tables have no rows for dancers 1 to 32. Functions that index them get P4D's answer or a neutral one.
 
+- **Costume numbers.** P3D takes the costumes of everyone but its own dancers for P5D's (`0xd09a0`). Costume 27 is an add-on there,
+  and the model waited for that add-on for ever. `p3d_costume_addon` answers "none" for P4D's dancers.
+
 ## Known limits
 
-- The help text of an outfit is that of RANDOM.
-- Accessories of P4D (glasses, headphones) are not offered.
+- P4D has no hair to choose; that line stays gray.
+- Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
 - Song 30's add-on was not in the dump this was made with.
 
 ## Testing
