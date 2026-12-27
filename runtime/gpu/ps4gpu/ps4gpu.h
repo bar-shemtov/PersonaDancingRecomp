@@ -328,7 +328,7 @@ enum {
 /* Host action rows (iOS: folder pickers, save import, licenses): extra rows the host adds to a page, at the
  * end of it, under their section label. The menu shows a snapshot each frame and calls action(index) when one
  * is chosen; the host does the work (for example on its main thread) and reports in status. */
-#define PS4GPU_MENU_MAX_ACTIONS 8
+#define PS4GPU_MENU_MAX_ACTIONS 16
 typedef struct Ps4GpuMenuActions {
     int count;
     struct {

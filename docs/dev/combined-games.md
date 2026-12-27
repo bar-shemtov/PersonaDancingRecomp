@@ -4,6 +4,7 @@ Each game can use the other's disc: its songs, dancers, stages, movies, outfits 
 game with the features of both. This guide says how the current state works, how to change and
 test it, and what is still missing. The user's view is in
 [Songs of the other game](../user/settings-and-controls.md#songs-of-the-other-game).
+[Persona 4's songs](persona4.md) can be added to P3D as well.
 
 ## Why it works
 

@@ -21,6 +21,7 @@ static int g_at = TITLE, g_cursor, g_presses, g_load, g_starts;
 static P3dDevStart g_started;
 static uint32_t g_before;
 static int g_new_save, g_save, g_action = -1;
+void p3d_persona4_screen(const char *name) { (void)name; }
 
 int p3d_progress_request(int action) {
     if (g_save) g_action = action;

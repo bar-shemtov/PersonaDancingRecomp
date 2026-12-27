@@ -7149,10 +7149,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..c29da66
+index 0000000..f3697f8
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1086 @@
+@@ -0,0 +1,1123 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -7279,6 +7279,7 @@ index 0000000..c29da66
 +    s->save_folder[0] = '\0';
 +    s->other_game_folder[0] = '\0';
 +    s->other_dlc_folder[0] = '\0';
++    memset(s->persona4_folder, 0, sizeof(s->persona4_folder));
 +    s->scaling_filter = 0;
 +    s->sharpness = 8;
 +    s->anisotropy = 0;
@@ -7312,8 +7313,13 @@ index 0000000..c29da66
 +}
 +
 +// Sections, in file order.
-+enum { SEC_NONE, SEC_SYSTEM, SEC_DISPLAY, SEC_DLC, SEC_SAVES, SEC_OTHER_GAME, SEC_INPUT, SEC_INPUT_KEYBOARD, SEC_INPUT_PAD };
-+static const char *const kSectionNames[] = {"", "system", "display", "dlc", "saves", "otherGame", "input", "input.keyboard", "input.pad"};
++enum { SEC_NONE, SEC_SYSTEM, SEC_DISPLAY, SEC_DLC, SEC_SAVES, SEC_OTHER_GAME, SEC_PERSONA4, SEC_INPUT, SEC_INPUT_KEYBOARD, SEC_INPUT_PAD };
++static const struct { const char *key, *variable; } kPersona4Folders[PS4_PERSONA4_FOLDERS] = {
++    [PS4_PERSONA4_GAME] = {"folder", "PS4_PERSONA4_DIR"},
++    [PS4_PERSONA4_DLC] = {"dlcFolder", "PS4_PERSONA4_DLC_DIR"},
++    [PS4_PERSONA4_JAPANESE] = {"japaneseFolder", "PS4_PERSONA4_JAPANESE_DIR"},
++};
++static const char *const kSectionNames[] = {"", "system", "display", "dlc", "saves", "otherGame", "persona4", "input", "input.keyboard", "input.pad"};
 +
 +// The end of the line's content: a '#' outside a string starts a comment.
 +static const char *content_end(const char *p, const char *end) {
@@ -7501,7 +7507,7 @@ index 0000000..c29da66
 +int ps4_config_parse(const char *text, Ps4Settings *s, char *err, size_t err_size) {
 +    Ps4Settings out = *s;
 +    int section = SEC_NONE;
-+    unsigned seen = 0, seen_input = 0, seen_dlc = 0, seen_saves = 0, seen_other = 0, seen_other_dlc = 0, seen_sections = 0, seen_choice = 0;
++    unsigned seen = 0, seen_input = 0, seen_dlc = 0, seen_saves = 0, seen_other = 0, seen_other_dlc = 0, seen_persona4[PS4_PERSONA4_FOLDERS] = {0}, seen_sections = 0, seen_choice = 0;
 +    uint32_t seen_binding[PS4_INPUT_DEVICE_COUNT] = {0, 0};
 +    int line_no = 0;
 +    const char *p = text ? text : "";
@@ -7613,6 +7619,21 @@ index 0000000..c29da66
 +            if (parse_folder_key("otherGame", dlc ? "folder" : token, v, end,
 +                                 dlc ? out.other_dlc_folder : out.other_game_folder, sizeof(out.other_game_folder),
 +                                 dlc ? &seen_other_dlc : &seen_other, &why, detail, sizeof(detail)) != 0) {
++                set_error(err, err_size, line_no, why, detail[0] ? detail : NULL);
++                return -1;
++            }
++            p = next;
++            continue;
++        }
++        if (section == SEC_PERSONA4) {
++            const char *why = "";
++            char detail[96] = "";
++            int which = 0;
++            while (which < PS4_PERSONA4_FOLDERS && strcmp(token, kPersona4Folders[which].key)) which++;
++            const int known = which < PS4_PERSONA4_FOLDERS;
++            if (!known) which = 0;
++            if (parse_folder_key("persona4", known ? "folder" : token, v, end, out.persona4_folder[which],
++                                 sizeof(out.persona4_folder[which]), &seen_persona4[which], &why, detail, sizeof(detail)) != 0) {
 +                set_error(err, err_size, line_no, why, detail[0] ? detail : NULL);
 +                return -1;
 +            }
@@ -7807,7 +7828,19 @@ index 0000000..c29da66
 +           "# PS4_OTHER_ADDCONT_DIR overrides this for one run.\n"
 +           "dlcFolder = ");
 +    append_string(buf, buf_size, &used, s->other_dlc_folder);
-+    append(buf, buf_size, &used, "\n");
++    append(buf, buf_size, &used,
++           "\n"
++           "\n"
++           "[persona4]\n"
++           "# Your game folder of Persona 4: Dancing All Night (PS4); its songs, dancers and outfits are added at\n"
++           "# the next launch. dlcFolder: its DLC. japaneseFolder: a game folder of it with Japanese voices, if you\n"
++           "# have one. \"\" = none. PS4_PERSONA4_DIR, PS4_PERSONA4_DLC_DIR and PS4_PERSONA4_JAPANESE_DIR override\n"
++           "# these for one run.\n");
++    for (int i = 0; i < PS4_PERSONA4_FOLDERS; i++) {
++        append(buf, buf_size, &used, "%s = ", kPersona4Folders[i].key);
++        append_string(buf, buf_size, &used, s->persona4_folder[i]);
++        append(buf, buf_size, &used, "\n");
++    }
 +    static const char *const modes[] = {"auto", "keyboard", "device"};
 +    const Ps4InputSettings *in = &s->input;
 +    const int mode = in->controller_mode >= 0 && in->controller_mode <= 2 ? in->controller_mode : 0;
@@ -8187,6 +8220,10 @@ index 0000000..c29da66
 +    return other_folder(cfg, get, "PS4_OTHER_ADDCONT_DIR", cfg->effective.other_dlc_folder, buf, size);
 +}
 +
++int ps4_config_persona4_folder(const Ps4Config *cfg, Ps4GetenvFn get, Ps4Persona4Folder which, char *buf, size_t size) {
++    return other_folder(cfg, get, kPersona4Folders[which].variable, cfg->effective.persona4_folder[which], buf, size);
++}
++
 +static Ps4Config g_config;
 +static pthread_once_t g_config_once = PTHREAD_ONCE_INIT;
 +static pthread_mutex_t g_config_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -8241,10 +8278,10 @@ index 0000000..c29da66
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..6f85783
+index 0000000..1dc5a0c
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,239 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -8305,6 +8342,12 @@ index 0000000..6f85783
 +//             ps4_config_other_game_folder().
 +//   [otherGame] dlcFolder = "..." PS4_OTHER_ADDCONT_DIR=<folder> next launch
 +//             The other game's add-ons, laid out like [dlc] folder. "" = none.
++//   [persona4] folder = "..."    PS4_PERSONA4_DIR=<folder>        next launch
++//             The game folder of Persona 4: Dancing All Night; its songs are added too. "" = none.
++//   [persona4] dlcFolder = "..." PS4_PERSONA4_DLC_DIR=<folder>    next launch
++//   [persona4] japaneseFolder = "..." PS4_PERSONA4_JAPANESE_DIR=<folder> next launch
++//             A game folder of it with Japanese voices, for the game's setting of the voices. "" = English only.
++//             See ps4_config_persona4_folder().
 +//   [input]   controller = "auto" | "keyboard" | "device", controllerName = "...",
 +//             controllerCategory = "..."                         live (no environment override)
 +//   [input]   mouse = true                                       live (no environment override)
@@ -8326,6 +8369,9 @@ index 0000000..6f85783
 +extern "C" {
 +#endif
 +
++// The keys of [persona4].
++typedef enum { PS4_PERSONA4_GAME, PS4_PERSONA4_DLC, PS4_PERSONA4_JAPANESE, PS4_PERSONA4_FOLDERS } Ps4Persona4Folder;
++
 +typedef struct Ps4Settings {
 +    int is_ps4_pro;       // 0/1
 +    int show_fps_counter; // 0/1: the project's performance overlay
@@ -8340,6 +8386,7 @@ index 0000000..6f85783
 +    char save_folder[1024]; // [saves] folder as written in the file ("" = the default save root)
 +    char other_game_folder[1024]; // [otherGame] folder as written in the file ("" = none)
 +    char other_dlc_folder[1024]; // [otherGame] dlcFolder as written in the file ("" = none)
++    char persona4_folder[PS4_PERSONA4_FOLDERS][1024]; // [persona4] as written in the file ("" = none)
 +    // Graphics options (decision 0007), live, file only (no environment override):
 +    int scaling_filter;   // 0 = linear (default), 1 = FSR 1 (upscale; area-filter downscale)
 +    int sharpness;        // 0..10 (default 8): FSR 1 RCAS sharpening; 0 = none
@@ -8458,6 +8505,8 @@ index 0000000..6f85783
 +int ps4_config_other_game_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size);
 +// The same for the other game's add-ons: PS4_OTHER_ADDCONT_DIR, else [otherGame] dlcFolder.
 +int ps4_config_other_dlc_folder(const Ps4Config *cfg, Ps4GetenvFn get, char *buf, size_t size);
++// The same for Persona 4: Dancing All Night: its variable, else its key of [persona4].
++int ps4_config_persona4_folder(const Ps4Config *cfg, Ps4GetenvFn get, Ps4Persona4Folder which, char *buf, size_t size);
 +// Creates path and any missing parents (directories). 0 on success.
 +int ps4_config_make_dirs(const char *path);
 +
@@ -11842,10 +11891,10 @@ index c04ba6e..218581b 100644
  xmm_reg_t recomp_pclmulqdq(uint64_t a, uint64_t b);
 diff --git a/pkg/runtime/games/p3d/p3d_config_menu.c b/pkg/runtime/games/p3d/p3d_config_menu.c
 new file mode 100644
-index 0000000..38f9a90
+index 0000000..4cce242
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_config_menu.c
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,355 @@
 +// P3D config menu integration: the port's own tab of rows in the game's CONFIG screen
 +// (docs/decisions/0011-game-integration-layer.md).
 +//
@@ -11865,6 +11914,7 @@ index 0000000..38f9a90
 +
 +#include "ps4_config.h"
 +#include "ps4_game.h"
++#include "p3d_persona4.h"
 +#include "p3d_records.h"
 +#include "recomp_runtime.h"
 +#if PS4_GPU_BACKEND_SHADPS4
@@ -12163,7 +12213,8 @@ index 0000000..38f9a90
 +void p3d_flag_get(GuestContext *ctx) {
 +    int i = port_var(ctx, (uint32_t)ctx->rdi);
 +    if (i < 0) {
-+        const int value = p3d_records_flag(ctx, (uint32_t)ctx->rdi, 0);
++        int value = p3d_persona4_save_flag((uint32_t)ctx->rdi, 0);
++        if (value < 0) value = p3d_records_flag(ctx, (uint32_t)ctx->rdi, 0);
 +        if (value < 0) {
 +            orig_p3d_flag_get(ctx);
 +            return;
@@ -12178,7 +12229,7 @@ index 0000000..38f9a90
 +static void flag_store(GuestContext *ctx, int value, void (*orig)(GuestContext *)) {
 +    int i = port_var(ctx, (uint32_t)ctx->rdi);
 +    if (i < 0) {
-+        if (value && p3d_records_flag(ctx, (uint32_t)ctx->rdi, 1) >= 0) p3d_guest_return(ctx);
++        if (value && (p3d_persona4_save_flag((uint32_t)ctx->rdi, 1) >= 0 || p3d_records_flag(ctx, (uint32_t)ctx->rdi, 1) >= 0)) p3d_guest_return(ctx);
 +        else orig(ctx);
 +        return;
 +    }
@@ -12239,7 +12290,7 @@ index 0000000..c3443b9
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..e044ef9
+index 0000000..7b9e3e1
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
 @@ -0,0 +1,385 @@
@@ -12519,8 +12570,8 @@ index 0000000..e044ef9
 +    } else if (!strcmp(text, "sleep")) {
 +        if (ms >= strtoull(argument, NULL, 10)) finish(NULL);
 +    } else if (!strcmp(text, "mash")) {
-+        g_mash = !strcmp(argument, "on");
-+        finish(g_mash || !strcmp(argument, "off") ? NULL : "on or off?");
++        g_mash = !strcmp(argument, "on") ? 2 : !strcmp(argument, "slow") ? 5 : 0;
++        finish(g_mash || !strcmp(argument, "off") ? NULL : "on, slow or off?");
 +    } else if (!strcmp(text, "tap")) { // again and again, to read through a conversation
 +        const unsigned long long limit = screen_argument(argument, 1000);
 +        if (ms > limit) {
@@ -12605,7 +12656,7 @@ index 0000000..e044ef9
 +        if (start) g_skip_menu = list;
 +        if (shown(argument, now)) finish(NULL);
 +        else if (ms > PLAY_TIMEOUT_MS) log_state(now), finish("timed out");
-+        else if (++g_run.steady >= STEADY_UPDATES) {
++        else if (++g_run.steady >= 3 * STEADY_UPDATES) { // the list is not known at once; a press then opens a song
 +            const uint32_t bits = route_step(config ? 4 : 0, now);
 +            if (bits) press(bits, 3), g_run.steady = 0;
 +        }
@@ -12623,8 +12674,8 @@ index 0000000..e044ef9
 +    if (++update % 4 == 0) read_commands();
 +    if (g_run.updates > 0) g_run.updates--, bits = g_run.hold;
 +    else if (g_queued) run_command(now);
-+    // Down, Cross, Left, Circle, Up, Triangle: pressed for 2 of 4 updates.
-+    if (g_mash && shown("note input", now) && update % 4 < 2) bits |= 0x08 | 0x80 | 0x02 | 0x10 | 0x04 | 0x40;
++    // Down, Cross, Left, Circle, Up, Triangle: pressed for 2 of 4 updates, or "slow" 5 of 10, which hits better.
++    if (g_mash && shown("note input", now) && update % (2 * g_mash) < (unsigned)g_mash) bits |= 0x08 | 0x80 | 0x02 | 0x10 | 0x04 | 0x40;
 +    pthread_mutex_unlock(&g_lock);
 +    return bits;
 +}
@@ -12677,10 +12728,10 @@ index 0000000..883d6e9
 +int p3d_dev_song_hidden(uint32_t song);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_start.c b/pkg/runtime/games/p3d/p3d_dev_start.c
 new file mode 100644
-index 0000000..8e44762
+index 0000000..23df45f
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_start.c
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,195 @@
 +// Direct start of a song for the development control (p3d_dev_control.h, `play`).
 +//
 +// The music select task starts a song like this: it fills a parameter block, creates the dance
@@ -12817,6 +12868,12 @@ index 0000000..8e44762
 +
 +// Replaces 0x1aabb0 (music select update, every frame; rdi = its task).
 +void p3d_music_select_update(GuestContext *ctx) {
++    if (p3d_persona4_ready()) {
++        const uint64_t self = ctx->rdi, stack = ctx->rsp;
++        ctx->rsp = (stack - 8) & ~15ULL;
++        p3d_persona4_clear_places(ctx, call(ctx, addresses()->task_work, self, 0));
++        ctx->rsp = stack, ctx->rdi = self;
++    }
 +    static P3dDevStart start;
 +    static int waiting; // for the wipe before a song
 +    if (!waiting && !p3d_dev_start_wanted()) {
@@ -13732,12 +13789,192 @@ index 0000000..ac271c4
 +// Called by p3d_hook_main_menu_confirm (0x153d9f, al = Cross pressed, r12 = the main menu object): on
 +// QUIT, takes the press from the game and opens the quit choice.
 +void p3d_main_menu_confirm(GuestContext *ctx);
+diff --git a/pkg/runtime/games/p3d/p3d_movie_badge.c b/pkg/runtime/games/p3d/p3d_movie_badge.c
+new file mode 100644
+index 0000000..36e4236
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_movie_badge.c
+@@ -0,0 +1,157 @@
++// Round pictures for Persona 4's songs with a movie (p3d_movie_badge.h).
++//
++// The song list has a round picture for such a song, on a pale disc. Persona 4's are a television without a ground, small and
++// not in the middle. This one is made from it when the game loads the file: larger, on Persona 4's yellow, with the two
++// rings of the other titles' pictures.
++#include "p3d_movie_badge.h"
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++enum { SIDE = 512, TGA_HEAD = 18, PALETTE = 1024, DDS_HEAD = 128, BLOCK = 16 };
++#define RING 246.0f    // the outer edge of the dark ring, of the white one and of the ground
++#define WHITE 226.0f
++#define GROUND 212.0f
++#define FARTHEST 222.0f // of the drawing's corners from the middle
++
++typedef struct { float r, g, b, a; } Color;
++
++static Color mix(Color under, Color over, float a) {
++    under.r += (over.r - under.r) * a, under.g += (over.g - under.g) * a, under.b += (over.b - under.b) * a;
++    under.a += (1 - under.a) * a;
++    return under;
++}
++
++static Color point(const uint8_t *file, int x, int y) {
++    if (x < 0 || y < 0 || x >= SIDE || y >= SIDE) return (Color){0};
++    if (!(file[17] & 0x20)) y = SIDE - 1 - y; // the first row is the lowest
++    const uint8_t *c = file + TGA_HEAD + file[0] + 4 * file[TGA_HEAD + file[0] + PALETTE + (size_t)y * SIDE + (size_t)x];
++    return (Color){c[2], c[1], c[0], c[3] / 255.0f};
++}
++
++// Between the four points around (x, y); a clear one has no part in the color.
++static Color sample(const uint8_t *file, float x, float y) {
++    const int left = (int)floorf(x), top = (int)floorf(y);
++    const float right = x - (float)left, low = y - (float)top;
++    Color sum = {0};
++    for (int i = 0; i < 4; i++) {
++        const Color c = point(file, left + (i & 1), top + (i >> 1));
++        const float part = (i & 1 ? right : 1 - right) * (i >> 1 ? low : 1 - low) * c.a;
++        sum.r += c.r * part, sum.g += c.g * part, sum.b += c.b * part, sum.a += part;
++    }
++    if (sum.a > 0) sum.r /= sum.a, sum.g /= sum.a, sum.b /= sum.a;
++    return sum;
++}
++
++static float inside(float distance, float radius) { // of a disc, with a soft edge
++    const float a = radius - distance + 0.5f;
++    return a < 0 ? 0 : a > 1 ? 1 : a;
++}
++
++static uint32_t to565(const float *c) {
++    return (uint32_t)(c[0] * 31 / 255 + 0.5f) << 11 | (uint32_t)(c[1] * 63 / 255 + 0.5f) << 5 | (uint32_t)(c[2] * 31 / 255 + 0.5f);
++}
++static void from565(uint32_t v, float *c) {
++    c[0] = (float)(v >> 11) * 255 / 31, c[1] = (float)(v >> 5 & 63) * 255 / 63, c[2] = (float)(v & 31) * 255 / 31;
++}
++
++// 4 x 4 points as BC3: the opacity between two of its values, the color between its two most different ones.
++static void block(const Color *in, uint8_t *out) {
++    float low = 1, high = 0;
++    for (int i = 0; i < 16; i++) low = fminf(low, in[i].a), high = fmaxf(high, in[i].a);
++    out[0] = (uint8_t)(high * 255 + 0.5f), out[1] = (uint8_t)(low * 255 + 0.5f);
++    uint64_t steps = 0;
++    for (int i = 0; i < 16 && out[0] > out[1]; i++) {
++        const int step = (int)((high - in[i].a) / (high - low) * 7 + 0.5f); // 0 = high .. 7 = low
++        steps |= (uint64_t)(step == 0 ? 0 : step == 7 ? 1 : step + 1) << 3 * i;
++    }
++    for (int i = 0; i < 6; i++) out[2 + i] = (uint8_t)(steps >> 8 * i);
++
++    int first = 0, second = 0;
++    float farthest = -1;
++    for (int i = 0; i < 16; i++)
++        for (int j = i; j < 16; j++) {
++            const float r = in[i].r - in[j].r, g = in[i].g - in[j].g, b = in[i].b - in[j].b, d = r * r + g * g + b * b;
++            if (in[i].a > 0 && in[j].a > 0 && d > farthest) farthest = d, first = i, second = j;
++        }
++    uint32_t a = to565(&in[first].r), b = to565(&in[second].r);
++    if (a < b) { const uint32_t t = a; a = b, b = t; }
++    float colors[4][3];
++    from565(a, colors[0]), from565(b, colors[1]);
++    for (int k = 0; k < 3; k++) {
++        colors[2][k] = (2 * colors[0][k] + colors[1][k]) / 3;
++        colors[3][k] = (colors[0][k] + 2 * colors[1][k]) / 3;
++    }
++    uint32_t chosen = 0;
++    for (int i = 0; i < 16; i++) {
++        float best = 1e9f;
++        uint32_t which = 0;
++        for (uint32_t k = 0; k < 4; k++) {
++            const float r = in[i].r - colors[k][0], g = in[i].g - colors[k][1], c = in[i].b - colors[k][2];
++            const float d = r * r + g * g + c * c;
++            if (d < best) best = d, which = k;
++        }
++        chosen |= which << 2 * i;
++    }
++    out[8] = (uint8_t)a, out[9] = (uint8_t)(a >> 8), out[10] = (uint8_t)b, out[11] = (uint8_t)(b >> 8);
++    for (int i = 0; i < 4; i++) out[12 + i] = (uint8_t)(chosen >> 8 * i);
++}
++
++static void put32(uint8_t *to, uint32_t value) {
++    for (int i = 0; i < 4; i++) to[i] = (uint8_t)(value >> 8 * i);
++}
++
++int p3d_movie_badge(uint8_t *file, size_t size) {
++    // A palette of 256 colors with opacity, one byte for each point.
++    if (size < TGA_HEAD + PALETTE + SIDE * SIDE || file[1] != 1 || file[2] != 1 || file[3] || file[4] || file[5] ||
++        file[6] != 1 || file[7] != 32 || file[12] || file[13] != SIDE >> 8 || file[14] || file[15] != SIDE >> 8 || file[16] != 8 ||
++        size < (size_t)TGA_HEAD + file[0] + PALETTE + SIDE * SIDE)
++        return 0;
++    int left = SIDE, right = -1, top = SIDE, bottom = -1;
++    for (int y = 0; y < SIDE; y++)
++        for (int x = 0; x < SIDE; x++) {
++            if (point(file, x, y).a < 0.9f) continue; // its glow does not count
++            if (x < left) left = x;
++            if (x > right) right = x;
++            if (y < top) top = y;
++            if (y > bottom) bottom = y;
++        }
++    if (right <= left || bottom <= top) return 0;
++    const float middle = SIDE / 2.0f, across = (float)(left + right) / 2, down = (float)(top + bottom) / 2;
++    const float scale = 2 * FARTHEST / hypotf((float)(right - left), (float)(bottom - top));
++
++    const size_t bytes = SIDE * SIDE;
++    Color *points = malloc(sizeof(Color) * SIDE * 4);
++    uint8_t *made = malloc(bytes);
++    if (!points || !made) { free(points), free(made); return 0; }
++    static const Color kDark = {48, 48, 48, 1}, kWhite = {255, 255, 255, 1}, kInner = {255, 236, 60, 1}, kOuter = {250, 190, 0, 1};
++    for (int row = 0; row < SIDE; row += 4) {
++        for (int i = 0; i < SIDE * 4; i++) {
++            const float x = (float)(i % SIDE) + 0.5f - middle, y = (float)(row + i / SIDE) + 0.5f - middle, d = hypotf(x, y);
++            Color c = {kDark.r, kDark.g, kDark.b, inside(d, RING)};
++            c = mix(c, kWhite, inside(d, WHITE));
++            c = mix(c, mix(kInner, kOuter, d < GROUND ? d / GROUND : 1), inside(d, GROUND));
++            if (d < GROUND) {
++                const Color over = sample(file, x / scale + across, y / scale + down);
++                c = mix(c, over, over.a);
++            }
++            points[i] = c;
++        }
++        for (int column = 0; column < SIDE; column += 4) {
++            Color in[16];
++            for (int i = 0; i < 16; i++) in[i] = points[i / 4 * SIDE + column + i % 4];
++            block(in, made + (size_t)row / 4 * (SIDE / 4) * BLOCK + (size_t)column / 4 * BLOCK);
++        }
++    }
++    memset(file, 0, DDS_HEAD);
++    memcpy(file, "DDS ", 4);
++    put32(file + 4, 124), put32(file + 8, 0x81007); // the size of the head; what it has: size, format, bytes of all
++    put32(file + 12, SIDE), put32(file + 16, SIDE), put32(file + 20, (uint32_t)bytes);
++    put32(file + 76, 32), put32(file + 80, 4);
++    memcpy(file + 84, "DXT5", 4);
++    put32(file + 108, 0x1000);
++    memcpy(file + DDS_HEAD, made, bytes);
++    free(points), free(made);
++    return 1;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_movie_badge.h b/pkg/runtime/games/p3d/p3d_movie_badge.h
+new file mode 100644
+index 0000000..e435cf5
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_movie_badge.h
+@@ -0,0 +1,11 @@
++// Round pictures for Persona 4's songs with a movie, like those of Persona 3's and 5's.
++#ifndef P3D_MOVIE_BADGE_H
++#define P3D_MOVIE_BADGE_H
++#include <stddef.h>
++#include <stdint.h>
++
++// file = a 512 x 512 .tga with a palette and a drawing somewhere in it, `size` bytes. Becomes a .dds of a badge with the
++// drawing in its middle, in the same place. Returns 0 and leaves the file alone when it is something else.
++int p3d_movie_badge(uint8_t *file, size_t size);
++
++#endif
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..785a067
+index 0000000..1ea07c5
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,475 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -14026,7 +14263,7 @@ index 0000000..785a067
 +        p3d_guest_return(ctx);
 +        return;
 +    }
-+    if (p3d_progress_song_open(ctx, song)) {
++    if (p3d_persona4_song_listed(song) || p3d_progress_song_open(ctx, song)) {
 +        ctx->rax = 1;
 +        p3d_guest_return(ctx);
 +        return;
@@ -14191,6 +14428,7 @@ index 0000000..785a067
 +
 +// 0xc2830 (edi = character, esi = song) -> eax: the costume.
 +void p3d_saved_costume(GuestContext *ctx) {
++    if (p3d_persona4_saved_costume(ctx)) return;
 +    if (outfit_without_files((uint32_t)ctx->rdi)) {
 +        const uint64_t rsp = ctx->rsp;
 +        ctx->rsp = (rsp - 8) & ~15ULL;
@@ -14204,6 +14442,7 @@ index 0000000..785a067
 +
 +// 0xc3330 (the same) -> eax: the hair.
 +void p3d_saved_hair(GuestContext *ctx) {
++    if (p3d_persona4_saved_hair(ctx)) return;
 +    if (outfit_without_files((uint32_t)ctx->rdi)) {
 +        ctx->rax = HAIR_DEFAULT;
 +        p3d_guest_return(ctx);
@@ -14254,10 +14493,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..a8f6671
+index 0000000..8ae6764
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,1283 @@
+@@ -0,0 +1,1959 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14269,8 +14508,10 @@ index 0000000..a8f6671
 +//   group 0: the game numbers all songs through, so that would shift the others.
 +// - The per-song tables (stage, events, screen effects) of title 0 are read from P4D's archives.
 +// - P4D names its players' files a little differently; the paths are changed when a file is opened.
++#include "p3d_movie_badge.h"
 +#include "p3d_persona4.h"
 +
++#include <dirent.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -14279,10 +14520,19 @@ index 0000000..a8f6671
 +#include <sys/stat.h>
 +
 +#include "p3d_config_menu.h"
++#include "ps4_config.h"
++#include "ps4_savedata.h"
 +#include "ps4_sfo.h"
 +#include "ps4_vfs.h"
 +#include "recomp_runtime.h"
 +
++void ps4_hook_p3d_gameplay_input(GuestContext *ctx); // ps4_p3d_menu_mouse.c
++void ps4_hook_p3d_scratch_option(GuestContext *ctx);
++void ps4_hook_p3d_replay_input(GuestContext *ctx);
++void p3d_hook_note_clock(GuestContext *ctx); // ps4_frame_time.c
++
++static void prepare_save(GuestContext *ctx);
++static void add_items(GuestContext *ctx);
 +void orig_p3d_stage_index(GuestContext *ctx);
 +void orig_p3d_stage_song(GuestContext *ctx);
 +void orig_p3d_stage_format(GuestContext *ctx);
@@ -14298,6 +14548,36 @@ index 0000000..a8f6671
 +void orig_p3d_play_record(GuestContext *ctx);
 +void orig_p3d_equip_table(GuestContext *ctx);
 +void orig_p3d_cast_place(GuestContext *ctx);
++void orig_p3d_save_costume(GuestContext *ctx);
++void orig_p3d_saved_accessory(GuestContext *ctx);
++void orig_p3d_saved_lenses(GuestContext *ctx);
++void orig_p3d_saved_wig(GuestContext *ctx);
++void orig_p3d_save_accessories(GuestContext *ctx);
++void orig_p3d_save_hair(GuestContext *ctx);
++void orig_p3d_save_lenses(GuestContext *ctx);
++void orig_p3d_save_wig(GuestContext *ctx);
++void orig_p3d_new_kind(GuestContext *ctx);
++void orig_p3d_default_costume(GuestContext *ctx);
++void orig_p3d_item_fits(GuestContext *ctx);
++void orig_p3d_item_owned(GuestContext *ctx);
++void orig_p3d_item_new_flag(GuestContext *ctx);
++void orig_p3d_item_name(GuestContext *ctx);
++void orig_p3d_costume_hair(GuestContext *ctx);
++void orig_p3d_item_number(GuestContext *ctx);
++void orig_p3d_outfit_parts(GuestContext *ctx);
++void orig_p3d_item_goes(GuestContext *ctx);
++void orig_p3d_item_picture(GuestContext *ctx);
++void orig_p3d_song_partner_at(GuestContext *ctx);
++void orig_p3d_item_banned(GuestContext *ctx);
++void orig_p3d_ban_item(GuestContext *ctx);
++void orig_p3d_place_character(GuestContext *ctx);
++void orig_p3d_replay_place(GuestContext *ctx);
++void orig_p3d_replay_size(GuestContext *ctx);
++void orig_p3d_replay_store(GuestContext *ctx);
++void orig_p3d_song_crowned(GuestContext *ctx);
++void orig_p3d_song_crown(GuestContext *ctx);
++void orig_p3d_song_total(GuestContext *ctx);
++void orig_p3d_song_marks(GuestContext *ctx);
 +void orig_p3d_index_song(GuestContext *ctx);
 +void orig_p3d_song_record(GuestContext *ctx);
 +void orig_p3d_song_exists(GuestContext *ctx);
@@ -14322,6 +14602,7 @@ index 0000000..a8f6671
 +
 +#define MOUNT_POINT "/persona4"
 +#define JAPANESE_MOUNT_POINT "/persona4jp" // optional: a copy with the Japanese voices
++#define DLC_MOUNT_POINT "/persona4_addons"
 +#define JAPANESE_VOICES 0x19fe             // the game's setting of that name
 +#define SONGS 42u
 +#define DANCERS 32u
@@ -14333,13 +14614,15 @@ index 0000000..a8f6671
 +static int g_ready;
 +uint64_t recomp_persona4_base; // set by the generated code; 0 in a build without Persona 4
 +static uint64_t g_entry[TABLES][SONGS + 1]; // guest address of {u64, u64, u64 data, u32 size}, 0 when there is none
++static uint8_t g_movie_picture[SONGS + 1];
 +static uint64_t g_songs; // SONGS + 1 records of SONG_SIZE
 +static uint64_t g_partner_types, g_voice_casters;
 +static uint64_t g_cheers, g_voices2, g_voices3, g_events, g_music; // players of its voices, other sounds and music
 +static uint64_t g_own_binder;
++static uint64_t g_last_voices; // the player of the last voice
 +static uint64_t g_binders[2]; // English and Japanese voices
 +static int g_japanese, g_japanese_there;
-+static uint16_t g_outfit[DANCERS + 1]; // the costume each dancer starts with
++static uint16_t g_outfit[DANCERS + 1]; // the outfit each dancer starts with
 +static uint32_t g_song;   // the last one started
 +static int g_dancing;     // a Persona 4 song was started last
 +
@@ -14350,6 +14633,10 @@ index 0000000..a8f6671
 +
 +int p3d_persona4_ready(void) { return g_ready; }
 +int p3d_persona4_song(uint32_t song) { return g_ready && song >= 1 && song <= SONGS; }
++
++// P4D has two numbers for a song. Its place in the table is that of its motions, notes and events, and the one used here;
++// its music and its title have the other. They differ from 32 on.
++static uint32_t music_of(uint32_t song) { return song < 32 ? song : song == 32 ? 42 : song - 1; }
 +
 +// ---- reading P4D's archives (CRI CPK) ----
 +
@@ -14504,6 +14791,7 @@ index 0000000..a8f6671
 +        if (sscanf(name, format, &song) == 1 && song >= 1 && song <= SONGS) {
 +            MEM_U64(entry) = 0, MEM_U64(entry + 8) = 0, MEM_U64(entry + 16) = data, MEM_U64(entry + 24) = size;
 +            g_entry[table][song] = entry;
++            if (table == STAGE_FORMAT && size >= 0x14) MEM_U32(data + 0x10) = song; // it had the number of the music
 +            entry += 0x20;
 +        } else if (!strcmp(name, "partner_type_table.bin")) {
 +            g_partner_types = data;
@@ -14526,19 +14814,40 @@ index 0000000..a8f6671
 +    }
 +}
 +
++// The songs with notes in an archive can be played. The disc knows more: it only has the names of the add-ons'.
++static uint8_t g_has_notes[SONGS + 1];
++static void find_notes(const Bytes *toc) {
++    for (uint32_t i = 0; i < be32(toc->data + 28); i++) {
++        const char *name = "";
++        unsigned song;
++        if (utf_cell(toc, i, "FileName", NULL, &name) && sscanf(name, "mns%3u_0.bin", &song) == 1 && song >= 1 && song <= SONGS)
++            g_has_notes[song] = 1;
++    }
++}
++
 +static Bytes g_shaders; // GFDPS4PRESET.GSC, until they are registered
++
++// The list of files of an archive and where their offsets count from. Nothing without one.
++static Bytes archive_list(FILE *f, uint64_t *base) {
++    Bytes head = utf_table(f, 0), toc = {0};
++    uint64_t at = 0, content = 0;
++    if (head.data && utf_cell(&head, 0, "TocOffset", &at, NULL)) toc = utf_table(f, at);
++    if (toc.data) {
++        utf_cell(&head, 0, "ContentOffset", &content, NULL);
++        *base = content && content < at ? content : at;
++        if (*base > 0x800) *base = 0x800;
++    }
++    free(head.data);
++    return toc;
++}
 +
 +static int load_tables(GuestContext *ctx, const char *path) {
 +    FILE *f = fopen(path, "rb");
 +    if (!f) return 0;
-+    Bytes head = utf_table(f, 0), toc = {0};
-+    uint64_t at = 0, content = 0;
++    uint64_t base = 0;
++    Bytes toc = archive_list(f, &base);
 +    int ok = 0;
-+    if (head.data && utf_cell(&head, 0, "TocOffset", &at, NULL)) toc = utf_table(f, at);
 +    if (toc.data) {
-+        utf_cell(&head, 0, "ContentOffset", &content, NULL);
-+        uint64_t base = content && content < at ? content : at;
-+        if (base > 0x800) base = 0x800;
 +        ok = 1;
 +        for (int t = 0; t < TABLES && ok; t++) {
 +            char name[64];
@@ -14548,9 +14857,9 @@ index 0000000..a8f6671
 +            if (!ok) fprintf(stderr, "[persona4] %s is missing or damaged\n", name);
 +            free(arc.data);
 +        }
++        if (ok) find_notes(&toc);
 +        if (ok) g_shaders = archive_file(f, &toc, base, "GFDPS4PRESET.GSC");
 +    }
-+    free(head.data);
 +    free(toc.data);
 +    fclose(f);
 +    return ok;
@@ -14588,6 +14897,7 @@ index 0000000..a8f6671
 +        const uint64_t to = at + n * SONG_SIZE;
 +        const uint32_t dancer = le32(from + 0x14);
 +        const int dances = dancer >= 1 && dancer <= DANCERS;
++        g_movie_picture[n] = (uint8_t)(dancer >> 8); // a song without a dancer has the number of its picture there
 +        MEM_U64(to) = name;
 +        MEM_U32(to + 0x08) = dances ? 0x5a : 0x42;
 +        MEM_U32(to + 0x0c) = le32(from + 0x04);
@@ -14605,24 +14915,66 @@ index 0000000..a8f6671
 +    return 1;
 +}
 +
-+// Its outfits are 24 bytes: u16 kind, costume number, flags (2: worn from the start), unused, u32 dancers (bit = id).
++// Its outfits are 24 bytes: u16 kind, costume number, flags (1: unused, 2: worn from the start, 4: of an add-on), unused,
++// u32 dancers (bit = id), add-on, price. Their names are a list of pointers in the same order.
 +#define EBOOT_OUTFITS 0x530940u // in eboot.bin 01.00
++#define EBOOT_OUTFIT_NAMES 0x5125e0u
++#define EBOOT_TEXT_BIAS (0x5e60u - 0x4000u) // of a string's address to its place, as eboot_table adds the rest
 +#define OUTFITS 211u
 +#define OUTFIT_SIZE 24u
++#define OUTFIT_NAME 0x20u
++
++static const char *environment(const char *name) { return getenv(name); }
++
++// A folder of [persona4], or NULL. The settings are read once: a change is for the next launch.
++static const char *chosen_folder(Ps4Persona4Folder which) {
++    static char folders[PS4_PERSONA4_FOLDERS][1024];
++    static int8_t known[PS4_PERSONA4_FOLDERS];
++    if (!known[which]) {
++        const int set = ps4_config_persona4_folder(ps4_config_get(), environment, which, folders[which], sizeof folders[which]);
++        if (set < 0) fprintf(stderr, "[persona4] a folder of the settings cannot be used as a path; ignored\n");
++        known[which] = set > 0 ? 1 : -1;
++    }
++    return known[which] > 0 ? folders[which] : NULL;
++}
++
++typedef struct { uint16_t costume; uint8_t offered; uint32_t dancers; char name[OUTFIT_NAME]; } Outfit;
++static Outfit g_outfits[OUTFITS];
++
++// The add-on of an outfit is there: a folder of Persona 4's add-ons, "...ADDCONTDLCF" with its number in the shop.
++static int has_addon(uint32_t pack) {
++    const char *folder = chosen_folder(PS4_PERSONA4_DLC);
++    if (!folder) return 0;
++    char id[32];
++    snprintf(id, sizeof id, "ADDCONTDLCF%05X", pack <= 3 ? pack - 1 : pack >= 18 ? pack + 1 : pack);
++    DIR *d = opendir(folder);
++    if (!d) return 0;
++    int found = 0;
++    for (struct dirent *e; !found && (e = readdir(d));) found = strstr(e->d_name, id) != NULL;
++    closedir(d);
++    return found;
++}
 +
 +static int load_outfits(const char *path) {
 +    FILE *f = fopen(path, "rb");
 +    if (!f) return 0;
-+    const Bytes t = eboot_table(f, EBOOT_OUTFITS, OUTFITS * OUTFIT_SIZE);
-+    fclose(f);
-+    if (!t.data) return 0;
++    const Bytes t = eboot_table(f, EBOOT_OUTFITS, OUTFITS * OUTFIT_SIZE), names = eboot_table(f, EBOOT_OUTFIT_NAMES, OUTFITS * 8);
++    if (!t.data) { fclose(f); return 0; }
 +    for (uint32_t i = 1; i < OUTFITS; i++) {
 +        const uint8_t *r = t.data + i * OUTFIT_SIZE;
-+        const uint32_t costume = le32(r) >> 16, flags = le32(r + 4) & 0xffff, dancers = le32(r + 8);
++        Outfit *o = &g_outfits[i];
++        const uint32_t flags = le32(r + 4) & 0xffff;
++        o->costume = (uint16_t)(le32(r) >> 16), o->dancers = le32(r + 8);
++        o->offered = !(flags & 1) && (!(flags & 4) || flags & 2 || has_addon(le32(r + 12)));
++        const Bytes name = names.data ? eboot_table(f, le32(names.data + 8 * i) - EBOOT_TEXT_BIAS, OUTFIT_NAME - 1) : (Bytes){0};
++        snprintf(o->name, sizeof o->name, "%s", name.data ? (const char *)name.data : "Outfit");
++        free(name.data);
 +        for (uint32_t id = 1; id < 32; id++)
-+            if (dancers >> id & 1 && (!g_outfit[id] || flags & 2)) g_outfit[id] = (uint16_t)costume;
++            if (o->dancers >> id & 1 && (!g_outfit[id] || flags & 2)) g_outfit[id] = (uint16_t)i;
 +    }
++    fclose(f);
 +    free(t.data);
++    free(names.data);
 +    return g_outfit[1] != 0;
 +}
 +
@@ -14652,6 +15004,7 @@ index 0000000..a8f6671
 +#define FILE_BINDER 0x8009a8u // the game's own binder
 +#define CHEERS 0x55ef         // the last line of the archive
 +
++#define BADGE_MARK "badge:"
 +#define OWN_MARK "p4:"
 +
 +// Its other sounds (sound/bgm/p4d_bgm), numbered from 70000 as Persona 4 does for its player "EVENT".
@@ -14682,6 +15035,7 @@ index 0000000..a8f6671
 +    const uint32_t data = bind(ctx, MOUNT_POINT "/data/data.cpk");
 +    MEM_U64(FILE_BINDER) = shared;
 +    if (media && data) *binder = MEM_U64(at);
++    else fail("too many archives", media);
 +    return g_own_binder = *binder;
 +}
 +
@@ -14762,6 +15116,7 @@ index 0000000..a8f6671
 +    const int japanese = g_japanese_there && call(ctx, 0x1fa1d0, JAPANESE_VOICES, 0, 0, 0) & 0xff;
 +    if (japanese == g_japanese) return;
 +    uint64_t *const all[] = {&g_events, &g_cheers, &g_voices2, &g_voices3};
++    g_last_voices = 0;
 +    for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) {
 +        if (*all[i]) call(ctx, 0x1f4c20, *all[i], 0, 0, 0);
 +        *all[i] = 0;
@@ -14781,16 +15136,34 @@ index 0000000..a8f6671
 +// Replaces 0x1f58f0 (finds a player by its name rdi). In Persona 4's songs and their results "EVENT" is Persona 4's: it
 +// plays the events' sounds, and the summoning at the end lasts as long as it plays. So are the voices, "DCOMMON".
 +void p3d_find_player(GuestContext *ctx) {
++    enum { RESULTS = 0x71bc0, RESULTS_END = 0x76000 };
 +    static const struct { const char *name; uint64_t *player; } kOwn[] = {
 +        {"EVENT", &g_events}, {"DCOMMON", &g_cheers}, {"DCOMMON2", &g_voices2}, {"DCOMMON3", &g_voices3}};
 +    const uint64_t name = ctx->rdi;
 +    for (unsigned i = 0; g_dancing && i < sizeof kOwn / sizeof kOwn[0]; i++) {
 +        if (strcmp((const char *)ctx->mem_base + name, kOwn[i].name) || !loaded(ctx, *kOwn[i].player)) continue;
-+        answer(ctx, *kOwn[i].player);
++        // The results wait for the end of one voice before the next: they get the player that has it.
++        const uint64_t from = MEM_U64(ctx->rsp);
++        const int waits = kOwn[i].player == &g_cheers && g_last_voices && from >= RESULTS && from < RESULTS_END;
++        answer(ctx, waits ? g_last_voices : *kOwn[i].player);
 +        return;
 +    }
 +    ctx->rdi = name;
 +    orig_p3d_find_player(ctx);
++}
++
++// Before 0x1f51b0 `push rbp`: player rdi starts the sound esi. Persona 3's results look for "DCOMMON" alone, but the
++// add-ons' dancers have their voices in the later archives.
++void p3d_hook_play_sound(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->rsi;
++    if (!g_dancing || !ctx->rdi || (ctx->rdi != g_cheers && ctx->rdi != g_voices2 && ctx->rdi != g_voices3)) return;
++    const uint64_t player = id >= 24000 ? g_voices3 : id >= 22000 ? g_voices2 : g_cheers;
++    if (player) g_last_voices = ctx->rdi = player;
++}
++
++// Before 0x59b20 `push rbp`: the names of the files with the music of song edx.
++void p3d_hook_music_files(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdx)) ctx->rdx = music_of((uint32_t)ctx->rdx);
 +}
 +
 +// Replaces 0x1f60a0 (plays the music edi). It is one of the summonings' only during a Persona 4 song.
@@ -14815,9 +15188,52 @@ index 0000000..a8f6671
 +    }
 +}
 +
++// Before 0x3a5bf0 `push rbp`: what the file system (CRI) needs of memory for the configuration at rdi, which its start
++// then uses. The game allows 16 archives and files, which its own and the add-ons of all games go beyond.
++void p3d_hook_file_limits(GuestContext *ctx) {
++    enum { FILES_OPEN = 0x10, ARCHIVES = 0x18, FILES = 0x1c, AT_LEAST = 64 };
++    const char *folder = chosen_folder(PS4_PERSONA4_GAME);
++    if (!folder || !ctx->rdi) return;
++    static const uint8_t fields[] = {FILES_OPEN, ARCHIVES, FILES};
++    for (int i = 0; i < 3; i++)
++        if (MEM_U32(ctx->rdi + fields[i]) < AT_LEAST) MEM_U32(ctx->rdi + fields[i]) = AT_LEAST;
++}
++
++// Its add-ons with songs are folders "...ADDCONTDLCD" and a number, with an archive "DLCD" and the number in each.
++static void bind_song_packs(GuestContext *ctx) {
++    const char *folder = chosen_folder(PS4_PERSONA4_DLC);
++    DIR *d = folder ? opendir(folder) : NULL;
++    if (!d) return;
++    int mounted = 0, count = 0;
++    for (struct dirent *e; (e = readdir(d));) {
++        const char *id = strstr(e->d_name, "ADDCONTDLCD");
++        if (!id) continue;
++        char path[1200];
++        snprintf(path, sizeof path, "%s/%s/%s.cpk", folder, e->d_name, id + 7);
++        FILE *f = fopen(path, "rb");
++        if (!f) continue;
++        uint64_t base;
++        Bytes list = archive_list(f, &base);
++        fclose(f);
++        if (!list.data) { fprintf(stderr, "[persona4] %s is damaged; ignored\n", path); continue; }
++        if (!mounted && ps4_vfs_mount(DLC_MOUNT_POINT, folder)) { free(list.data); break; }
++        mounted = 1;
++        snprintf(path, sizeof path, DLC_MOUNT_POINT "/%s/%s.cpk", e->d_name, id + 7);
++        const uint32_t bound = strlen(path) < 0xf0 ? bind(ctx, path) : 0;
++        if (bound) call(ctx, 0x3ab020, bound, (uint32_t)-2, 0, 0), find_notes(&list), count++;
++        free(list.data);
++    }
++    closedir(d);
++    fprintf(stderr, "[persona4] %d add-ons with songs\n", count);
++}
++
 +void p3d_persona4_mount(GuestContext *ctx) {
-+    const char *folder = getenv("PS4_PERSONA4_DIR");
-+    if (!folder || !*folder) return;
++    const char *folder = chosen_folder(PS4_PERSONA4_GAME);
++    if (!folder) return;
++    if (!recomp_persona4_base) {
++        fprintf(stderr, "[persona4] this build has no code of Persona 4; build it again with the game's folder. Its songs are left out\n");
++        return;
++    }
 +    char path[1200], title[32] = "";
 +    snprintf(path, sizeof path, "%s/sce_sys/param.sfo", folder);
 +    Ps4SfoContext sfo;
@@ -14834,10 +15250,11 @@ index 0000000..a8f6671
 +    snprintf(path, sizeof path, "%s/eboot.bin", folder);
 +    if (!load_songs(ctx, path)) { fprintf(stderr, "[persona4] no song table in %s; ignored\n", path); return; }
 +    shorten_songs(ctx);
-+    if (!load_outfits(path)) fprintf(stderr, "[persona4] no outfits in %s\n", path);
++    const int outfits = load_outfits(path);
++    if (!outfits) { fprintf(stderr, "[persona4] no outfits in %s; ignored\n", path); return; }
 +    if (ps4_vfs_mount(MOUNT_POINT, folder)) return;
-+    const char *japanese = getenv("PS4_PERSONA4_JAPANESE_DIR");
-+    if (japanese && *japanese) {
++    const char *japanese = chosen_folder(PS4_PERSONA4_JAPANESE);
++    if (japanese) {
 +        snprintf(path, sizeof path, "%s/data/ps4.cpk", japanese);
 +        g_japanese_there = !access(path, R_OK) && !ps4_vfs_mount(JAPANESE_MOUNT_POINT, japanese);
 +        if (!g_japanese_there) fprintf(stderr, "[persona4] no Japanese voices in %s\n", japanese);
@@ -14846,6 +15263,9 @@ index 0000000..a8f6671
 +    if (media) call(ctx, 0x3ab020, media, (uint32_t)-2, 0, 0); // below the other game's
 +    if (data) call(ctx, 0x3ab020, data, (uint32_t)-2, 0, 0);
 +    g_ready = media && data;
++    if (g_ready) bind_song_packs(ctx);
++    prepare_save(ctx);
++    add_items(ctx);
 +    fprintf(stderr, "[persona4] archives bound (%u, %u), %u songs\n", media, data, SONGS);
 +}
 +
@@ -14914,6 +15334,7 @@ index 0000000..a8f6671
 +}
 +
 +static int own_dancer(uint32_t id);
++static uint32_t outfit_worn(uint32_t song, uint32_t dancer);
 +
 +// Before the four `call 0x205060` in 0x9e250 that draw a picture of the eyes before the summoning around its middle:
 +// xmm0, xmm1 = its corner on a grid of 960x544, xmm3, xmm4 = half its size. Persona 4 has its pictures in pixels of
@@ -15017,7 +15438,7 @@ index 0000000..a8f6671
 +        const uint64_t entry = params + 0x20 + 12 * (uint64_t)i;
 +        const uint32_t id = i < 3 ? who[i] : i - 3;
 +        memset(ctx->mem_base + entry, 0, 12);
-+        if (own_dancer(id)) MEM_U16(entry) = g_outfit[id], MEM_U16(entry + 2) = 0xffff;
++        if (own_dancer(id)) MEM_U16(entry) = g_outfits[outfit_worn(song, id)].costume, MEM_U16(entry + 2) = 0xffff;
 +    }
 +}
 +
@@ -15042,10 +15463,86 @@ index 0000000..a8f6671
 +    else orig_p3d_is_dancer(ctx);
 +}
 +
++// ---- the song list of the menus ----
++//
++// The task that shows the list makes it from the numbers 0 to 0x19fab0, each with its song (0x19f9c0). Persona 4's
++// come after all others, for the list alone (0x1c33b0): the other callers count the progress of the running game.
++
++// Flags of its songs, asked for as the save's are (0x1fa1d0) but kept in a file of the port (p3d_persona4_save_flag).
++#define FIRST_FLAG 0xf000u // numbers no save of the games has; 0xff00 on are p3d_config_menu.c's
++#define FLAGS 0x200u
++#define CHOSEN_FLAGS FIRST_FLAG              // + 0x40 * difficulty + song
++#define CROWN_FLAGS (FIRST_FLAG + 0x100)     // the same
++
++#define LIST_BUILDER 0x1c33b0ULL
++#define LIST_BUILDER_END 0x1c3860ULL
++
++static int for_the_list(const GuestContext *ctx) {
++    const uint64_t from = MEM_U64(ctx->rsp);
++    return g_ready && from >= LIST_BUILDER && from < LIST_BUILDER_END;
++}
++
++void p3d_song_total(GuestContext *ctx) {
++    if (!for_the_list(ctx)) { orig_p3d_song_total(ctx); return; }
++    answer(ctx, call(ctx, 0x19fab0, 0, 0, 0, 0) + SONGS);
++}
++
 +void p3d_index_song(GuestContext *ctx) {
 +    uint32_t song;
-+    if (own_index(ctx, &song)) answer(ctx, song);
-+    else orig_p3d_index_song(ctx);
++    if (own_index(ctx, &song)) { answer(ctx, song); return; }
++    const uint64_t index = (uint32_t)ctx->rdi;
++    if (for_the_list(ctx)) {
++        const uint64_t others = call(ctx, 0x19fab0, 0, 0, 0, 0);
++        if (index >= others) { answer(ctx, index - others + 1); return; }
++        ctx->rdi = index;
++    }
++    orig_p3d_index_song(ctx);
++}
++
++// Its songs are all open: it brings no progress. 31 is the tutorial's and 32 a part of the story.
++int p3d_persona4_song_listed(uint32_t song) { return p3d_persona4_song(song) && song != 31 && song != 32 && g_has_notes[song]; }
++
++// The title marks of a song record: 2 another title's, 0x40 and 0x80 of Persona 3's and 5's list. Its own records have others.
++void p3d_song_marks(GuestContext *ctx) {
++    if (g_songs && for_the_list(ctx) && ctx->rdi >= g_songs && ctx->rdi < g_songs + (SONGS + 1) * SONG_SIZE) answer(ctx, 0xc0);
++    else orig_p3d_song_marks(ctx);
++}
++
++// Partner esi, counted from 0, of the song record rdi. The record has a bit for each: of its own characters in one of
++// Persona 4's, of places in the cast in the others.
++void p3d_song_partner_at(GuestContext *ctx) {
++    if (!g_songs || ctx->rdi < g_songs || ctx->rdi >= g_songs + (SONGS + 1) * SONG_SIZE) { orig_p3d_song_partner_at(ctx); return; }
++    uint64_t partners = MEM_U64(ctx->rdi + 0x30);
++    for (uint32_t n = (uint32_t)ctx->rsi; n && partners; n--) partners &= partners - 1;
++    answer(ctx, partners ? (uint64_t)__builtin_ctzll(partners) : 0);
++}
++
++// Before 0x1c3546 `mov edi, dword ptr [rbp - 0x30]`: r13 = an entry of the list for the song ebx. Its place in the list,
++// which the game has from the table of what opens a song.
++void p3d_hook_list_entry(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rbx)) MEM_U32(ctx->r13 + 0x114) = 1000 + (uint32_t)ctx->rbx;
++}
++
++// A song is NEW in a difficulty until it was chosen there. The menus find it in the table 0x64fb00 and its flag through
++// the first numbers at 0x44d740, four for each title. Persona 4's songs have a row of their own and flags of their own.
++#define FLAG_BASES 0x44d740ULL
++static uint64_t own_row(GuestContext *ctx, uint32_t song) {
++    static uint64_t row;
++    if (!row) {
++        row = guest_block(ctx, 0x4000, "persona4 row");
++        for (uint32_t d = 0; d < 4; d++) MEM_U16(FLAG_BASES + 2 * d) = (uint16_t)(CHOSEN_FLAGS + 0x40 * d);
++    }
++    MEM_U32(row) = song, MEM_U32(row + 4) = 0;
++    return row + 4;
++}
++
++// Before the comparisons `cmp dword ptr [rcx - 4], edi`, rcx in the table.
++void p3d_hook_song_row(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) ctx->rcx = own_row(ctx, (uint32_t)ctx->rdi);
++}
++// The same with rax.
++void p3d_hook_chosen_song_row(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) ctx->rax = own_row(ctx, (uint32_t)ctx->rdi);
 +}
 +
 +void p3d_song_record(GuestContext *ctx) {
@@ -15076,19 +15573,168 @@ index 0000000..a8f6671
 +}
 +
 +// The place of dancer edi in the cast tables, as p3d_persona4_dance_create fills them.
-+void p3d_cast_place(GuestContext *ctx) {
-+    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, (uint32_t)ctx->rdi);
-+    else orig_p3d_cast_place(ctx);
++// The dancer beside the menus (0x172430-0x176000) stands where the place says, by its height: Persona 4's get the place of
++// one as tall. Nanako and Teddie are like none of the others, so they get those of two who are never there, 9 (Koromaru)
++// and 17 (nobody), for which the table is changed: 30 places of {x, y, distance}, for the left side and then for the right.
++#define MENU_PLACES 0x444f40ULL
++static uint32_t menu_place(GuestContext *ctx, uint32_t id) {
++    static const uint8_t as_tall[] = {0, 1, 2, 3, 4, 5, 18, 7, 17, 6, 9, 11, 12, 13, 14}; // of 1 Yu .. 14 Hatsune Miku
++    static const struct { uint32_t place; float y, distance; } kOwn[] = {{9, 600, 360}, {17, 560, 520}};
++    static int prepared;
++    for (unsigned i = 0; !prepared && i < 2 * sizeof kOwn / sizeof kOwn[0]; i++) {
++        const uint64_t at = MENU_PLACES + 12 * (30 * (i & 1) + kOwn[i / 2].place);
++        memcpy(ctx->mem_base + at + 4, &kOwn[i / 2].y, 4), memcpy(ctx->mem_base + at + 8, &kOwn[i / 2].distance, 4);
++    }
++    prepared = 1;
++    return id < sizeof as_tall ? as_tall[id] : id;
 +}
 +
++void p3d_cast_place(GuestContext *ctx) {
++    enum { MENU_DANCER = 0x172400, MENU_DANCER_END = 0x176000 };
++    const uint32_t id = (uint32_t)ctx->rdi;
++    if (!own_dancer(id)) { orig_p3d_cast_place(ctx); return; }
++    const uint64_t from = MEM_U64(ctx->rsp);
++    answer(ctx, from >= MENU_DANCER && from < MENU_DANCER_END ? menu_place(ctx, id) : id);
++}
++
++// ---- what is saved ----
++//
++// The game's save has no room for Persona 4's songs, so theirs is a file of the port in the same folder.
++
 +#define RECORD_SIZE 0x1acu
++#define SAVE_NAME "persona4.bin"
++
++typedef struct {
++    char magic[8];
++    uint32_t songs, size;
++    uint32_t flags[FLAGS / 32];
++    uint16_t outfits[SONGS + 1][DANCERS + 1]; // what each dancer wears for a song: a row of the outfits, 0 the first one
++    uint32_t banned[OUTFITS / 32 + 1];               // outfits kept out of RANDOM
++} SaveHead;
++static const char kSaveMagic[8] = "P4SAVE1";
++static uint32_t g_flags[FLAGS / 32];
++static uint16_t g_worn[SONGS + 1][DANCERS + 1];
++static uint32_t g_banned[OUTFITS / 32 + 1];
++#define ANY_OUTFIT 0xffffu // another one each time
++static uint8_t *g_records_host;
 +static uint64_t g_records; // [4 difficulties][SONGS]
++// A replay for each, which the record finds by its place: +0x104, counted from the game's own replays. That is 32 bits, so
++// they are in memory of the game's heap, taken when the first is asked for; g_replays_host has them until then.
++#define REPLAY_SIZE 0x1000u // the longest of the games' own have a little more
++#define GAME_REPLAYS 0x7e9450ULL
++enum { RECORDS = 4 * SONGS, RECORDS_SIZE = RECORDS * RECORD_SIZE, REPLAYS_SIZE = RECORDS * REPLAY_SIZE, RECORD_REPLAY = 0xfc };
++static uint64_t g_replays;
++static uint8_t g_replays_host[REPLAYS_SIZE], *g_replays_now = g_replays_host;
++
++static void load_save(const char *path) {
++    SaveHead head;
++    memset(g_flags, 0, sizeof g_flags);
++    memset(g_worn, 0, sizeof g_worn);
++    memset(g_banned, 0, sizeof g_banned);
++    memset(g_records_host, 0, RECORDS_SIZE);
++    memset(g_replays_now, 0, REPLAYS_SIZE);
++    FILE *f = fopen(path, "rb");
++    if (!f) return;
++    const int known = fread(&head, sizeof head, 1, f) == 1 && !memcmp(head.magic, kSaveMagic, 8) && head.songs == SONGS &&
++                      head.size == RECORDS_SIZE + REPLAYS_SIZE &&
++                      fread(g_records_host, RECORDS_SIZE, 1, f) == 1 && fread(g_replays_now, REPLAYS_SIZE, 1, f) == 1;
++    fclose(f);
++    if (known) {
++        memcpy(g_flags, head.flags, sizeof g_flags);
++        memcpy(g_worn, head.outfits, sizeof g_worn);
++        memcpy(g_banned, head.banned, sizeof g_banned);
++    } else {
++        memset(g_records_host, 0, RECORDS_SIZE);
++        memset(g_replays_now, 0, REPLAYS_SIZE);
++        // Kept for whoever wrote it: the next save must not replace it.
++        char old[1200];
++        if (snprintf(old, sizeof old, "%s.unknown", path) < (int)sizeof old) rename(path, old);
++        fprintf(stderr, "[persona4] %s is of another version; set aside\n", path);
++    }
++}
++
++static void store_save(const char *path) {
++    SaveHead head = {.songs = SONGS, .size = RECORDS_SIZE + REPLAYS_SIZE};
++    memcpy(head.magic, kSaveMagic, 8);
++    memcpy(head.flags, g_flags, sizeof g_flags);
++    memcpy(head.outfits, g_worn, sizeof g_worn);
++    memcpy(head.banned, g_banned, sizeof g_banned);
++    char next[1200];
++    if (snprintf(next, sizeof next, "%s.new", path) >= (int)sizeof next) return;
++    FILE *f = fopen(next, "wb");
++    int written = f && fwrite(&head, sizeof head, 1, f) == 1 && fwrite(g_records_host, RECORDS_SIZE, 1, f) == 1 &&
++                  fwrite(g_replays_now, REPLAYS_SIZE, 1, f) == 1;
++    if (f && fclose(f)) written = 0;
++    if (!written || rename(next, path)) fprintf(stderr, "[persona4] WARNING: cannot write %s\n", path);
++}
++
++static void save_observer(const char *folder, const char *name, bool writing) {
++    char path[1160];
++    if (strcmp(name, "SYSTEM") || snprintf(path, sizeof path, "%s/" SAVE_NAME, folder) >= (int)sizeof path) return;
++    if (writing) store_save(path);
++    else load_save(path);
++}
++
++static void prepare_save(GuestContext *ctx) {
++    g_records = guest_block(ctx, RECORDS_SIZE, "persona4 records");
++    g_records_host = ctx->mem_base + g_records;
++    ps4_savedata_observe(save_observer);
++}
++
++int p3d_persona4_save_flag(uint32_t flag, int set) {
++    if (flag < FIRST_FLAG || flag >= FIRST_FLAG + FLAGS) return -1;
++    flag -= FIRST_FLAG;
++    if (set) g_flags[flag / 32] |= 1u << flag % 32;
++    return g_flags[flag / 32] >> flag % 32 & 1;
++}
++
++// The crown of a song edi in the list, one for each difficulty: the results give it (0x73361) and the list asks.
++static uint32_t crown(const GuestContext *ctx) { return CROWN_FLAGS + 0x40 * ((uint32_t)ctx->rdi & 3) + (uint32_t)ctx->rsi; }
++void p3d_song_crowned(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rsi)) answer(ctx, (uint64_t)p3d_persona4_save_flag(crown(ctx), 0));
++    else orig_p3d_song_crowned(ctx);
++}
++void p3d_song_crown(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rsi)) answer(ctx, (uint64_t)p3d_persona4_save_flag(crown(ctx), 1));
++    else orig_p3d_song_crown(ctx);
++}
++
++static uint32_t replay_place(GuestContext *ctx, uint32_t song, uint32_t difficulty) {
++    if (!g_replays) {
++        const uint64_t heap = call(ctx, 0x1d8fa0, 0, 0, 0, 0), class = call(ctx, 0x1d9280, REPLAYS_SIZE, 0, 0, 0);
++        ctx->r8 = 0x449570, ctx->r9 = 0; // the source file it keeps with the memory
++        MEM_U32((ctx->rsp - 0x100) & ~15ULL) = 1; // on the stack of the call
++        g_replays = call(ctx, 0x1d8c00, heap, class, REPLAYS_SIZE, 8);
++        if (!g_replays || g_replays + REPLAYS_SIZE > ctx->mem_size) fail("no memory for replays", g_replays);
++        memcpy(ctx->mem_base + g_replays, g_replays_host, REPLAYS_SIZE);
++        g_replays_now = ctx->mem_base + g_replays;
++    }
++    const uint64_t at = g_replays + (difficulty * SONGS + song - 1) * REPLAY_SIZE, base = MEM_U64(GAME_REPLAYS);
++    if (!base || at < base || at - base > UINT32_MAX) fail("replays out of reach", at);
++    return (uint32_t)(at - base);
++}
 +
 +void p3d_play_record(GuestContext *ctx) {
 +    const uint32_t difficulty = (uint32_t)ctx->rdi, song = (uint32_t)ctx->rsi;
 +    if (!p3d_persona4_song(song) || difficulty > 3) { orig_p3d_play_record(ctx); return; }
-+    if (!g_records) g_records = guest_block(ctx, 4 * SONGS * RECORD_SIZE, "persona4 records");
-+    answer(ctx, g_records + (difficulty * SONGS + song - 1) * RECORD_SIZE);
++    const uint64_t record = g_records + (difficulty * SONGS + song - 1) * RECORD_SIZE;
++    if (MEM_U32(record + RECORD_REPLAY)) MEM_U32(record + RECORD_REPLAY + 8) = replay_place(ctx, song, difficulty); // another each run
++    answer(ctx, record);
++}
++
++// Where the replay of song edi, difficulty esi is, and how long it may be.
++void p3d_replay_place(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) answer(ctx, replay_place(ctx, (uint32_t)ctx->rdi, (uint32_t)ctx->rsi & 3));
++    else orig_p3d_replay_place(ctx);
++}
++void p3d_replay_size(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) answer(ctx, REPLAY_SIZE);
++    else orig_p3d_replay_size(ctx);
++}
++void p3d_replay_store(GuestContext *ctx) { // (replay, its description, song, difficulty)
++    const uint32_t song = (uint32_t)ctx->rdx;
++    if (!p3d_persona4_song(song)) { orig_p3d_replay_store(ctx); return; }
++    answer(ctx, call(ctx, 0x19e860, ctx->rdi, ctx->rsi, replay_place(ctx, song, (uint32_t)ctx->rcx & 3), REPLAY_SIZE));
 +}
 +
 +// ---- the display of a song (danceUiMain.c) ----
@@ -15119,7 +15765,6 @@ index 0000000..a8f6671
 +        else orig_p3d_display_##id(ctx); \
 +    }
 +DISPLAY(loaded, 0x11ee90)
-+DISPLAY(time, 0x11eea0)
 +DISPLAY(show, 0x11f050)
 +DISPLAY(start, 0x11f400)
 +DISPLAY(note_count, 0x11f560)
@@ -15128,7 +15773,6 @@ index 0000000..a8f6671
 +DISPLAY(finish, 0x11f650)
 +DISPLAY(hide_a, 0x11f660)
 +DISPLAY(hide_b, 0x11f690)
-+DISPLAY(give_results, 0x11f6c0)
 +DISPLAY(has_results, 0x11f740)
 +DISPLAY(drop_results, 0x11f760)
 +DISPLAY(recording, 0x11f7d0)
@@ -15144,16 +15788,46 @@ index 0000000..a8f6671
 +        for (uint64_t at = recomp_persona4_base + 0x517d70, i = 0; i <= SONGS; i++)
 +            if (MEM_U64(at + 8 * i)) MEM_U64(at + 8 * i) += recomp_persona4_base;
 +    }
-+    const uint64_t params = ctx->rsi, songs = recomp_persona4_base + 0x548530;
-+    uint32_t index = 0;
-+    for (uint32_t i = 0; i < SONGS; i++)
-+        if (MEM_U16(songs + 0x2c * i + 6) == g_song) index = MEM_U16(songs + 0x2c * i + 4);
-+    if (!index) fail("a song without its record", g_song);
++    const uint64_t params = ctx->rsi;
 +    memcpy(g_settings, ctx->mem_base + params + 8, sizeof g_settings);
 +    MEM_U32(params + 8) = persona4_modifiers(MEM_U32(params + 8));
-+    g_display = call(ctx, recomp_persona4_base + 0x11e440, index, params, 0, 0);
++    g_display = call(ctx, recomp_persona4_base + 0x11e440, g_song, params, 0, 0);
 +    memcpy(ctx->mem_base + params + 8, g_settings, sizeof g_settings);
 +    answer(ctx, g_display);
++}
++
++// (task, the sound's position, ..): the time of the song, set in every frame. While a replay plays any button ends it, as in P3D (0x1945dc).
++void orig_p3d_display_time(GuestContext *ctx);
++void p3d_display_time(GuestContext *ctx) {
++    if (!own_display(ctx)) { orig_p3d_display_time(ctx); return; }
++    enum { STATE = 4, RUNS = 1, REPLAYS = 0x200, TIME = 0x1d8 };
++    const uint64_t position = ctx->rsi, c = ctx->rdx, d = ctx->rcx, data = call(ctx, TASK_DATA, g_display, 0, 0, 0);
++    const uint32_t flags = MEM_U32(data + STATE);
++    if ((flags & (RUNS | REPLAYS)) == (RUNS | REPLAYS)) ps4_hook_p3d_replay_input(ctx);
++    call(ctx, recomp_persona4_base + 0x11eea0, g_display, position, c, d);
++    ctx->xmm[0].u32[0] = MEM_U32(data + TIME);
++    p3d_hook_note_clock(ctx); // as at 0x189b1f
++    MEM_U32(data + TIME) = ctx->xmm[0].u32[0];
++    answer(ctx, 0);
++}
++
++// (task, a replay to play, the results of it): what was held in every frame. P3D's is {flags, +8 the frames, +0x10 their
++// number, the last one played}, flag 1 = one for two frames; Persona 4's {the frames, +8 their number, the last one}.
++void orig_p3d_display_give_results(GuestContext *ctx);
++void p3d_display_give_results(GuestContext *ctx) {
++    enum { NEW_CLASS = 0x1d9280, HEAP = 0x1d8fa0, NEW = 0x1d8c00, DROP_REPLAY = 0x19ed30, HEAD = 0x10 };
++    if (!own_display(ctx)) { orig_p3d_display_give_results(ctx); return; }
++    const uint64_t task = ctx->rdi, replay = ctx->rsi, results = ctx->rdx;
++    const uint32_t count = MEM_U32(replay + 0x10), each = MEM_U32(replay) & 1 ? 2 : 1, size = HEAD + 2 * each * count;
++    const uint64_t heap = call(ctx, HEAP, 0, 0, 0, 0), class = call(ctx, NEW_CLASS, size, 0, 0, 0);
++    const uint64_t own = call(ctx, NEW, heap, class, size, 8);
++    if (!own) fail("no memory for a replay", size);
++    MEM_U64(own) = own + HEAD, MEM_U32(own + 8) = each * count, MEM_U32(own + 12) = 0;
++    const uint64_t frames = MEM_U64(replay + 8);
++    for (uint32_t i = 0; i < each * count; i++) MEM_U16(own + HEAD + 2 * i) = MEM_U16(frames + 2 * (i / each));
++    call(ctx, DROP_REPLAY, replay, 0, 0, 0);
++    call(ctx, recomp_persona4_base + 0x11f6c0, task, own, results, 0);
++    answer(ctx, 0);
 +}
 +
 +// (task, settings): the song starts again
@@ -15208,11 +15882,21 @@ index 0000000..a8f6671
 +        snprintf(to, size, "dance/ui/chara/c%03u.tga", number);
 +        return 1;
 +    }
++    const char *thumbnail = strstr(path, "/thumbnail_"); // of a song with a movie: in the menus and before the song
++    if (thumbnail && sscanf(thumbnail, "/thumbnail_%3u", &number) == 1 && number <= SONGS && g_movie_picture[number]) {
++        snprintf(to, size, BADGE_MARK "dance/ui/chara/c000_%02u.tga", g_movie_picture[number]);
++        return 1;
++    }
 +    static const char root[] = "dance/player/p4/";
 +    if (strncmp(path, root, sizeof root - 1)) return 0;
 +    const char *rest = path + sizeof root - 1;
 +    unsigned folder, id, song;
 +    int end = 0;
++    if (sscanf(rest, "pose/pcp%3u_%*u%n", &id, &end) == 1 && end) { // of those lined up before the song. They have none:
++        snprintf(to, size, "dance/player/step/pcs%03u%s", id, rest + end); // their step instead
++        return 1;
++    }
++    end = 0;
 +    if (!strncmp(rest, "face/", 5)) rest += 5;
 +    else if (sscanf(rest, "%3u/pc%3u_%3u%n", &folder, &id, &song, &end) == 3 && end) {
 +        snprintf(to, size, "dance/player/%03u/pc%03u_%02u%s", folder, id, song, rest + end);
@@ -15238,13 +15922,25 @@ index 0000000..a8f6671
 +}
 +
 +// The file worker looks for a file in the game's binder. "p4:..." is a file whose name the game's own disc has too.
++// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
++    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
 +    if (strncmp((const char *)ctx->mem_base + *path, OWN_MARK, sizeof OWN_MARK - 1)) return;
 +    *path += sizeof OWN_MARK - 1;
 +    *binder = g_own_binder;
 +}
 +void p3d_hook_find_own_file(GuestContext *ctx) { own_file(ctx, &ctx->rdi, &ctx->rsi); } // before 0x20c11e and 0x20c1e0
 +void p3d_hook_load_own_file(GuestContext *ctx) { own_file(ctx, &ctx->rsi, &ctx->rdx); } // before 0x20c20a
++
++// Before 0x20c614 `mov dword ptr [r14 + 0x4], 0x12`: the file of the request r14 was read.
++void p3d_hook_file_read(GuestContext *ctx) {
++    enum { PATH = 0x8, SIZE = 0x88, DATA = 0x98 };
++    const uint64_t request = ctx->r14, data = MEM_U64(request + DATA);
++    const char *path = (const char *)ctx->mem_base + request + PATH;
++    if (strncmp(path, BADGE_MARK, sizeof BADGE_MARK - 1) || !data) return;
++    if (!p3d_movie_badge(ctx->mem_base + data, MEM_U32(request + SIZE)))
++        fprintf(stderr, "[persona4] %s has another format; shown as it is\n", path);
++}
 +
 +void p3d_hook_assert_text(GuestContext *ctx) {
 +    const char *text = (const char *)ctx->mem_base + ctx->rdi;
@@ -15255,6 +15951,217 @@ index 0000000..a8f6671
 +        n += snprintf(chain + n, sizeof chain - n, " %llx", (unsigned long long)MEM_U64(frame + 8));
 +    const char *file = strrchr(text, '\\');
 +    fprintf(stderr, "[assert] %.60s from%s\n", file ? file + 1 : text, chain);
++}
++
++// ---- outfits in the menus ----
++//
++// An outfit is an item: category << 12 | number, with 0x3c bytes in the table of its category (0x599c00: address, count).
++// Persona 4's are added to the costumes, for title 0, whose characters are Persona 4's. Everything else a dancer
++// can wear is made for the other casts, so Persona 4's wear nothing of it.
++
++#define ITEM_TABLES 0x599c00ULL
++#define ITEM_SIZE 0x3cu
++#define OWN_ITEM 0x1200u      // + the row of the outfit. The games have 0x1000 to 0x11ff
++#define LAST_LISTED 0x11e9u   // of the games' costumes; the rest are unused
++#define ANY_COSTUME 0x10ffu
++#define LISTED_COSTUMES 0x435180ULL // how many the costume list goes through
++enum { NO_ACCESSORY = 0x2000, NO_HAIR = 0x3000, NO_LENSES = 0x4000, NO_WIG = 0x5000 };
++
++static uint64_t g_item_names;
++
++static uint32_t own_item(uint32_t item) { return item > OWN_ITEM && item < OWN_ITEM + OUTFITS ? item - OWN_ITEM : 0; }
++
++static void add_items(GuestContext *ctx) {
++    const uint64_t entry = ITEM_TABLES + 16, table = MEM_U64(entry);
++    const uint32_t count = MEM_U32(entry + 8), all = OWN_ITEM - 0x1000 + OUTFITS;
++    if (count != OWN_ITEM - 0x1000) fail("costumes counted differently", count);
++    const uint64_t at = guest_block(ctx, all * ITEM_SIZE + OUTFITS * OUTFIT_NAME, "persona4 outfits");
++    memcpy(ctx->mem_base + at, ctx->mem_base + table, count * ITEM_SIZE);
++    g_item_names = at + all * ITEM_SIZE;
++    for (uint32_t i = 0; i < OUTFITS; i++) {
++        const uint64_t item = at + (count + i) * ITEM_SIZE;
++        const Outfit *o = &g_outfits[i];
++        MEM_U8(item + 1) = 1; // a costume
++        MEM_U16(item + 2) = o->costume / 100, MEM_U16(item + 4) = o->costume % 100;
++        MEM_U32(item + 8) = o->offered ? 0 : 1; // 1: unused
++        MEM_U32(item + 0x0c) = o->dancers;
++        memcpy(ctx->mem_base + g_item_names + i * OUTFIT_NAME, o->name, OUTFIT_NAME);
++    }
++    MEM_U64(entry) = at, MEM_U32(entry + 8) = all;
++    MEM_U32(LISTED_COSTUMES) = all;
++}
++
++// The row a dancer wears for a song.
++static uint32_t outfit_worn(uint32_t song, uint32_t dancer) {
++    const uint32_t row = g_worn[song][dancer];
++    if (row == ANY_OUTFIT) {
++        uint32_t rows[OUTFITS], count = 0;
++        for (uint32_t i = 1; i < OUTFITS; i++)
++            if (g_outfits[i].offered && g_outfits[i].dancers >> dancer & 1 && !(g_banned[i / 32] >> i % 32 & 1)) rows[count++] = i;
++        if (count) return rows[arc4random_uniform(count)];
++    }
++    return row < OUTFITS && g_outfits[row].offered && g_outfits[row].dancers >> dancer & 1 ? row : g_outfit[dancer];
++}
++
++// The menus also ask what characters 0 and 100 wear for a movie. There is no place for title 0's songs: ask for Persona 3's movie.
++static void as_other_movie(GuestContext *ctx) {
++    enum { OTHER_MOVIE = 124 };
++    if (p3d_persona4_song((uint32_t)ctx->rsi)) ctx->rsi = OTHER_MOVIE;
++}
++
++// What is saved for a character edi and a song esi. A song of Persona 4 has a place for its own dancers alone.
++int p3d_persona4_saved_costume(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->rdi, song = (uint32_t)ctx->rsi;
++    if (!own_dancer(id)) { as_other_movie(ctx); return 0; }
++    const uint32_t row = p3d_persona4_song(song) ? g_worn[song][id] : 0;
++    answer(ctx, row == ANY_OUTFIT ? ANY_COSTUME : OWN_ITEM + (row ? outfit_worn(song, id) : g_outfit[id]));
++    return 1;
++}
++int p3d_persona4_saved_hair(GuestContext *ctx) {
++    if (!own_dancer((uint32_t)ctx->rdi)) { as_other_movie(ctx); return 0; }
++    answer(ctx, NO_HAIR);
++    return 1;
++}
++
++// A costume edx is chosen for edi: for the song esi, or for all with the game's setting.
++void p3d_save_costume(GuestContext *ctx) {
++    enum { FOR_ONE_SONG = 0x1612 };
++    const uint32_t id = (uint32_t)ctx->rdi, song = (uint32_t)ctx->rsi, item = (uint32_t)ctx->rdx;
++    if (!own_dancer(id)) { as_other_movie(ctx); orig_p3d_save_costume(ctx); return; }
++    const uint16_t row = item == ANY_COSTUME ? ANY_OUTFIT : (uint16_t)own_item(item);
++    const int one = call(ctx, 0x1fa1d0, FOR_ONE_SONG, 0, 0, 0) & 0xff;
++    for (uint32_t n = 1; n <= SONGS; n++)
++        if (!one || n == song) g_worn[n][id] = row;
++    answer(ctx, 0);
++}
++
++void p3d_saved_accessory(GuestContext *ctx) { // edi = character, esi = which, edx = song
++    enum { OTHER_MOVIE = 124 };
++    if (own_dancer((uint32_t)ctx->rdi)) { answer(ctx, NO_ACCESSORY); return; }
++    if (p3d_persona4_song((uint32_t)ctx->rdx)) ctx->rdx = OTHER_MOVIE;
++    orig_p3d_saved_accessory(ctx);
++}
++
++// The rest a dancer wears, for Persona 4's always nothing: what is saved and saving it.
++#define WEARS(id, nothing) \
++    void p3d_##id(GuestContext *ctx) { \
++        if (own_dancer((uint32_t)ctx->rdi)) { answer(ctx, nothing); return; } \
++        as_other_movie(ctx); \
++        orig_p3d_##id(ctx); \
++    }
++WEARS(saved_lenses, NO_LENSES)
++WEARS(saved_wig, NO_WIG)
++WEARS(save_accessories, 0)
++WEARS(save_hair, 0)
++WEARS(save_lenses, 0)
++WEARS(save_wig, 0)
++WEARS(new_kind, 0) // something NEW of an item's kind for the character edi
++
++void p3d_default_costume(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->rdi;
++    if (own_dancer(id)) answer(ctx, OWN_ITEM + g_outfit[id]);
++    else orig_p3d_default_costume(ctx);
++}
++
++// Can the character esi wear the item edi?
++void p3d_item_fits(GuestContext *ctx) {
++    const uint32_t row = own_item((uint32_t)ctx->rdi), id = (uint32_t)ctx->rsi;
++    if (row || own_dancer(id)) answer(ctx, row && id < 32 && g_outfits[row].dancers >> id & 1);
++    else orig_p3d_item_fits(ctx);
++}
++
++void p3d_item_owned(GuestContext *ctx) {
++    const uint32_t item = (uint32_t)ctx->rdi, row = own_item(item);
++    if (row || (item > LAST_LISTED && item <= OWN_ITEM)) answer(ctx, row && g_outfits[row].offered);
++    else orig_p3d_item_owned(ctx);
++}
++
++// The flag in the save that an item was seen. 0: none, it is not NEW.
++void p3d_item_new_flag(GuestContext *ctx) {
++    if (own_item((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_item_new_flag(ctx);
++}
++
++// Is an outfit kept out of RANDOM, and keeping it out (esi = 1) or not.
++void p3d_item_banned(GuestContext *ctx) {
++    const uint32_t row = own_item((uint32_t)ctx->rdi);
++    if (row) answer(ctx, g_banned[row / 32] >> row % 32 & 1);
++    else orig_p3d_item_banned(ctx);
++}
++void p3d_ban_item(GuestContext *ctx) {
++    const uint32_t row = own_item((uint32_t)ctx->rdi), bit = 1u << row % 32;
++    if (!row) { orig_p3d_ban_item(ctx); return; }
++    g_banned[row / 32] = ctx->rsi & 0xff ? g_banned[row / 32] | bit : g_banned[row / 32] & ~bit;
++    answer(ctx, 0);
++}
++
++void p3d_item_name(GuestContext *ctx) {
++    const uint32_t row = own_item((uint32_t)ctx->rdi);
++    if (row) answer(ctx, g_item_names + row * OUTFIT_NAME);
++    else orig_p3d_item_name(ctx);
++}
++
++// The hair that comes with a costume.
++void p3d_costume_hair(GuestContext *ctx) {
++    if (own_item((uint32_t)ctx->rdi)) answer(ctx, NO_HAIR);
++    else orig_p3d_costume_hair(ctx);
++}
++
++// The number a model's file has for an item.
++void p3d_item_number(GuestContext *ctx) {
++    const uint32_t row = own_item((uint32_t)ctx->rdi);
++    if (row) answer(ctx, g_outfits[row].costume);
++    else orig_p3d_item_number(ctx);
++}
++
++// Which of the seven u32 {character, costume, hair, accessories, lenses, wig} at rdi go together: 1 the costume alone.
++void p3d_outfit_parts(GuestContext *ctx) {
++    const uint64_t worn = ctx->rdi;
++    const uint32_t id = MEM_U32(worn);
++    if (!own_dancer(id)) { orig_p3d_outfit_parts(ctx); return; }
++    if (!own_item(MEM_U32(worn + 4))) MEM_U32(worn + 4) = OWN_ITEM + g_outfit[id];
++    MEM_U32(worn + 8) = NO_HAIR, MEM_U32(worn + 0x0c) = MEM_U32(worn + 0x10) = NO_ACCESSORY;
++    MEM_U32(worn + 0x14) = NO_LENSES, MEM_U32(worn + 0x18) = NO_WIG;
++    answer(ctx, 1);
++}
++
++// Can the item edi go with what is worn, on the stack? Among a Persona 4 dancer's there is only the costume.
++void p3d_item_goes(GuestContext *ctx) {
++    if (own_item((uint32_t)ctx->rdi)) answer(ctx, 1);
++    else orig_p3d_item_goes(ctx);
++}
++
++// The picture of an item in the menus.
++void p3d_item_picture(GuestContext *ctx) {
++    if (own_item((uint32_t)ctx->rdi)) answer(ctx, call(ctx, 0xc51a0, 0, 0xff, 0, 0));
++    else orig_p3d_item_picture(ctx);
++}
++
++// The character in place edi of the cast. With a song of Persona 4 chosen, the start of the song (0x1adb56-0x1adcd3)
++// goes through its dancers instead.
++static int g_own_places;
++void p3d_place_character(GuestContext *ctx) {
++    enum { WITH_OUTFITS = 14 };
++    const uint64_t from = MEM_U64(ctx->rsp);
++    const uint32_t place = (uint32_t)ctx->rdi;
++    if (g_ready && g_own_places && from > 0x1adb56 && from < 0x1adcd3) answer(ctx, place <= WITH_OUTFITS ? place : 0);
++    else orig_p3d_place_character(ctx);
++}
++
++// The song select keeps what everyone wears by their place in the running title's cast, where Persona 4's
++// dancers stand by their number. When another title's song is chosen, those places get their dancers' first costume back.
++void p3d_persona4_clear_places(GuestContext *ctx, uint64_t work) {
++    enum { WORN = 0xb90, CHOSEN_LIST = 0x7e0, LISTS = 0xb8 };
++    if (!g_ready) return;
++    const uint64_t list = MEM_U64(work + LISTS + 8 * (uint64_t)(MEM_U16(work + CHOSEN_LIST) & 3));
++    const uint64_t entry = list ? call(ctx, 0x200790, list, 0, 0, 0) : 0;
++    const uint64_t data = entry ? call(ctx, 0x200990, entry, 0, 0, 0) : 0;
++    if (!data) return;
++    g_own_places = p3d_persona4_song(MEM_U32(data + 0x10));
++    if (g_own_places) { sounds_ready(ctx); return; } // starts to load them
++    for (uint32_t i = 0; i <= DANCERS; i++)
++        if (own_item(MEM_U32(work + WORN + 4 * i)))
++            MEM_U32(work + WORN + 4 * i) = (uint32_t)call(ctx, 0xc2970, call(ctx, 0xc8790, i, 0, 0, 0), 0, 0, 0);
 +}
 +
 +// ---- the talk during a song (danceVoiceSub.c) ----
@@ -15276,20 +16183,14 @@ index 0000000..a8f6671
 +    else orig(ctx);
 +}
 +
-+// edi = song, esi = level, rdx = {u32 partners[2]}, ecx = flags. Persona 4's takes the song's index and one partner.
++// edi = song, esi = level, rdx = {u32 partners[2]}, ecx = flags. Persona 4's takes one partner.
 +void p3d_talk_create(GuestContext *ctx) {
 +    g_talk = 0;
 +    if (!g_dancing || !recomp_persona4_base) { orig_p3d_talk_create(ctx); return; }
-+    const uint64_t songs = recomp_persona4_base + 0x548530;
-+    for (uint32_t i = 0; i < SONGS; i++) {
-+        if (MEM_U16(songs + 0x2c * i + 6) != g_song) continue;
-+        ctx->rdi = MEM_U16(songs + 0x2c * i + 4);
-+        ctx->rdx = MEM_U32(ctx->rdx);
-+        g_talk = talk(ctx, 0x6b1a0);
-+        answer(ctx, g_talk);
-+        return;
-+    }
-+    fail("a song without its record", g_song);
++    ctx->rdi = g_song;
++    ctx->rdx = MEM_U32(ctx->rdx);
++    g_talk = talk(ctx, 0x6b1a0);
++    answer(ctx, g_talk);
 +}
 +
 +void p3d_talk_costume(GuestContext *ctx) { talk_as(ctx, 0, orig_p3d_talk_costume); }    // Persona 4 has no lines about it
@@ -15323,7 +16224,7 @@ index 0000000..a8f6671
 +
 +// What the copied talk asks Persona 4's save data, answered as if all was played. It asks three functions that P3D has
 +// but never calls (0x53170, 0x5af10, 0x21f9d0), which are replaced here.
-+void p3d_persona4_may_talk(GuestContext *ctx) { // edi = song, esi = partner
++void p3d_persona4_may_talk(GuestContext *ctx) { // edi = the number of the song's music, esi = partner
 +    const uint64_t songs = recomp_persona4_base + 0x548530;
 +    for (uint32_t i = 0; i < SONGS; i++)
 +        if (MEM_U16(songs + 0x2c * i + 6) == (uint32_t)ctx->rdi) {
@@ -15332,11 +16233,15 @@ index 0000000..a8f6671
 +        }
 +    answer(ctx, 0);
 +}
-+// The display asks the same functions for the player's settings.
++// The display asks the same functions for the player's settings. Only its note input asks for MORE_BUTTONS (0x126db5, a
++// scratch with L1 and R1), in every frame that takes notes: there P3D's program (0x194424, 0x1944cd) has these hooks.
 +void p3d_persona4_flag(GuestContext *ctx) {
 +    enum { TALK_OFF = 0x61d, MORE_BUTTONS = 0x790 };
 +    const uint32_t flag = (uint32_t)ctx->rdi;
-+    answer(ctx, flag == MORE_BUTTONS ? call(ctx, 0x1fa1d0, 0x1620, 0, 0, 0) & 0xff : flag != TALK_OFF);
++    if (flag != MORE_BUTTONS) { answer(ctx, flag != TALK_OFF); return; }
++    ps4_hook_p3d_gameplay_input(ctx);
++    answer(ctx, call(ctx, 0x1fa1d0, 0x1620, 0, 0, 0) & 0xff);
++    ps4_hook_p3d_scratch_option(ctx);
 +}
 +void p3d_persona4_value(GuestContext *ctx) {
 +    static const uint8_t kSettings[][2] = {{6, 6}, {7, 7}, {0x0d, 0x0d}, {0x0f, 0x13}, {0x10, 0x14}}; // {4's, 3's}
@@ -15415,15 +16320,18 @@ index 0000000..a8f6671
 +uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) {
 +    // As at 0x8c110 of Persona 4: 1-30 in order, then the later ones.
 +    static const uint8_t later[] = {60, 61, 62, 79, 66, 67, 68, 69, 70, 71};
-+    if (!p3d_persona4_song(song) || song == 31 || song == 42) return 0;
++    if (!p3d_persona4_song(song) || song == 31 || song == 32) return 0;
 +    if (!g_titles) g_titles = call(ctx, 0xd8a80, static_text(ctx, 1), 0, 0, 0);
 +    ctx->rdi = song;
-+    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[song - 32]) : 0;
++    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[music_of(song) - 32]) : 0;
 +}
 +
 +void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part) {
 +    const uint32_t p = (uint32_t)*part;
 +    if (g_titles && p >= PART_OF_4 && p < PART_OF_4 + 80) *sheet = g_titles, *part = p - PART_OF_4;
++    // The faces in the menus: group (title - 1), part (character - 1). There are none for title 0.
++    enum { NO_FACES = 0xffff0000u, ANYONE = 0x20002 };
++    if (g_ready && p >= NO_FACES && p < NO_FACES + DANCERS) *part = ANYONE;
 +}
 +
 +// Before 0x777fa `call 0x205060`: the results draw the dancer's picture (r15 x r14) at (xmm0, xmm1). Positions are on
@@ -15471,6 +16379,12 @@ index 0000000..a8f6671
 +    return 1;
 +}
 +
++// Before 0x1b0869 and 0x1b10da `call 0x17fb10`: Start was chosen in the song select. Its songs have its wipes.
++void p3d_hook_start_wipe(GuestContext *ctx) {
++    (void)ctx;
++    g_wipe_wanted = g_ready && recomp_persona4_base && g_own_places;
++}
++
 +// For tests: P4_WIPE=all shows every one before the song.
 +int p3d_persona4_wipe_tour(GuestContext *ctx) {
 +    static int left = -1;
@@ -15495,6 +16409,7 @@ index 0000000..a8f6671
 +// Before 0x17fcac `xor r8d, r8d`: the wipe rbx loads the file rcx under the name rdx into rax.
 +void p3d_hook_wipe_file(GuestContext *ctx) {
 +    if (!g_wipe_wanted) return;
++    g_wipe_wanted = 0;
 +    const uint32_t wipe = choose_wipe(), n = wipe - WIPE_OF_4;
 +    const uint64_t work = ctx->rbx, group = ctx->rax, kind = ctx->rsi, name = ctx->rdx, path = ctx->rcx, rsp = ctx->rsp;
 +    MEM_U32(work + 0x0c) = wipe;
@@ -15543,10 +16458,10 @@ index 0000000..a8f6671
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..e535111
+index 0000000..b0ac211
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,57 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -15562,6 +16477,12 @@ index 0000000..e535111
 +int p3d_persona4_wipe_covers(GuestContext *ctx);
 +int p3d_persona4_ready(void);
 +int p3d_persona4_song(uint32_t song);
++// Answers for the saved costume and hair of a character edi, or returns 0: not one of Persona 4's.
++int p3d_persona4_saved_costume(GuestContext *ctx);
++int p3d_persona4_saved_hair(GuestContext *ctx);
++void p3d_persona4_clear_places(GuestContext *ctx, uint64_t work); // every frame of the song select
++int p3d_persona4_save_flag(uint32_t flag, int set); // of the flags 0xf000 to 0xf1ff: its value, -1: not one of them
++int p3d_persona4_song_listed(uint32_t song); // the menus show it
 +
 +// Replacements (P3D's addresses).
 +void p3d_stage_index(GuestContext *ctx);        // 0x58cb0 (song) -> the index of its tables
@@ -37921,7 +38842,7 @@ index f973376..0480457 100644
  }
  
 diff --git a/pkg/runtime/modules/libSceSaveData/ps4_savedata.c b/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
-index d8eb910..e481042 100644
+index d8eb910..f3752e3 100644
 --- a/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
 +++ b/pkg/runtime/modules/libSceSaveData/ps4_savedata.c
 @@ -1,4 +1,5 @@
@@ -38046,7 +38967,7 @@ index d8eb910..e481042 100644
  
      if (mkdir_p(slot->folder_path, 0755) != 0) {
          fprintf(stderr, "[ps4-recomp] WARN: Failed to create save directory: %s (errno=%d)\n",
-@@ -500,3 +531,648 @@ void shim_sceSaveDataSyncSaveDataMemory(GuestContext *ctx) {
+@@ -500,3 +531,654 @@ void shim_sceSaveDataSyncSaveDataMemory(GuestContext *ctx) {
      ctx->rax = (uint64_t)(int64_t)sceSaveDataSyncSaveDataMemory(ctx, syncParam);
      SHIM_RETURN();
  }
@@ -38224,6 +39145,10 @@ index d8eb910..e481042 100644
 +    return NULL;
 +}
 +
++static void (*g_observer)(const char *path, const char *name, bool writing);
++
++void ps4_savedata_observe(void (*observer)(const char *path, const char *name, bool writing)) { g_observer = observer; }
++
 +static int32_t save_data_mount2(GuestContext *ctx, uint64_t mount_addr, uint64_t result_addr) {
 +    const OrbisSaveDataMount2 *mount =
 +        (const OrbisSaveDataMount2 *)save_guest_ptr(ctx, mount_addr, sizeof(OrbisSaveDataMount2));
@@ -38329,6 +39254,7 @@ index d8eb910..e481042 100644
 +            "[ps4-recomp] sceSaveDataMount2: user=%d dir='%s' mode=0x%x blocks=%llu -> %s at '%s'%s\n",
 +            mount->userId, dir_name, mode, (unsigned long long)m->param.blocks, m->mount_point,
 +            m->host_path, exists ? "" : " (created)");
++    if (read_only && g_observer) g_observer(m->host_path, dir_name, false);
 +    return 0;
 +}
 +
@@ -38341,6 +39267,7 @@ index d8eb910..e481042 100644
 +        return ORBIS_SAVE_DATA_ERROR_NOT_MOUNTED;
 +    }
 +    int32_t ret = 0;
++    if (!m->read_only && g_observer) g_observer(m->host_path, m->dir_name, true);
 +    if (!m->read_only && !write_param_file(m->host_path, &m->param)) {
 +        ret = ORBIS_SAVE_DATA_ERROR_INTERNAL;
 +    }
@@ -38696,10 +39623,10 @@ index d8eb910..e481042 100644
 +SAVE_DATA_SHIM(sceSaveDataSetParam, op_set_param)
 +SAVE_DATA_SHIM(sceSaveDataSaveIcon, op_save_icon)
 diff --git a/pkg/runtime/modules/libSceSaveData/ps4_savedata.h b/pkg/runtime/modules/libSceSaveData/ps4_savedata.h
-index 4b5a630..55ecc5f 100644
+index 4b5a630..388bc8a 100644
 --- a/pkg/runtime/modules/libSceSaveData/ps4_savedata.h
 +++ b/pkg/runtime/modules/libSceSaveData/ps4_savedata.h
-@@ -10,14 +10,110 @@
+@@ -10,14 +10,114 @@
  extern "C" {
  #endif
  
@@ -38725,6 +39652,10 @@ index 4b5a630..55ecc5f 100644
 +#define ORBIS_SAVE_DATA_ERROR_BROKEN           ((int32_t)0x809f000f)
 +#define ORBIS_SAVE_DATA_ERROR_INVALID_LOGIN_USER ((int32_t)0x809f0011)
 +#define ORBIS_SAVE_DATA_ERROR_MEMORY_NOT_READY ((int32_t)0x809f0012)
++
++// Called for each save folder (its path and its name in the game): after it was opened to be read, writing = false, and
++// before it is closed after it could be written to, writing = true. For data of the port that belongs to a save.
++void ps4_savedata_observe(void (*observer)(const char *path, const char *name, bool writing));
 +
 +// Directory save data. Guest layouts (SDK 4.70, SysV): pointers are guest addresses.
 +#define ORBIS_SAVE_DATA_DIRNAME_MAXSIZE 32
@@ -38817,7 +39748,7 @@ index 4b5a630..55ecc5f 100644
  
  // SaveDataMemory structures (aligned with PS4 SysV ABI)
  typedef struct OrbisSaveDataMemoryData {
-@@ -106,6 +202,13 @@ void shim_sceSaveDataGetSaveDataMemory2(GuestContext *ctx);
+@@ -106,6 +206,13 @@ void shim_sceSaveDataGetSaveDataMemory2(GuestContext *ctx);
  void shim_sceSaveDataSetSaveDataMemory2(GuestContext *ctx);
  void shim_sceSaveDataSyncSaveDataMemory(GuestContext *ctx);
  
@@ -39248,10 +40179,10 @@ index 0000000..973dc09
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..ca9c034
+index 0000000..bcf2a10
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1353 @@
+@@ -0,0 +1,1364 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -39410,12 +40341,14 @@ index 0000000..ca9c034
 +}
 +
 +// The first folder in Documents that holds an extracted PS4 application with this title ID (nil: any).
++#define PERSONA4_JAPANESE @"persona4-japanese"
 +static NSString *find_game_dir(NSString *documents, NSString *title_id) {
 +    NSFileManager *fm = [NSFileManager defaultManager];
 +    NSArray<NSString *> *names = [[fm contentsOfDirectoryAtPath:documents error:nil]
 +        sortedArrayUsingSelector:@selector(compare:)];
 +    for (NSString *name in names) {
 +        NSString *dir = [documents stringByAppendingPathComponent:name];
++        if ([name isEqualToString:PERSONA4_JAPANESE]) continue; // a second copy of that game
 +        NSString *found = ps4_ios_game_title_id(dir);
 +        if (found && (!title_id.length || [found isEqualToString:title_id])) return dir;
 +    }
@@ -39452,6 +40385,15 @@ index 0000000..ca9c034
 +    NSString *other_dlc = [documents stringByAppendingPathComponent:@"addcont-other"];
 +    if ([NSFileManager.defaultManager fileExistsAtPath:other_dlc])
 +        setenv("PS4_OTHER_ADDCONT_DIR", other_dlc.fileSystemRepresentation, 0);
++    // The same for Persona 4: Dancing All Night, its DLC and a copy of it with Japanese voices.
++    NSString *four = ps4_ios_takes_persona4() ? find_game_dir(documents, PS4_PERSONA4_TITLE_ID) : nil;
++    if (four) setenv("PS4_PERSONA4_DIR", four.fileSystemRepresentation, 0);
++    static const struct { NSString *__unsafe_unretained name; const char *env; } extras[] = {
++        { @"addcont-persona4", "PS4_PERSONA4_DLC_DIR" }, { PERSONA4_JAPANESE, "PS4_PERSONA4_JAPANESE_DIR" } };
++    for (int i = 0; i < 2; i++) {
++        NSString *folder = [documents stringByAppendingPathComponent:extras[i].name];
++        if ([NSFileManager.defaultManager fileExistsAtPath:folder]) setenv(extras[i].env, folder.fileSystemRepresentation, 0);
++    }
 +    setenv("PS4_CONFIG_PATH", [documents stringByAppendingPathComponent:@"config.toml"].fileSystemRepresentation, 0);
 +    // The working directory may be read-only (the app bundle when the personal IPA carries
 +    // guest_image.bin, or a game folder used in place), so the GPU layer's cache and dump folder
@@ -39528,9 +40470,9 @@ index 0000000..ca9c034
 +        return [NSString stringWithFormat:@"Cannot enter %@: %s", image_dir, strerror(errno)];
 +
 +    // PS4_APP_DIR and the save, DLC and settings paths were set by prepare_paths().
-+    const char *other = getenv("PS4_OTHER_GAME_DIR"), *other_dlc = getenv("PS4_OTHER_ADDCONT_DIR");
-+    fprintf(stderr, "[ps4-ios] settings %s, saves %s, DLC %s, other game %s, its DLC %s\n", getenv("PS4_CONFIG_PATH"),
-+            getenv("PS4_SAVEDATA_DIR"), getenv("PS4_ADDCONT_DIR"), other ? other : "none", other_dlc ? other_dlc : "none");
++    const char *other = getenv("PS4_OTHER_GAME_DIR"), *other_dlc = getenv("PS4_OTHER_ADDCONT_DIR"), *four = getenv("PS4_PERSONA4_DIR");
++    fprintf(stderr, "[ps4-ios] settings %s, saves %s, DLC %s, other game %s, its DLC %s, Persona 4 %s\n", getenv("PS4_CONFIG_PATH"),
++            getenv("PS4_SAVEDATA_DIR"), getenv("PS4_ADDCONT_DIR"), other ? other : "none", other_dlc ? other_dlc : "none", four ? four : "none");
 +    // Development (set at launch, e.g. by tools/ios_device_run.py --env): a relative frame-dump folder is
 +    // taken under Documents, because the container path is not known to the launching side.
 +    const char *dump_dir = getenv("PS4_SCANOUT_DUMP_DIR");
@@ -40645,10 +41587,10 @@ index 0000000..eec9e8d
 +#endif // PS4_IOS_SETTINGS_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
 new file mode 100644
-index 0000000..429d7f4
+index 0000000..72eb34b
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_settings.m
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,363 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iPhone and iPad parts of the in-game settings menu (ps4_ios_settings.h).
 +#include <TargetConditionals.h>
@@ -40668,8 +41610,8 @@ index 0000000..429d7f4
 +// ---------------------------------------------------------------------------------------------
 +
 +// ACTION_CHOOSE + PS4SetupFolder and ACTION_DEFAULT + PS4SetupFolder choose and forget an optional folder.
-+enum { ACTION_IMPORT_SAVES, ACTION_LICENSES, ACTION_CHOOSE, ACTION_DEFAULT = ACTION_CHOOSE + 3 };
-+enum { FOLDERS = 3 };
++enum { ACTION_IMPORT_SAVES, ACTION_LICENSES, ACTION_CHOOSE, ACTION_DEFAULT = ACTION_CHOOSE + PS4SetupFolderCount };
++enum { FOLDERS = PS4SetupFolderCount };
 +
 +static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 +typedef struct {
@@ -40958,8 +41900,10 @@ index 0000000..429d7f4
 +        { "Folder", "Choose DLC folder", "Use the default DLC folder", "App folder/addcont" },
 +        { "Other game", "Choose other game's folder", "Forget the other game's folder", "Adds its songs and outfits" },
 +        { "Other game", "Choose other game's DLC", "Forget the other game's DLC", "App folder/addcont-other" },
++        { "Persona 4", "Choose Persona 4's folder", "Forget Persona 4's folder", "Adds its songs, in an app built with it" },
++        { "Persona 4", "Choose Persona 4's DLC", "Forget Persona 4's DLC", "App folder/addcont-persona4" },
 +    };
-+    for (int i = 0; i < FOLDERS; i++) {
++    for (int i = 0; i < (ps4_ios_takes_persona4() ? FOLDERS : PS4SetupFolderPersona4); i++) {
 +        add_row(view, ACTION_CHOOSE + i, PS4GPU_MENU_PAGE_DLC, folders[i].section, folders[i].choose,
 +                s.folder[i][0] ? s.folder[i] : folders[i].none, 0);
 +        if (s.folder[i][0]) add_row(view, ACTION_DEFAULT + i, PS4GPU_MENU_PAGE_DLC, folders[i].section, folders[i].reset, "", 0);
@@ -41012,10 +41956,10 @@ index 0000000..429d7f4
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h
 new file mode 100644
-index 0000000..83ce601
+index 0000000..66ad8e9
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,54 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// iOS first-launch setup (docs/decisions/0010-distribution-without-game-code.md, section 7): folder
 +// pickers for the game folder, the DLC folder and saves, used in place through security-scoped
@@ -41027,7 +41971,7 @@ index 0000000..83ce601
 +#import <UIKit/UIKit.h>
 +
 +// Resolves the stored bookmarks, starts security-scoped access and sets PS4_APP_DIR, PS4_ADDCONT_DIR,
-+// PS4_OTHER_GAME_DIR and PS4_OTHER_ADDCONT_DIR when they are not set already. Call before anything
++// PS4_OTHER_GAME_DIR and the other optional folders' variables when they are not set already. Call before anything
 +// reads the settings.
 +void ps4_ios_setup_apply_bookmarks(void);
 +
@@ -41036,8 +41980,13 @@ index 0000000..83ce601
 +
 +// The optional folders chosen on the setup or settings screen: the DLC (default Documents/addcont), the
 +// other Persona Dancing game, whose songs, dancers and outfits are added to this one (default: its
-+// folder in Documents, if any), and the other game's DLC (default Documents/addcont-other).
-+typedef NS_ENUM(NSInteger, PS4SetupFolder) { PS4SetupFolderDLC, PS4SetupFolderOtherGame, PS4SetupFolderOtherDLC };
++// folder in Documents, if any), the other game's DLC (default Documents/addcont-other), and for Persona 3
++// Persona 4: Dancing All Night (default: its folder in Documents) and its DLC (default Documents/addcont-persona4).
++typedef NS_ENUM(NSInteger, PS4SetupFolder) {
++    PS4SetupFolderDLC, PS4SetupFolderOtherGame, PS4SetupFolderOtherDLC, PS4SetupFolderPersona4, PS4SetupFolderPersona4DLC,
++    PS4SetupFolderCount,
++};
++#define PS4_PERSONA4_TITLE_ID @"CUSA12112"
 +
 +// The chosen folder (resolved at launch or chosen since), or nil for the default.
 +NSString *ps4_ios_setup_folder(PS4SetupFolder which);
@@ -41049,6 +41998,8 @@ index 0000000..83ce601
 +NSString *ps4_ios_game_title_id(NSString *folder);
 +// The title ID of the game whose songs can be added to the one this app was built for, or nil.
 +NSString *ps4_ios_other_title_id(void);
++// Persona 4's songs can be added to the game this app was built for.
++BOOL ps4_ios_takes_persona4(void);
 +
 +// Copies a folder tree on a background queue. merge: copy into an existing folder (files with the same
 +// name are replaced); otherwise the target must not exist and a failed copy is removed. progress and
@@ -41065,10 +42016,10 @@ index 0000000..83ce601
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
 new file mode 100644
-index 0000000..a714aeb
+index 0000000..d0ae778
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_setup.m
-@@ -0,0 +1,685 @@
+@@ -0,0 +1,714 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// iOS first-launch setup screen (ps4_ios_setup.h).
 +#include <TargetConditionals.h>
@@ -41091,8 +42042,11 @@ index 0000000..a714aeb
 +    { @"PS4RecompDLCFolderBookmark", "PS4_ADDCONT_DIR", @"DLC", @"addcont" },
 +    { @"PS4RecompOtherGameFolderBookmark", "PS4_OTHER_GAME_DIR", @"other game's", nil }, // copied under its own name
 +    { @"PS4RecompOtherDLCFolderBookmark", "PS4_OTHER_ADDCONT_DIR", @"other game's DLC", @"addcont-other" },
++    { @"PS4RecompPersona4FolderBookmark", "PS4_PERSONA4_DIR", @"Persona 4", nil }, // copied under its own name
++    { @"PS4RecompPersona4DLCFolderBookmark", "PS4_PERSONA4_DLC_DIR", @"Persona 4 DLC", @"addcont-persona4" },
 +};
 +enum { FOLDER_COUNT = sizeof(kFolders) / sizeof(kFolders[0]) };
++_Static_assert(FOLDER_COUNT == PS4SetupFolderCount, "a folder without its entry");
 +static NSString *g_folders[FOLDER_COUNT]; // the bookmarked folders (resolved at launch or chosen since)
 +
 +static NSString *documents_path(void) {
@@ -41160,20 +42114,27 @@ index 0000000..a714aeb
 +    return @(title_id);
 +}
 +
-+NSString *ps4_ios_other_title_id(void) {
++static NSString *own_title_id(void) {
 +    NSString *own = [NSBundle.mainBundle objectForInfoDictionaryKey:@"PS4RecompTitleID"];
 +    if (!own.length && getenv("PS4_APP_DIR")) own = ps4_ios_game_title_id(@(getenv("PS4_APP_DIR")));
-+    return @{ @"CUSA12636": @"CUSA12380", @"CUSA12380": @"CUSA12636" }[own ?: @""];
++    return own ?: @"";
 +}
++
++NSString *ps4_ios_other_title_id(void) {
++    return @{ @"CUSA12636": @"CUSA12380", @"CUSA12380": @"CUSA12636" }[own_title_id()];
++}
++
++BOOL ps4_ios_takes_persona4(void) { return [own_title_id() isEqualToString:@"CUSA12636"]; }
 +
 +// Why a folder cannot be used as this optional folder, or nil.
 +static NSString *check_folder(PS4SetupFolder which, NSURL *url) {
-+    if (which == PS4SetupFolderOtherGame) {
-+        NSString *title_id = ps4_ios_game_title_id(url.path), *expected = ps4_ios_other_title_id();
++    if (which == PS4SetupFolderOtherGame || which == PS4SetupFolderPersona4) {
++        const BOOL four = which == PS4SetupFolderPersona4;
++        NSString *title_id = ps4_ios_game_title_id(url.path), *expected = four ? PS4_PERSONA4_TITLE_ID : ps4_ios_other_title_id();
 +        if (!title_id) return @"This folder is not an extracted game folder. It needs eboot.bin and sce_sys/param.sfo.";
 +        if (![title_id isEqualToString:expected ?: @""])
-+            return [NSString stringWithFormat:@"This folder holds %@. Choose the folder of the other game (%@).", title_id,
-+                                              expected ?: @"none for this app"];
++            return [NSString stringWithFormat:@"This folder holds %@. Choose the folder of %@ (%@).", title_id,
++                                              four ? @"Persona 4: Dancing All Night" : @"the other game", expected ?: @"none for this app"];
 +        return nil;
 +    }
 +    // A folder of packages that were not extracted would list no add-ons.
@@ -41299,7 +42260,7 @@ index 0000000..a714aeb
 +}
 +
 +// The setup screen's name of each optional folder, in PS4SetupFolder order; -1 for the game and saves.
-+static NSString *const kFolderKeys[] = { @"dlc", @"other", @"otherdlc" };
++static NSString *const kFolderKeys[] = { @"dlc", @"other", @"otherdlc", @"four", @"fourdlc" };
 +static NSInteger folder_index(NSString *what) {
 +    for (NSInteger i = 0; i < FOLDER_COUNT; i++)
 +        if ([what isEqualToString:kFolderKeys[i]]) return i;
@@ -41446,7 +42407,16 @@ index 0000000..a714aeb
 +        [self addButton:_pending[@"otherdlc"] ? @"Remove Other Game's DLC Selection" : @"Choose Other Game's DLC Folder…"
 +                 action:@selector(pickOtherDLC) kind:PS4UIButtonSecondary];
 +        [self addDetail:_pending[@"otherdlc"].lastPathComponent ?: _installed[@"otherdlc"] ?: ps4_ios_setup_folder(PS4SetupFolderOtherDLC)];
-+        [self addButton:(_pending[@"dlc"] || _pending[@"saves"] || _pending[@"other"] || _pending[@"otherdlc"]) ? @"Import" : @"Continue Without Extras"
++        if (ps4_ios_takes_persona4()) {
++            [self addDetail:@"With Persona 4: Dancing All Night, an app that was built with it can play its songs too."];
++            [self addButton:_pending[@"four"] ? @"Remove Persona 4 Selection" : @"Choose Persona 4 Folder…"
++                     action:@selector(pickFour) kind:PS4UIButtonSecondary];
++            [self addDetail:_pending[@"four"].lastPathComponent ?: _installed[@"four"] ?: ps4_ios_setup_folder(PS4SetupFolderPersona4)];
++            [self addButton:_pending[@"fourdlc"] ? @"Remove Persona 4 DLC Selection" : @"Choose Persona 4 DLC Folder…"
++                     action:@selector(pickFourDLC) kind:PS4UIButtonSecondary];
++            [self addDetail:_pending[@"fourdlc"].lastPathComponent ?: _installed[@"fourdlc"] ?: ps4_ios_setup_folder(PS4SetupFolderPersona4DLC)];
++        }
++        [self addButton:[self nextPending] ? @"Import" : @"Continue Without Extras"
 +                 action:@selector(beginImport) kind:PS4UIButtonPrimary];
 +        [self addButton:@PS4_UI_LABEL_BACK action:@selector(back) kind:PS4UIButtonSecondary];
 +        break;
@@ -41464,6 +42434,8 @@ index 0000000..a714aeb
 +        [self addDetail:_installed[@"saves"]];
 +        [self addDetail:_installed[@"other"]];
 +        [self addDetail:_installed[@"otherdlc"]];
++        [self addDetail:_installed[@"four"]];
++        [self addDetail:_installed[@"fourdlc"]];
 +        [self addButton:@"Play" action:@selector(startTapped) kind:PS4UIButtonPrimary];
 +        break;
 +    }
@@ -41601,6 +42573,8 @@ index 0000000..a714aeb
 +- (void)pickSaves { [self pick:@"saves"]; }
 +- (void)pickOther { [self pick:@"other"]; }
 +- (void)pickOtherDLC { [self pick:@"otherdlc"]; }
++- (void)pickFour { [self pick:@"four"]; }
++- (void)pickFourDLC { [self pick:@"fourdlc"]; }
 +
 +- (void)clearSelection:(NSString *)what {
 +    if ([_scoped containsObject:what]) [_pending[what] stopAccessingSecurityScopedResource];
@@ -41697,9 +42671,15 @@ index 0000000..a714aeb
 +    [self importNext];
 +}
 +
++// The selection to import next, or nil.
++- (NSString *)nextPending {
++    for (NSString *what in @[ @"game", @"dlc", @"saves", @"other", @"otherdlc", @"four", @"fourdlc" ])
++        if (_pending[what]) return what;
++    return nil;
++}
++
 +- (void)importNext {
-+    NSString *what = _pending[@"game"] ? @"game" : _pending[@"dlc"] ? @"dlc" : _pending[@"saves"] ? @"saves"
-+                   : _pending[@"other"] ? @"other" : _pending[@"otherdlc"] ? @"otherdlc" : nil;
++    NSString *what = [self nextPending];
 +    if (!what) {
 +        [self showStep:SetupReady];
 +        return;
@@ -41710,7 +42690,7 @@ index 0000000..a714aeb
 +        return;
 +    }
 +    const NSInteger folder = folder_index(what);
-+    BOOL game = [what isEqualToString:@"game"] || folder == PS4SetupFolderOtherGame;
++    BOOL game = [what isEqualToString:@"game"] || folder == PS4SetupFolderOtherGame || folder == PS4SetupFolderPersona4;
 +    NSString *name = game ? source.lastPathComponent : folder >= 0 ? kFolders[folder].copy : @"saves";
 +    if (!name.length || [name isEqualToString:@"/"] || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
 +        (game && ([name.lowercaseString isEqualToString:@"saves"] || [name.lowercaseString hasPrefix:@"addcont"]))) {

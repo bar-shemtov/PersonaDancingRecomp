@@ -78,7 +78,8 @@ static int same(const Ps4Settings *a, const Ps4Settings *b) {
            a->window_height == b->window_height && same_input(&a->input, &b->input) &&
            a->game_mouse == b->game_mouse && !strcmp(a->dlc_folder, b->dlc_folder) &&
            !strcmp(a->save_folder, b->save_folder) && !strcmp(a->other_game_folder, b->other_game_folder) &&
-           !strcmp(a->other_dlc_folder, b->other_dlc_folder) && a->scaling_filter == b->scaling_filter &&
+           !strcmp(a->other_dlc_folder, b->other_dlc_folder) &&
+           !memcmp(a->persona4_folder, b->persona4_folder, sizeof a->persona4_folder) && a->scaling_filter == b->scaling_filter &&
            a->sharpness == b->sharpness && a->anisotropy == b->anisotropy && a->anti_aliasing == b->anti_aliasing &&
            a->pause_button == b->pause_button && a->touch_controls == b->touch_controls &&
            a->button_icons == b->button_icons && a->menu_look == b->menu_look;
@@ -983,6 +984,43 @@ static void other_game_checks(const char *dir) {
     env_clear();
 }
 
+/* --- [persona4]: its three folders --- */
+static void persona4_checks(const char *dir) {
+    Ps4Settings s, d, back;
+    Ps4Config cfg;
+    char err[256], out[1024], path[1024], expect[1200], text[8192];
+    ps4_config_defaults(&d);
+    s = d;
+    int rc = ps4_config_parse("[persona4]\ndlc = \"x\"\n", &s, err, sizeof(err));
+    check("unknown [persona4] key rejected", rc == -1 && strstr(err, "unknown key 'persona4.dlc'") && same(&s, &d), err);
+    rc = ps4_config_parse("[persona4]\nfolder = \"a\"\nfolder = \"b\"\n", &s, err, sizeof(err));
+    check("a second [persona4] folder rejected", rc == -1 && same(&s, &d), err);
+    strcpy(s.persona4_folder[PS4_PERSONA4_GAME], "games/p4d");
+    strcpy(s.persona4_folder[PS4_PERSONA4_DLC], "/dlc 4");
+    strcpy(s.persona4_folder[PS4_PERSONA4_JAPANESE], "~/\"undub\"");
+    back = d;
+    rc = ps4_config_format(&s, text, sizeof(text)) > 0 ? ps4_config_parse(text, &back, err, sizeof(err)) : -2;
+    check("format writes [persona4] and round-trips", rc == 0 && same(&back, &s), err);
+
+    snprintf(path, sizeof(path), "%s/persona4/config.toml", dir);
+    env_clear();
+    env_put("HOME", "/Users/tester");
+    ps4_config_load(&cfg, path, fake_getenv);
+    check("no file: no Persona 4", ps4_config_persona4_folder(&cfg, fake_getenv, PS4_PERSONA4_GAME, out, sizeof(out)) == 0, "set");
+    write_text_file(path, "[persona4]\nfolder = \"p4d\"\njapaneseFolder = \"~/undub\"\n");
+    ps4_config_load(&cfg, path, fake_getenv);
+    snprintf(expect, sizeof(expect), "%s/persona4/p4d", dir);
+    rc = ps4_config_persona4_folder(&cfg, fake_getenv, PS4_PERSONA4_GAME, out, sizeof(out));
+    check("relative Persona 4 folder resolves against the config file's folder", rc == 1 && !strcmp(out, expect), out);
+    rc = ps4_config_persona4_folder(&cfg, fake_getenv, PS4_PERSONA4_JAPANESE, out, sizeof(out));
+    check("its Japanese folder is a setting of its own", rc == 1 && !strcmp(out, "/Users/tester/undub"), out);
+    check("its DLC folder stays unset", ps4_config_persona4_folder(&cfg, fake_getenv, PS4_PERSONA4_DLC, out, sizeof(out)) == 0, out);
+    env_put("PS4_PERSONA4_DLC_DIR", "/dlc");
+    rc = ps4_config_persona4_folder(&cfg, fake_getenv, PS4_PERSONA4_DLC, out, sizeof(out));
+    check("PS4_PERSONA4_DLC_DIR sets it for one run", rc == 1 && !strcmp(out, "/dlc"), out);
+    env_clear();
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s <empty scratch directory>\n", argv[0]);
@@ -995,6 +1033,7 @@ int main(int argc, char **argv) {
     dlc_checks(argv[1]);
     save_checks(argv[1]);
     other_game_checks(argv[1]);
+    persona4_checks(argv[1]);
     path_checks();
     printf("SUMMARY pass=%d fail=%d\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

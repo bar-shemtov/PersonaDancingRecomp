@@ -1375,7 +1375,7 @@
       "address": "0x18a2e0",
       "function": "p3d_display_give_results",
       "expect": "push rbp",
-      "reason": "Persona 4: gets the tasks of the results; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
+      "reason": "Persona 4: gets a replay to play; in its songs its own display does it (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "kind": "replace",
@@ -1554,6 +1554,294 @@
       "function": "p3d_hook_finale_camera",
       "expect": "cmp dword ptr [r13+0x260], 0x2",
       "reason": "Persona 4: takes the camera of the summoning in the finale, for which P3D's program has no camera (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19fab0",
+      "function": "p3d_song_total",
+      "expect": "lea rax, ptr [rip+0x766b69]",
+      "reason": "Persona 4: how many songs the list of the menus goes through (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19fd60",
+      "function": "p3d_song_marks",
+      "expect": "mov eax, dword ptr [rdi+0x8]",
+      "reason": "Persona 4: which title's list a song record belongs to (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1c3546",
+      "function": "p3d_hook_list_entry",
+      "expect": "mov edi, dword ptr [rbp-0x30]",
+      "reason": "Persona 4: the place of its songs in the list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b22a0",
+      "function": "p3d_hook_song_row",
+      "expect": "cmp dword ptr [rcx-0x4], edi",
+      "reason": "Persona 4: is its song edi NEW; the row of the table of opened songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b24c0",
+      "function": "p3d_hook_song_row",
+      "expect": "cmp dword ptr [rcx-0x4], edi",
+      "reason": "Persona 4: is its song edi NEW; the row of the table of opened songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b2c00",
+      "function": "p3d_hook_song_row",
+      "expect": "cmp dword ptr [rcx-0x4], edi",
+      "reason": "Persona 4: is its song edi NEW; the row of the table of opened songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b2c70",
+      "function": "p3d_hook_song_row",
+      "expect": "cmp dword ptr [rcx-0x4], edi",
+      "reason": "Persona 4: is its song edi NEW; the row of the table of opened songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b2ea0",
+      "function": "p3d_hook_song_row",
+      "expect": "cmp dword ptr [rcx-0x4], edi",
+      "reason": "Persona 4: is its song edi NEW; the row of the table of opened songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1acd94",
+      "function": "p3d_hook_chosen_song_row",
+      "expect": "cmp dword ptr [rax-0x4], edi",
+      "reason": "Persona 4: its chosen song edi is no longer NEW (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc60a0",
+      "function": "p3d_song_crowned",
+      "expect": "push rbp",
+      "reason": "Persona 4: has its song esi a crown in the list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc6150",
+      "function": "p3d_song_crown",
+      "expect": "push rbp",
+      "reason": "Persona 4: gives its song esi the crown (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc2af0",
+      "function": "p3d_save_costume",
+      "expect": "push rbp",
+      "reason": "Persona 4: saves the costume of its dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc2cc0",
+      "function": "p3d_saved_accessory",
+      "expect": "push rbp",
+      "reason": "Persona 4: its dancers wear no accessories of the other casts (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc3680",
+      "function": "p3d_saved_lenses",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for contact lenses (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc39d0",
+      "function": "p3d_saved_wig",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for wigs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc2ff0",
+      "function": "p3d_save_accessories",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for saving them (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc34a0",
+      "function": "p3d_save_hair",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for hair (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc37f0",
+      "function": "p3d_save_lenses",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for contact lenses (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc3b40",
+      "function": "p3d_save_wig",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for wigs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc80c0",
+      "function": "p3d_new_kind",
+      "expect": "push rbp",
+      "reason": "Persona 4: nothing of its dancer edi is NEW (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc2970",
+      "function": "p3d_default_costume",
+      "expect": "xor ecx, ecx",
+      "reason": "Persona 4: the first outfit of its dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc6520",
+      "function": "p3d_item_fits",
+      "expect": "mov eax, edi",
+      "reason": "Persona 4: can its dancer esi wear the item edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xcf380",
+      "function": "p3d_item_owned",
+      "expect": "push rbp",
+      "reason": "Persona 4: are its outfits owned (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc6fb0",
+      "function": "p3d_item_name",
+      "expect": "push rbp",
+      "reason": "Persona 4: the names of its outfits (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc66e0",
+      "function": "p3d_costume_hair",
+      "expect": "push rbp",
+      "reason": "Persona 4: its outfits bring their hair with the model (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1aa770",
+      "function": "p3d_item_number",
+      "expect": "push rbp",
+      "reason": "Persona 4: the number of its outfit in the file names (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xff470",
+      "function": "p3d_outfit_parts",
+      "expect": "push rbp",
+      "reason": "Persona 4: what its dancer wears goes together (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xff600",
+      "function": "p3d_item_goes",
+      "expect": "push rbp",
+      "reason": "Persona 4: the same for an item of a list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc7520",
+      "function": "p3d_item_picture",
+      "expect": "push rbp",
+      "reason": "Persona 4: the picture of its outfit in the menus (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19fe40",
+      "function": "p3d_song_partner_at",
+      "expect": "push rbp",
+      "reason": "Persona 4: who the partners of its songs are (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc7ef0",
+      "function": "p3d_item_new_flag",
+      "expect": "push rbp",
+      "reason": "Persona 4: its outfits are never NEW (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc7cc0",
+      "function": "p3d_item_banned",
+      "expect": "push rbp",
+      "reason": "Persona 4: are its outfits kept out of RANDOM (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc7e50",
+      "function": "p3d_ban_item",
+      "expect": "push rbp",
+      "reason": "Persona 4: keeps them out (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x3a5bf0",
+      "function": "p3d_hook_file_limits",
+      "expect": "push rbp",
+      "reason": "Persona 4: room for the archives of all games and add-ons in the file system (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc8790",
+      "function": "p3d_place_character",
+      "expect": "push rbp",
+      "reason": "Persona 4: who dances for the places of the cast when one of its songs starts (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b0869",
+      "function": "p3d_hook_start_wipe",
+      "expect": "call 0x17fb10",
+      "reason": "Persona 4: the wipe after Start for its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1b10da",
+      "function": "p3d_hook_start_wipe",
+      "expect": "call 0x17fb10",
+      "reason": "Persona 4: the wipe after Start for its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19d970",
+      "function": "p3d_replay_place",
+      "expect": "push rbp",
+      "reason": "Persona 4: where the replays of its songs are (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19db80",
+      "function": "p3d_replay_size",
+      "expect": "push rbp",
+      "reason": "Persona 4: how long they may be (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19e960",
+      "function": "p3d_replay_store",
+      "expect": "push rbp",
+      "reason": "Persona 4: keeps one (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1f51b0",
+      "function": "p3d_hook_play_sound",
+      "expect": "push rbp",
+      "reason": "Persona 4: a player starts a sound (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x59b20",
+      "function": "p3d_hook_music_files",
+      "expect": "push rbp",
+      "reason": "Persona 4: the names of a song's music files (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x20c614",
+      "function": "p3d_hook_file_read",
+      "expect": "mov dword ptr [r14+0x4], 0x12",
+      "reason": "Persona 4: a file was read; makes the round pictures of its songs with a movie (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }
