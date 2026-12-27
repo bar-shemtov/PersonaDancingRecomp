@@ -119,6 +119,9 @@ Touch: during a song, long-press the pause button at the top centre, or beside t
 iPhone Duo (a tap pauses the game);
 elsewhere hold two fingers still for one second. The game sees no input while the menu is open.
 
+The menu's first page, **GAMES**, shows which of the three games are in this one, with their songs and add-ons, and
+switches between the menus of Persona 3 and Persona 5. **DLC** lists the add-ons of each game.
+
 **Keyboard** (remappable): arrows or WASD for the d-pad; Space, Return, K or Z for Cross; L, O or X
 for Circle; J, U or C for Square; I, Y or V for Triangle; Q and E for L1 and R1; 1 and Left Shift for
 L2; 2, 3, Left Control and Right Shift for R2; R, Tab, P or M for Options. Cmd-Q quits; Ctrl-Cmd-F
