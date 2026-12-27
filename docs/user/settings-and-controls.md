@@ -131,6 +131,9 @@ the finger. Hardware keyboards work on iPad.
 
 ## Known limits
 
+- In Persona 5's menus some lists take a tap or click for another row: outfits, CUSTOMIZE, TUTORIAL, SOCIAL, the pause menu.
+  Use a controller, the keyboard or a drag there.
+- In Persona 5's menus the pictures of Persona 4's songs without a dancer have a gray square around them.
 - In the partner picker, lists longer than eight entries support dragging the list or using
   directional controls. Tapping or clicking a row directly is disabled for those lists.
 - Short frame-rate dips: about 13 to 36 fps for roughly 4 seconds after a save, and 35 to 47 fps
