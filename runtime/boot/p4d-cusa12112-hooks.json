@@ -1,0 +1,41 @@
+{
+  "executable_sha256": "69af2592dc1ace84cdbaaebebc916a28624a2465d9bccaf68fc76ab13cf69c0a",
+  "hooks": [
+    {
+      "address": "0x11f28d",
+      "function": "p4d_hook_input_flags",
+      "expect": "mov rdi, r14",
+      "reason": "Persona 4's song display, scratchmiss: a song starts, r14 = its input (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x11a591",
+      "function": "p4d_hook_note_pressed",
+      "expect": "test dl, 0x40",
+      "reason": "Persona 4's song display, autoscratch: r13 = a note, r8d = its judgement now, r15d = what was pressed (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x11ac50",
+      "function": "p4d_hook_note_judged",
+      "expect": "mov rax, qword ptr [rbp-0x40]",
+      "reason": "Persona 4's song display, autoscratch: the note is done, r15d = what was pressed (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x12ac99",
+      "function": "p4d_hook_note_speed",
+      "expect": "vmovss dword ptr [rsp+0x40], xmm0",
+      "reason": "Persona 4's song display, speedchange: xmm0 = how long notes are seen, r13 = the display's data (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x12b0a1",
+      "function": "p4d_hook_note_place",
+      "expect": "mov dword ptr [rsp+0xb0], eax",
+      "reason": "Persona 4's song display, waver: r14 = a note, (ebx, eax) = where it comes from, [rsp+0x70] = its way (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x12bfb1",
+      "function": "p4d_hook_note_pair",
+      "expect": "vsubss xmm0, xmm4, xmm2",
+      "reason": "Persona 4's song display, waver: the line between two notes, (xmm2, xmm1) = the other end (pkg/runtime/games/p3d/p3d_persona4.c)"
+    }
+  ]
+}

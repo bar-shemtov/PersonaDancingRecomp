@@ -36,9 +36,8 @@ PROFILES = (
                 ROOT / "runtime/boot/p5d-cusa12380-hooks.json"),
 )
 
-# Not a game this project builds by itself: P3D plays its songs and copies its screen wipes. The one supported
-# executable is named by the graft profile.
-PERSONA4 = GameProfile("p4d", "CUSA12112", "Persona 4: Dancing All Night", ROOT / "runtime/boot/graft-p4d-into-p3d.json")
+# Not a game this project builds by itself: P3D plays its songs with functions copied from it. The hooks are in those.
+PERSONA4 = GameProfile("p4d", "CUSA12112", "Persona 4: Dancing All Night", ROOT / "runtime/boot/p4d-cusa12112-hooks.json")
 
 
 def graft(source: GameProfile, target: GameProfile) -> Path:

@@ -242,5 +242,13 @@
     "0x3a24d0": "0x4080f0",
     "0x517c30": "0x5c9aa0",
     "0x52b0e0": "0x5cf2f8"
-  }
+  },
+  "hooks": [
+    "p4d_hook_input_flags",
+    "p4d_hook_note_pressed",
+    "p4d_hook_note_judged",
+    "p4d_hook_note_speed",
+    "p4d_hook_note_place",
+    "p4d_hook_note_pair"
+  ]
 }
