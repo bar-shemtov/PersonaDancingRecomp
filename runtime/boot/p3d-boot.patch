@@ -13626,10 +13626,10 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..71302cb
+index 0000000..5b15565
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,464 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -13655,6 +13655,7 @@ index 0000000..71302cb
 +//   are filled at boot; the add-ons themselves come from [otherGame] dlcFolder.
 +// - The captions at the start of a song (dancer and artist) are only in the other game's folder.
 +#include "p3d_other_game.h"
++#include "p3d_persona4.h"
 +#include "p3d_title.h"
 +#include "p3d_progress.h"
 +
@@ -13891,6 +13892,7 @@ index 0000000..71302cb
 +    orig_p3d_mount_base_archives(ctx);
 +    for (size_t i = 0; i < sizeof kGames / sizeof kGames[0]; i++)
 +        if (!strcmp(ps4_game->title_id, kGames[i].base)) g_other = &kGames[i];
++    p3d_persona4_mount(ctx);
 +    if (!mount_other_game()) return;
 +    const uint32_t media = bind_archive(ctx, MOUNT_POINT "/data/ps4.cpk");
 +    const uint32_t data = bind_archive(ctx, MOUNT_POINT "/data/data.cpk");
@@ -13978,7 +13980,7 @@ index 0000000..71302cb
 +}
 +
 +void p3d_song_addon(GuestContext *ctx) {
-+    if (!p3d_other_game_song((uint32_t)ctx->rdi)) {
++    if (!p3d_other_game_song((uint32_t)ctx->rdi) && !p3d_persona4_song((uint32_t)ctx->rdi)) {
 +        orig_p3d_song_addon(ctx);
 +        return;
 +    }
@@ -14133,6 +14135,587 @@ index 0000000..df626a3
 +// Called by p3d_hook_sprite_part (0x45c0d; rbx = sheet, esi = part): points a marked title part at the
 +// other game's title sheet.
 +void p3d_other_game_sprite_part(GuestContext *ctx);
+diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
+new file mode 100644
+index 0000000..c785b02
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_persona4.c
+@@ -0,0 +1,532 @@
++// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
++//
++// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
++// table names ..._p4.arc and song group 0, which is empty. P4D's files have the same formats, and its songs
++// (1-42) and dancers (1-32) are numbered for that title. So they keep their numbers:
++//
++// - The disc's two archives are bound below the game's own.
++// - The song records come from P4D's own program file, whose table has the same fields. They are not put in song
++//   group 0: the game numbers all songs through, so that would shift the others.
++// - The per-song tables (stage, events, screen effects) of title 0 are read from P4D's archives.
++// - P4D names its players' files a little differently; the paths are changed when a file is opened.
++#include "p3d_persona4.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++
++#include "p3d_config_menu.h"
++#include "ps4_sfo.h"
++#include "ps4_vfs.h"
++#include "recomp_runtime.h"
++
++void orig_p3d_stage_index(GuestContext *ctx);
++void orig_p3d_stage_song(GuestContext *ctx);
++void orig_p3d_stage_format(GuestContext *ctx);
++void orig_p3d_stage_adjust_count(GuestContext *ctx);
++void orig_p3d_stage_adjust(GuestContext *ctx);
++void orig_p3d_stage_screen_count(GuestContext *ctx);
++void orig_p3d_stage_screen(GuestContext *ctx);
++void orig_p3d_stage_persona_count(GuestContext *ctx);
++void orig_p3d_stage_persona(GuestContext *ctx);
++void orig_p3d_stage_event(GuestContext *ctx);
++void orig_p3d_partner_type(GuestContext *ctx);
++void orig_p3d_voice_caster(GuestContext *ctx);
++void orig_p3d_play_record(GuestContext *ctx);
++void orig_p3d_equip_table(GuestContext *ctx);
++void orig_p3d_index_song(GuestContext *ctx);
++void orig_p3d_song_record(GuestContext *ctx);
++void orig_p3d_song_exists(GuestContext *ctx);
++void orig_p3d_song_partner(GuestContext *ctx);
++void orig_p3d_song_add_partner(GuestContext *ctx);
++void orig_p3d_is_dancer(GuestContext *ctx);
++
++#define MOUNT_POINT "/persona4"
++#define SONGS 42u
++#define DANCERS 32u
++#define FIRST_INDEX 1000u // above the indices of the other titles' tables
++
++enum { STAGE_FORMAT, STAGE_EVENT, MOTION_ADJUST, SCREEN_EFFECT, PERSONA_EVENT, STAGE_ENEMY, TABLES };
++static const char *const kTables[TABLES] = {"stage_format", "stage_event", "motion_adjust", "screen_effect", "persona_event", "stage_enemy"};
++
++static int g_ready;
++static uint64_t g_entry[TABLES][SONGS + 1]; // guest address of {u64, u64, u64 data, u32 size}, 0 when there is none
++static uint64_t g_songs; // SONGS + 1 records of SONG_SIZE
++static uint64_t g_partner_types, g_voice_casters;
++
++static void fail(const char *what, uint64_t value) {
++    fprintf(stderr, "FATAL: [persona4] %s (0x%llx)\n", what, (unsigned long long)value);
++    abort();
++}
++
++int p3d_persona4_ready(void) { return g_ready; }
++int p3d_persona4_song(uint32_t song) { return g_ready && song >= 1 && song <= SONGS; }
++
++// ---- reading P4D's archives (CRI CPK) ----
++
++static uint32_t be16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
++static uint32_t be32(const uint8_t *p) { return be16(p) << 16 | be16(p + 2); }
++static uint64_t be64(const uint8_t *p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
++static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
++
++typedef struct { uint8_t *data; size_t size; } Bytes;
++
++static Bytes read_at(FILE *f, uint64_t offset, uint64_t size) {
++    Bytes b = {0};
++    if (!size || size > (64u << 20) || fseeko(f, (off_t)offset, SEEK_SET)) return b;
++    b.data = malloc(size + 1);
++    if (b.data && fread(b.data, 1, size, f) == size) { b.size = size; b.data[size] = 0; return b; }
++    free(b.data);
++    b.data = NULL;
++    return b;
++}
++
++// A cell of an @UTF table as a number, or as a string through text. Returns 0 without that column.
++static int utf_cell(const Bytes *t, uint32_t row, const char *name, uint64_t *number, const char **text) {
++    const uint8_t *b = t->data;
++    const size_t rows = be16(b + 10) + 8u, strings = be32(b + 12) + 8u;
++    const uint32_t columns = be16(b + 24), row_size = be16(b + 26);
++    size_t p = 32, in_row = rows + (size_t)row * row_size;
++    static const uint8_t sizes[] = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8, 4, 8};
++    for (uint32_t c = 0; c < columns; c++) {
++        if (p + 9 > t->size) return 0;
++        uint8_t flags = b[p++];
++        if (!flags) { p += 3; flags = b[p++]; }
++        const char *column = "";
++        if (flags & 0x10) { column = (const char *)b + strings + be32(b + p); p += 4; }
++        if ((flags & 15) > 11 || column > (const char *)b + t->size) return 0;
++        const uint32_t size = sizes[flags & 15];
++        const size_t at = (flags & 0x40) ? in_row : p;
++        if (flags & 0x20) p += size;
++        if (flags & 0x40) in_row += size;
++        if (strcmp(column, name)) continue;
++        if (!(flags & 0x60) || at + size > t->size) return 0;
++        if ((flags & 15) == 10) {
++            const size_t s = strings + be32(b + at);
++            if (!text || s >= t->size) return 0;
++            *text = (const char *)b + s;
++        } else {
++            *number = size == 8 ? be64(b + at) : size == 4 ? be32(b + at) : size == 2 ? be16(b + at) : b[at];
++        }
++        return 1;
++    }
++    return 0;
++}
++
++static Bytes utf_table(FILE *f, uint64_t offset) {
++    Bytes head = read_at(f, offset, 16), t = {0};
++    if (!head.data) return t;
++    uint64_t size;
++    memcpy(&size, head.data + 8, 8);
++    free(head.data);
++    t = read_at(f, offset + 16, size);
++    if (!t.data) return t;
++    if (memcmp(t.data, "@UTF", 4)) {
++        uint32_t m = 0x655f;
++        for (size_t i = 0; i < t.size; i++, m *= 0x4115) t.data[i] ^= (uint8_t)m;
++    }
++    if (t.size < 32 || memcmp(t.data, "@UTF", 4)) { free(t.data); t = (Bytes){0}; }
++    return t;
++}
++
++typedef struct { const uint8_t *in; size_t at; uint32_t pool, left; int bad; } BitsBack;
++static uint32_t bits_back(BitsBack *s, uint32_t n) {
++    while (s->left < n) {
++        if (!s->at) { s->bad = 1; return 0; }
++        s->pool = s->pool << 8 | s->in[--s->at];
++        s->left += 8;
++    }
++    s->left -= n;
++    const uint32_t v = s->pool >> s->left & ((1u << n) - 1);
++    s->pool &= (1u << s->left) - 1;
++    return v;
++}
++
++// CRILAYLA: the first 0x100 bytes are stored at the end, the rest is decoded from back to front.
++static Bytes decompress(Bytes in) {
++    if (in.size < 16 || memcmp(in.data, "CRILAYLA", 8)) return in;
++    const size_t size = le32(in.data + 8), packed = le32(in.data + 12);
++    Bytes out = {0};
++    if (size > (64u << 20) || packed + 0x110 > in.size || !(out.data = malloc(size + 0x101))) goto done;
++    out.size = size + 0x100;
++    memcpy(out.data, in.data + 16 + packed, 0x100);
++    BitsBack s = {in.data + 16, packed, 0, 0, 0};
++    for (size_t left = size; left && !s.bad;) {
++        if (!bits_back(&s, 1)) { out.data[0x100 + --left] = (uint8_t)bits_back(&s, 8); continue; }
++        const size_t distance = bits_back(&s, 13) + 3;
++        size_t length = 3;
++        static const uint8_t steps[] = {2, 3, 5, 8};
++        for (int i = 0;; i += i < 3) {
++            const uint32_t v = bits_back(&s, steps[i]);
++            length += v;
++            if (v != (1u << steps[i]) - 1 || s.bad) break;
++        }
++        for (; length && left; length--, left--) {
++            if (0x100 + left - 1 + distance >= out.size) { s.bad = 1; break; }
++            out.data[0x100 + left - 1] = out.data[0x100 + left - 1 + distance];
++        }
++    }
++    if (s.bad) { free(out.data); out = (Bytes){0}; }
++done:
++    free(in.data);
++    return out;
++}
++
++static Bytes archive_file(FILE *f, const Bytes *toc, uint64_t base, const char *path) {
++    const uint32_t count = be32(toc->data + 28);
++    const char *slash = strrchr(path, '/');
++    for (uint32_t i = 0; i < count; i++) {
++        const char *folder = "", *name = "";
++        uint64_t offset = 0, size = 0;
++        if (!utf_cell(toc, i, "FileName", NULL, &name) || strcmp(name, slash + 1)) continue;
++        utf_cell(toc, i, "DirName", NULL, &folder);
++        if (strlen(folder) != (size_t)(slash - path) || strncmp(folder, path, (size_t)(slash - path))) continue;
++        if (!utf_cell(toc, i, "FileOffset", &offset, NULL) || !utf_cell(toc, i, "FileSize", &size, NULL)) continue;
++        return decompress(read_at(f, base + offset, size));
++    }
++    return (Bytes){0};
++}
++
++// ---- its tables ----
++
++static uint64_t guest_block(GuestContext *ctx, size_t size, const char *name) {
++    size = (size + 0x3fff) & ~(size_t)0x3fff;
++    const uint64_t at = recomp_vm_alloc_named(ctx, size, PROT_READ | PROT_WRITE, 0, name);
++    if (!at || at + size > ctx->mem_size) fail("no guest memory", size);
++    return at;
++}
++
++// An .arc: u32 count, then {name[32], u32 size, data}. Keeps it in guest memory and fills g_entry.
++static int keep_table(GuestContext *ctx, int table, Bytes arc) {
++    const uint64_t at = guest_block(ctx, arc.size + 0x20 * (SONGS + 1) + 32, "persona4 tables");
++    memcpy(ctx->mem_base + at, arc.data, arc.size);
++    uint64_t entry = (at + arc.size + 31) & ~15ULL;
++    size_t p = 4;
++    for (uint32_t i = 0; i < le32(arc.data); i++) {
++        if (p + 36 > arc.size) return 0;
++        const char *name = (const char *)arc.data + p;
++        const uint32_t size = le32(arc.data + p + 32);
++        if (p + 36 + size > arc.size) return 0;
++        const uint64_t data = at + p + 36;
++        char format[40];
++        unsigned song = 0;
++        snprintf(format, sizeof format, "%s_%%u.bin", kTables[table]);
++        if (sscanf(name, format, &song) == 1 && song >= 1 && song <= SONGS) {
++            MEM_U64(entry) = 0, MEM_U64(entry + 8) = 0, MEM_U64(entry + 16) = data, MEM_U64(entry + 24) = size;
++            g_entry[table][song] = entry;
++            entry += 0x20;
++        } else if (!strcmp(name, "partner_type_table.bin")) {
++            g_partner_types = data;
++        } else if (!strcmp(name, "voice_caster_table.bin")) {
++            g_voice_casters = data;
++        }
++        p += 36 + size;
++    }
++    return 1;
++}
++
++static int load_tables(GuestContext *ctx, const char *path) {
++    FILE *f = fopen(path, "rb");
++    if (!f) return 0;
++    Bytes head = utf_table(f, 0), toc = {0};
++    uint64_t at = 0, content = 0;
++    int ok = 0;
++    if (head.data && utf_cell(&head, 0, "TocOffset", &at, NULL)) toc = utf_table(f, at);
++    if (toc.data) {
++        utf_cell(&head, 0, "ContentOffset", &content, NULL);
++        uint64_t base = content && content < at ? content : at;
++        if (base > 0x800) base = 0x800;
++        ok = 1;
++        for (int t = 0; t < TABLES && ok; t++) {
++            char name[64];
++            snprintf(name, sizeof name, "dance/table/%s_table.arc", kTables[t]);
++            Bytes arc = archive_file(f, &toc, base, name);
++            ok = arc.data && arc.size > 4 && keep_table(ctx, t, arc);
++            if (!ok) fprintf(stderr, "[persona4] %s is missing or damaged\n", name);
++            free(arc.data);
++        }
++    }
++    free(head.data);
++    free(toc.data);
++    fclose(f);
++    return ok;
++}
++
++// P4D's song records are 0x2c bytes: id, both tempos, a u32, four levels, dancer, length, the two FEVER sections
++// (u16 bars), partners. P3D's have a name before, flags in place of the id and the length before the levels.
++#define SONG_SIZE 0x38u
++#define P4_SONG_SIZE 0x2cu
++#define EBOOT_SONGS 0x5466d4u // of song 1 in eboot.bin 01.00
++
++static int load_songs(GuestContext *ctx, const char *path) {
++    FILE *f = fopen(path, "rb");
++    if (!f) return 0;
++    const Bytes t = read_at(f, EBOOT_SONGS, SONGS * P4_SONG_SIZE);
++    fclose(f);
++    if (!t.data) return 0;
++    for (uint32_t n = 1; n <= SONGS; n++) {
++        if ((le32(t.data + (n - 1) * P4_SONG_SIZE) & 0xffff) == n) continue;
++        free(t.data);
++        return 0;
++    }
++    const uint64_t at = guest_block(ctx, (SONGS + 1) * SONG_SIZE + 16, "persona4 songs");
++    const uint64_t name = at + (SONGS + 1) * SONG_SIZE;
++    for (uint32_t n = 1; n <= SONGS; n++) {
++        const uint8_t *from = t.data + (n - 1) * P4_SONG_SIZE;
++        const uint64_t to = at + n * SONG_SIZE;
++        const uint32_t dancer = le32(from + 0x14);
++        const int dances = dancer >= 1 && dancer <= DANCERS;
++        MEM_U64(to) = name;
++        MEM_U32(to + 0x08) = dances ? 0x5a : 0x42;
++        MEM_U32(to + 0x0c) = le32(from + 0x04);
++        MEM_U32(to + 0x10) = le32(from + 0x08);
++        MEM_U32(to + 0x14) = le32(from + 0x0c);
++        MEM_U32(to + 0x18) = le32(from + 0x18);
++        MEM_U32(to + 0x1c) = le32(from + 0x10);
++        MEM_U32(to + 0x20) = dances ? dancer : 0;
++        MEM_U16(to + 0x24) = 0;
++        memcpy(ctx->mem_base + to + 0x26, from + 0x1c, 8);
++        MEM_U64(to + 0x30) = le32(from + 0x24);
++    }
++    free(t.data);
++    g_songs = at;
++    return 1;
++}
++
++static uint32_t bind(GuestContext *ctx, const char *path) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp = (rsp - 0x200) & ~15ULL;
++    const uint64_t text = ctx->rsp + 0x40, frame = ctx->rsp;
++    memcpy(ctx->mem_base + text, path, strlen(path) + 1);
++    ctx->rdi = text;
++    recomp_call_guest(ctx, 0x20b930);
++    if (ctx->rsp != frame) fail("bind left the stack unbalanced", ctx->rsp);
++    const uint32_t id = (uint32_t)ctx->rax;
++    if (id) {
++        ctx->rdi = id, ctx->rsi = 0xfffffffeULL; // -2, below the other game's
++        recomp_call_guest(ctx, 0x3ab020);
++        if (ctx->rsp != frame) fail("bind priority left the stack unbalanced", ctx->rsp);
++    }
++    ctx->rsp = rsp;
++    return id;
++}
++
++void p3d_persona4_mount(GuestContext *ctx) {
++    const char *folder = getenv("PS4_PERSONA4_DIR");
++    if (!folder || !*folder) return;
++    char path[1200], title[32] = "";
++    snprintf(path, sizeof path, "%s/sce_sys/param.sfo", folder);
++    Ps4SfoContext sfo;
++    if (ps4_sfo_load_file(&sfo, path)) {
++        ps4_sfo_get_string(&sfo, "TITLE_ID", title, sizeof title);
++        ps4_sfo_free(&sfo);
++    }
++    if (strcmp(title, "CUSA12112")) {
++        fprintf(stderr, "[persona4] %s is not CUSA12112 (title '%s'); ignored\n", folder, title);
++        return;
++    }
++    snprintf(path, sizeof path, "%s/data/data.cpk", folder);
++    if (!load_tables(ctx, path)) { fprintf(stderr, "[persona4] cannot use %s; ignored\n", path); return; }
++    snprintf(path, sizeof path, "%s/eboot.bin", folder);
++    if (!load_songs(ctx, path)) { fprintf(stderr, "[persona4] no song table in %s; ignored\n", path); return; }
++    if (ps4_vfs_mount(MOUNT_POINT, folder)) return;
++    const uint32_t media = bind(ctx, MOUNT_POINT "/data/ps4.cpk"), data = bind(ctx, MOUNT_POINT "/data/data.cpk");
++    g_ready = media && data;
++    fprintf(stderr, "[persona4] archives bound (%u, %u), %u songs\n", media, data, SONGS);
++}
++
++// ---- lookups ----
++
++static int own_index(GuestContext *ctx, uint32_t *song) {
++    *song = (uint32_t)ctx->rdi - FIRST_INDEX;
++    return g_ready && *song >= 1 && *song <= SONGS;
++}
++
++static void answer(GuestContext *ctx, uint64_t value) {
++    ctx->rax = value;
++    p3d_guest_return(ctx);
++}
++
++void p3d_stage_index(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) answer(ctx, FIRST_INDEX + (uint32_t)ctx->rdi);
++    else orig_p3d_stage_index(ctx);
++}
++
++void p3d_stage_song(GuestContext *ctx) {
++    uint32_t song;
++    if (own_index(ctx, &song)) answer(ctx, song);
++    else orig_p3d_stage_song(ctx);
++}
++
++static uint64_t table_data(GuestContext *ctx, int table, uint32_t song) {
++    return g_entry[table][song] ? MEM_U64(g_entry[table][song] + 16) : 0;
++}
++
++// The records of a table follow its 0x10 bytes of {tag, version, count, record size}.
++static void stage_records(GuestContext *ctx, int table, void (*orig)(GuestContext *)) {
++    uint32_t song;
++    if (!own_index(ctx, &song)) { orig(ctx); return; }
++    const uint64_t data = table_data(ctx, table, song);
++    answer(ctx, data ? data + 0x10 : 0);
++}
++static void stage_count(GuestContext *ctx, int table, void (*orig)(GuestContext *)) {
++    uint32_t song;
++    if (!own_index(ctx, &song)) { orig(ctx); return; }
++    const uint64_t data = table_data(ctx, table, song);
++    answer(ctx, data ? MEM_U32(data + 8) : 0);
++}
++
++void p3d_stage_format(GuestContext *ctx) {
++    stage_records(ctx, STAGE_FORMAT, orig_p3d_stage_format);
++}
++void p3d_stage_adjust(GuestContext *ctx) {
++    stage_records(ctx, MOTION_ADJUST, orig_p3d_stage_adjust);
++}
++void p3d_stage_adjust_count(GuestContext *ctx) {
++    stage_count(ctx, MOTION_ADJUST, orig_p3d_stage_adjust_count);
++}
++void p3d_stage_screen(GuestContext *ctx) {
++    stage_records(ctx, SCREEN_EFFECT, orig_p3d_stage_screen);
++}
++void p3d_stage_screen_count(GuestContext *ctx) {
++    stage_count(ctx, SCREEN_EFFECT, orig_p3d_stage_screen_count);
++}
++void p3d_stage_persona(GuestContext *ctx) {
++    stage_records(ctx, PERSONA_EVENT, orig_p3d_stage_persona);
++}
++void p3d_stage_persona_count(GuestContext *ctx) {
++    stage_count(ctx, PERSONA_EVENT, orig_p3d_stage_persona_count);
++}
++
++void p3d_stage_event(GuestContext *ctx) {
++    uint32_t song;
++    if (own_index(ctx, &song)) answer(ctx, g_entry[STAGE_EVENT][song]);
++    else orig_p3d_stage_event(ctx);
++}
++
++static int own_dancer(uint32_t id) { return g_ready && id >= 1 && id <= DANCERS; }
++
++void p3d_partner_type(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->rdi;
++    if (!own_dancer(id)) { orig_p3d_partner_type(ctx); return; }
++    answer(ctx, id < MEM_U32(g_partner_types + 8) ? (uint32_t)(int32_t)(int16_t)MEM_U16(g_partner_types + 0x10 + 2 * id) : 0xffffffffu);
++}
++
++void p3d_voice_caster(GuestContext *ctx) {
++    const uint32_t id = (uint32_t)ctx->rdi;
++    if (!own_dancer(id)) { orig_p3d_voice_caster(ctx); return; }
++    for (uint32_t i = 0; i < MEM_U32(g_voice_casters + 8); i++)
++        if (MEM_U16(g_voice_casters + 0x10 + 2 * i) == id) { answer(ctx, i); return; }
++    answer(ctx, 0xffffffffu);
++}
++
++void p3d_is_dancer(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 1);
++    else orig_p3d_is_dancer(ctx);
++}
++
++void p3d_index_song(GuestContext *ctx) {
++    uint32_t song;
++    if (own_index(ctx, &song)) answer(ctx, song);
++    else orig_p3d_index_song(ctx);
++}
++
++void p3d_song_record(GuestContext *ctx) {
++    const uint32_t song = (uint32_t)ctx->rdi;
++    if (p3d_persona4_song(song)) answer(ctx, g_songs + song * SONG_SIZE);
++    else orig_p3d_song_record(ctx);
++}
++
++void p3d_song_exists(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) answer(ctx, 1);
++    else orig_p3d_song_exists(ctx);
++}
++
++void p3d_song_partner(GuestContext *ctx) {
++    const uint32_t song = (uint32_t)ctx->rdi, id = (uint32_t)ctx->rsi;
++    if (!p3d_persona4_song(song)) { orig_p3d_song_partner(ctx); return; }
++    answer(ctx, own_dancer(id) && MEM_U64(g_songs + song * SONG_SIZE + 0x30) >> id & 1);
++}
++
++void p3d_song_add_partner(GuestContext *ctx) {
++    if (p3d_persona4_song((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_song_add_partner(ctx);
++}
++
++void p3d_equip_table(GuestContext *ctx) {
++    if (own_dancer((uint32_t)ctx->rdi)) answer(ctx, 0);
++    else orig_p3d_equip_table(ctx);
++}
++
++#define RECORD_SIZE 0x1acu
++static uint64_t g_records; // [4 difficulties][SONGS]
++
++void p3d_play_record(GuestContext *ctx) {
++    const uint32_t difficulty = (uint32_t)ctx->rdi, song = (uint32_t)ctx->rsi;
++    if (!p3d_persona4_song(song) || difficulty > 3) { orig_p3d_play_record(ctx); return; }
++    if (!g_records) g_records = guest_block(ctx, 4 * SONGS * RECORD_SIZE, "persona4 records");
++    answer(ctx, g_records + (difficulty * SONGS + song - 1) * RECORD_SIZE);
++}
++
++// ---- file names ----
++
++// dance/player/p4/... as P3D would name P4D's files -> their names on P4D's disc. Returns 0 for all others.
++static int persona4_path(const char *path, char *to, size_t size) {
++    unsigned number;
++    if (sscanf(path, "dance/ui/telop/P%*1[35]/dancer_%3u.gnf", &number) == 1 && number < 100) {
++        snprintf(to, size, "dance/ui/dancername/dn%03u.tga", number);
++        return 1;
++    }
++    if (sscanf(path, "dance/ui/telop/P%*1[35]/artist_%3u.gnf", &number) == 1 && number < 100) {
++        snprintf(to, size, "dance/ui/musictitle/mt%03u.tga", number);
++        return 1;
++    }
++    static const char root[] = "dance/player/p4/";
++    if (strncmp(path, root, sizeof root - 1)) return 0;
++    const char *rest = path + sizeof root - 1;
++    unsigned folder, id, song;
++    int end = 0;
++    if (!strncmp(rest, "face/", 5)) rest += 5;
++    else if (sscanf(rest, "%3u/pc%3u_%3u%n", &folder, &id, &song, &end) == 3 && end) {
++        snprintf(to, size, "dance/player/%03u/pc%03u_%02u%s", folder, id, song, rest + end);
++        return 1;
++    }
++    snprintf(to, size, "dance/player/%s", rest);
++    return 1;
++}
++
++void p3d_hook_file_path(GuestContext *ctx) {
++    static uint64_t page;
++    static unsigned next;
++    char to[128];
++    if (!g_ready || !ctx->rdi || ctx->rdi + sizeof to > ctx->mem_size) return;
++    const char *path = (const char *)ctx->mem_base + ctx->rdi;
++    if (getenv("P4_LOG") && !strncmp(path, "dance/", 6)) fprintf(stderr, "[persona4] file %s\n", path);
++    if (!persona4_path(path, to, sizeof to)) return;
++    if (!page) page = guest_block(ctx, 0x4000, "persona4 paths");
++    const uint64_t at = page + 128 * (__atomic_fetch_add(&next, 1, __ATOMIC_RELAXED) % 128);
++    memcpy(ctx->mem_base + at, to, sizeof to);
++    ctx->rdi = at;
++}
++
++static int assert_log(void) {
++    static int log = -1;
++    if (log < 0) log = getenv("P4_ASSERT") != NULL;
++    return log;
++}
++void p3d_hook_assert_text(GuestContext *ctx) {
++    if (!assert_log()) return;
++    const char *text = (const char *)ctx->mem_base + ctx->rdi;
++    if (strncmp(text, "ABORT", 5)) return;
++    char chain[200] = "";
++    uint64_t frame = ctx->rbp;
++    for (int i = 0, n = 0; i < 7 && frame && frame + 16 < ctx->mem_size; i++, frame = MEM_U64(frame))
++        n += snprintf(chain + n, sizeof chain - n, " %llx", (unsigned long long)MEM_U64(frame + 8));
++    const char *file = strrchr(text, '\\');
++    fprintf(stderr, "[assert] %.60s from%s\n", file ? file + 1 : text, chain);
++}
++void p3d_hook_assert_go_on(GuestContext *ctx) {
++    if (assert_log()) ctx->rax = 0;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
+new file mode 100644
+index 0000000..19cb1b3
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_persona4.h
+@@ -0,0 +1,37 @@
++// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
++#pragma once
++
++#include "recomp_context.h"
++
++// Called when the game has bound its own archives.
++void p3d_persona4_mount(GuestContext *ctx);
++int p3d_persona4_ready(void);
++int p3d_persona4_song(uint32_t song);
++
++// Replacements (P3D's addresses).
++void p3d_stage_index(GuestContext *ctx);        // 0x58cb0 (song) -> the index of its tables
++void p3d_stage_song(GuestContext *ctx);         // 0x58fe0 (index) -> song
++void p3d_stage_format(GuestContext *ctx);       // 0x58e00 (index) -> record
++void p3d_stage_adjust_count(GuestContext *ctx); // 0x590a0
++void p3d_stage_adjust(GuestContext *ctx);       // 0x591b0
++void p3d_stage_screen_count(GuestContext *ctx); // 0x592c0
++void p3d_stage_screen(GuestContext *ctx);       // 0x593d0
++void p3d_stage_persona_count(GuestContext *ctx); // 0x594e0
++void p3d_stage_persona(GuestContext *ctx);      // 0x595f0
++void p3d_stage_event(GuestContext *ctx);        // 0x59740 (index) -> {.., +0x10 data, +0x18 size}
++void p3d_partner_type(GuestContext *ctx);       // 0x59870 (character)
++void p3d_voice_caster(GuestContext *ctx);       // 0x59970 (character)
++void p3d_is_dancer(GuestContext *ctx);          // 0xc87f0 (character) -> al
++
++void p3d_play_record(GuestContext *ctx);        // 0x1702a0 (difficulty, song) -> its record
++void p3d_equip_table(GuestContext *ctx);        // 0xc9980 (character, which) -> where its accessories go
++void p3d_index_song(GuestContext *ctx);         // 0x19f9c0 (index) -> song
++void p3d_song_record(GuestContext *ctx);        // 0x19fb80 (song) -> its record
++void p3d_song_exists(GuestContext *ctx);        // 0x19fc60 (song) -> al
++void p3d_song_partner(GuestContext *ctx);       // 0x19ff50 (song, character) -> al: can be chosen as a partner
++void p3d_song_add_partner(GuestContext *ctx);   // 0x1a0280 (song, character)
++
++// Instruction hooks: rdi = the path of a file that is opened or looked for.
++void p3d_hook_file_path(GuestContext *ctx);
++void p3d_hook_assert_text(GuestContext *ctx);
++void p3d_hook_assert_go_on(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_portrait_data.c b/pkg/runtime/games/p3d/p3d_portrait_data.c
 new file mode 100644
 index 0000000..371dbc2

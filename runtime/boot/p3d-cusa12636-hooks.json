@@ -1026,6 +1026,170 @@
       "function": "p3d_hook_menu_place",
       "expect": "lea rdi, ptr [rip+0x2f98e9]",
       "reason": "Persona 5's main menu: a dancer's place on the stage is looked up, ebx = dancer; the Persona 3 cast needs other rows (pkg/runtime/games/p3d/p3d_portraits.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x58cb0",
+      "function": "p3d_stage_index",
+      "expect": "push rbp",
+      "reason": "Persona 4: song edi -> index of its tables (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x58fe0",
+      "function": "p3d_stage_song",
+      "expect": "push rbp",
+      "reason": "Persona 4: index -> song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x58e00",
+      "function": "p3d_stage_format",
+      "expect": "push rbp",
+      "reason": "Persona 4: index -> stage record (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x590a0",
+      "function": "p3d_stage_adjust_count",
+      "expect": "push rbp",
+      "reason": "Persona 4: motion adjustments, count (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x591b0",
+      "function": "p3d_stage_adjust",
+      "expect": "push rbp",
+      "reason": "Persona 4: motion adjustments (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x592c0",
+      "function": "p3d_stage_screen_count",
+      "expect": "push rbp",
+      "reason": "Persona 4: screen effects, count (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x593d0",
+      "function": "p3d_stage_screen",
+      "expect": "push rbp",
+      "reason": "Persona 4: screen effects (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x594e0",
+      "function": "p3d_stage_persona_count",
+      "expect": "push rbp",
+      "reason": "Persona 4: persona events, count (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x595f0",
+      "function": "p3d_stage_persona",
+      "expect": "push rbp",
+      "reason": "Persona 4: persona events (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x59740",
+      "function": "p3d_stage_event",
+      "expect": "push rbp",
+      "reason": "Persona 4: stage events (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x59870",
+      "function": "p3d_partner_type",
+      "expect": "push rbp",
+      "reason": "Persona 4: partner type of dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x59970",
+      "function": "p3d_voice_caster",
+      "expect": "push rbp",
+      "reason": "Persona 4: voice number of dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc87f0",
+      "function": "p3d_is_dancer",
+      "expect": "mov edx, edi",
+      "reason": "Persona 4: is edi a dancer (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1dd300",
+      "function": "p3d_hook_file_path",
+      "expect": "mov rsi, qword ptr [rip+0x60c2d1]",
+      "reason": "Persona 4: a file is opened by its path (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1dd450",
+      "function": "p3d_hook_file_path",
+      "expect": "push rbp",
+      "reason": "Persona 4: does a file exist (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1dcff0",
+      "function": "p3d_hook_assert_text",
+      "expect": "ret",
+      "reason": "diagnosis: text of a failed check"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1702a0",
+      "function": "p3d_play_record",
+      "expect": "push rbp",
+      "reason": "Persona 4: play record of difficulty edi, song esi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1dd009",
+      "function": "p3d_hook_assert_go_on",
+      "expect": "test al, al",
+      "reason": "diagnosis: go on after a failed check"
+    },
+    {
+      "kind": "replace",
+      "address": "0xc9980",
+      "function": "p3d_equip_table",
+      "expect": "push rbp",
+      "reason": "Persona 4: accessory places of dancer edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19f9c0",
+      "function": "p3d_index_song",
+      "expect": "lea rax, ptr [rip+0x766c59]",
+      "reason": "Persona 4: index edi -> song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19fb80",
+      "function": "p3d_song_record",
+      "expect": "push rbp",
+      "reason": "Persona 4: record of song edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19fc60",
+      "function": "p3d_song_exists",
+      "expect": "push rbp",
+      "reason": "Persona 4: is edi a song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x19ff50",
+      "function": "p3d_song_partner",
+      "expect": "push rbp",
+      "reason": "Persona 4: can esi be a partner in song edi (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x1a0280",
+      "function": "p3d_song_add_partner",
+      "expect": "push rbp",
+      "reason": "Persona 4: partner esi of song edi unlocked (pkg/runtime/games/p3d/p3d_persona4.c)"
     }
   ]
 }
