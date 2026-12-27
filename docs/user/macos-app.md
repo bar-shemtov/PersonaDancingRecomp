@@ -7,8 +7,8 @@ runs it. The design is in [decision 0010](../decisions/0010-distribution-without
 ## Download
 
 The app is published on the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases). Every change to the project gets a nightly
-prerelease (the newest ten are kept); download `PersonaDancingRecomp-<version>-nightly-<date>-<commit>-macos-arm64.zip`
-from the newest one. Versioned releases, once there are any, have `PersonaDancingRecomp-<version>-macos-arm64.zip`.
+prerelease (the newest ten are kept); download `PersonaDancingRecomp-<version>-nightly-<date>-<commit>-macos-arm64.dmg`
+from the newest one. Versioned releases, once there are any, have `PersonaDancingRecomp-<version>-macos-arm64.dmg`.
 To check the download, put `SHA256SUMS.txt` next to it and run
 `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`.
 
@@ -27,10 +27,9 @@ If no release is listed yet, the app can be built from source
 
 ## First start
 
-1. Unzip the downloaded zip (from the [release](#download)) and move the app to Applications.
-2. Open it from Applications. The app is not notarized, so macOS refuses the first start: right-click
-   (Control-click) the app and choose Open, or open System Settings > Privacy & Security and click
-   "Open Anyway" for Persona Dancing Recomp (once). If the app shows a hint about App Translocation or
+1. Open the downloaded disk image (from the [release](#download)) and drag the app onto Applications.
+2. Open it from Applications. The app is not notarized, so macOS refuses the first start: open
+   System Settings > Privacy & Security and click "Open Anyway" for Persona Dancing Recomp (once). If the app shows a hint about App Translocation or
    says that its build tool was blocked, see [quarantine and App Translocation](#quarantine-and-app-translocation).
 3. Click **Add game** on Persona 3's or Persona 5's side and choose the extracted game folder, or drop the
    folder on the window. One game is enough. With both, the switch at the bottom puts
@@ -49,14 +48,14 @@ the `sce_module` files).
 
 ## Quarantine and App Translocation
 
-A downloaded zip marks every file it contains with the quarantine attribute. As long as an app with that
+An app from a downloaded disk image carries the quarantine attribute. As long as an app with that
 mark has not been moved by you, macOS runs it from a random, read-only copy under
 `/private/var/folders/.../AppTranslocation/` (App Translocation). The launcher then shows a one-line hint.
 Either of these stops it:
 
 - Quit the app, move `Persona Dancing Recomp.app` to Applications with Finder (drag it; a move in Terminal
   does not count) and open it from there.
-- Or remove the quarantine attribute after unzipping, then open the app:
+- Or remove the quarantine attribute after copying the app, then open it:
 
   ```sh
   xattr -dr com.apple.quarantine "/Applications/Persona Dancing Recomp.app"

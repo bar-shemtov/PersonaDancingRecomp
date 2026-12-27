@@ -7,7 +7,7 @@ Builds into build/macos-app/:
                                runtime/boot/p3d-boot.patch overlay), the runtime sources, prebuilt
                                game-independent static libraries for macOS 26.0 (and iPhoneOS 26.0
                                when staged), the profile and the license texts
-  PersonaDancingRecomp-<version>-macos-arm64.zip   the app for sharing (ditto, keeps the ad-hoc signatures)
+  PersonaDancingRecomp-<version>-macos-arm64.dmg   the app for sharing (tools/macos_dmg.py)
   bundle-scan.json             the no-game-content check (tools/recomp_builder/cmd/bundle-scan)
   package.json                 provenance: revisions, pins, hashes, sizes
 
@@ -34,6 +34,7 @@ import build_ps4gpu as gpu  # noqa: E402  (pins and git helpers)
 import full_boot_build as full  # noqa: E402
 import game_profiles  # noqa: E402
 import ios_build  # noqa: E402  (FreeType pin)
+import macos_dmg  # noqa: E402
 
 ROOT = full.ROOT
 OUT = ROOT / "build/macos-app"
@@ -265,7 +266,7 @@ def main() -> int:
     parser.add_argument("--release", action="store_true",
                         help="release build (CI): fail instead of warning when the iPhoneOS libraries or a license "
                              "text are missing")
-    parser.add_argument("--label", help="label in the zip name, PersonaDancingRecomp-<version>-<label>-macos-arm64.zip "
+    parser.add_argument("--label", help="label in the file name, PersonaDancingRecomp-<version>-<label>-macos-arm64.dmg "
                                         "(for example nightly-20261024-abc1234)")
     parser.add_argument("--allow-overlay-drift", action="store_true",
                         help="DEVELOPMENT ONLY: package even when local/ps4recomp-full differs from the tracked overlay")
@@ -303,6 +304,10 @@ def main() -> int:
     toolchain = resources / "toolchain"
     copy(launcher_binary, contents / "MacOS" / EXECUTABLE)
     run(["plutil", "-convert", "xml1", "-o", contents / "Info.plist", LAUNCHER / "Info.plist"])
+    pictures = work / "pictures"
+    pictures.mkdir()
+    macos_dmg.draw(pictures)
+    copy(pictures / "AppIcon.icns", resources / "AppIcon.icns")
     for key, value in (("CFBundleShortVersionString", args.version), ("CFBundleVersion", args.build_number)):
         run(["plutil", "-replace", key, "-string", value, contents / "Info.plist"])
     (contents / "PkgInfo").write_text("APPL????")
@@ -403,18 +408,17 @@ def main() -> int:
         print(result.stdout[-4000:], result.stderr, file=sys.stderr)
         raise SystemExit(f"bundle-scan found game-derived content; see {OUT / 'bundle-scan.json'}")
 
-    archive = OUT / f"{EXECUTABLE}-{args.version}{'-' + args.label if args.label else ''}-macos-arm64.zip"
-    archive.unlink(missing_ok=True)
-    run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive])
+    archive = OUT / f"{EXECUTABLE}-{args.version}{'-' + args.label if args.label else ''}-macos-arm64.dmg"
+    macos_dmg.make_dmg(app, archive, APP_NAME, pictures)
     size = sum(path.stat().st_size for path in app.rglob("*") if path.is_file())
     package = {"app": str(app.relative_to(ROOT)), "version": args.version, "build_number": args.build_number,
-               "app_bytes": size, "zip": str(archive.relative_to(ROOT)), "zip_bytes": archive.stat().st_size,
-               "zip_sha256": sha256(archive), "toolchain": manifest, "ios": ios is not None,
+               "app_bytes": size, "dmg": str(archive.relative_to(ROOT)), "dmg_bytes": archive.stat().st_size,
+               "dmg_sha256": sha256(archive), "toolchain": manifest, "ios": ios is not None,
                "missing_licenses": missing_licenses,
                "scan": {key: report[key] for key in ("files", "bytes", "reference_sources", "reference_windows",
                                                       "game_strings_checked", "warnings")}}
     (OUT / "package.json").write_text(json.dumps(package, indent=2) + "\n")
-    print(f"Packaged {app} ({size / 1e6:.0f} MB; zip {archive.stat().st_size / 1e6:.0f} MB); iOS support: "
+    print(f"Packaged {app} ({size / 1e6:.0f} MB; dmg {archive.stat().st_size / 1e6:.0f} MB); iOS support: "
           f"{'yes' if ios else 'no'}; scan: no game content ({len(report.get('warnings', []))} scan warnings)")
     if missing_licenses:
         print("warning: license texts not found for: " + ", ".join(missing_licenses), file=sys.stderr)

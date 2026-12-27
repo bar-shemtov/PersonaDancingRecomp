@@ -12,7 +12,7 @@ Only these files, built on a runner that has no game files at all:
 
 | File | What it is |
 | --- | --- |
-| `PersonaDancingRecomp-<version>[-<label>]-macos-arm64.zip` | the launcher app from `tools/package_macos_app.py --release`: the translator, `recomp-builder`, the runtime sources, the prebuilt game-independent libraries for macOS and iPhoneOS (so the app can build the user's personal IPA) and the license texts |
+| `PersonaDancingRecomp-<version>[-<label>]-macos-arm64.dmg` | a disk image with the launcher app from `tools/package_macos_app.py --release`: the translator, `recomp-builder`, the runtime sources, the prebuilt game-independent libraries for macOS and iPhoneOS (so the app can build the user's personal IPA) and the license texts |
 | `PersonaDancingRecomp-<version>[-<label>]-linux-x86_64.AppImage` | the Linux launcher from `tools/package_linux_app.py appimage`: the launcher, the tools, a prebuilt kit (translator, Ninja, Python, `libps4gpu.so`, SDL3, static FFmpeg H.264, OpenSSL `libcrypto` and FreeType, codec sources) and the license texts |
 | `linux-package.json` | the AppImage's record: pinned sources and hashes, build image digest |
 | `LICENSE`, `THIRD_PARTY_NOTICES.md` | the project license (GPL-2.0-only) and the third-party notices |
@@ -22,7 +22,19 @@ Only these files, built on a runner that has no game files at all:
 Never part of a release: an IPA, anything from `generated/` or `local/`, game files. The packager fails
 when `bundle-scan` finds game-derived content; on the runner the scan has no game folder to compare
 against, so its name, symbol, title-id and game-path checks run (the report says so), and the workflow
-also rejects game-like or IPA file names in the zip.
+also rejects game-like or IPA file names in the disk image.
+
+### The disk image
+
+`tools/macos_dmg.py` makes the window that opens with the image: the app, the Applications folder and an
+arrow between them, on a picture in the launcher's look. `apps/macos-dmg/Pictures.swift` draws that picture and
+the app's icon. The tool writes the window's layout (`.DS_Store`) itself instead of asking Finder, which a
+release runner does not allow. The positions are in both files. To look at a change, run it on any built app:
+
+```sh
+python3 tools/macos_dmg.py --app "build/macos-app/Persona Dancing Recomp.app" --output build/macos-app/test.dmg
+open build/macos-app/test.dmg
+```
 
 ## Workflows
 
@@ -30,9 +42,9 @@ also rejects game-like or IPA file names in the zip.
 
 | Trigger | Result |
 | --- | --- |
-| push to `main` | prerelease `nightly-<yyyymmdd>-<sha>`, titled `Nightly <date> (<sha>)`. The workflow keeps the newest `NIGHTLY_KEEP` nightlies (repository variable, default 10) and deletes older ones with their tags; versioned releases are never removed. A rebuild of the same commit on the same day replaces only its own release. Zip: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>-macos-arm64.zip` |
+| push to `main` | prerelease `nightly-<yyyymmdd>-<sha>`, titled `Nightly <date> (<sha>)`. The workflow keeps the newest `NIGHTLY_KEEP` nightlies (repository variable, default 10) and deletes older ones with their tags; versioned releases are never removed. A rebuild of the same commit on the same day replaces only its own release. Disk image: `PersonaDancingRecomp-<Info.plist version>-nightly-<yyyymmdd>-<sha>-macos-arm64.dmg` |
 | push to `ci/release-*` | dry run for packaging changes, with no publish step. Only the workflow artifact is produced. |
-| push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z-macos-arm64.zip` and `…-linux-x86_64.AppImage`, marked as the latest release (the tag must have this form) |
+| push of a tag `vX.Y.Z` | release `vX.Y.Z` with `PersonaDancingRecomp-X.Y.Z-macos-arm64.dmg` and `…-linux-x86_64.AppImage`, marked as the latest release (the tag must have this form) |
 | `workflow_dispatch` | on `main` with `publish` checked: the nightly. On any other ref, or without `publish`: a dry run; the files are only a workflow artifact (`release-files`, kept 14 days) |
 
 The `build` job (macOS runner, `contents: read`) fetches the pinned sources, builds the GPU stacks for
@@ -122,7 +134,7 @@ tens of minutes, a CI run about ten. `NIGHTLY_DISABLED` and fewer pushes to `mai
 2. Build the inputs: `python3 tools/build_ps4gpu.py build` (macOS libraries) and `build-ios` (iPhoneOS
    libraries, so the app can build the user's personal IPA).
 3. `python3 tools/package_macos_app.py --release --version X.Y.Z` writes `build/macos-app/`: the app,
-   `PersonaDancingRecomp-X.Y.Z-macos-arm64.zip`, `bundle-scan.json` and `package.json`. It builds the game-independent
+   `PersonaDancingRecomp-X.Y.Z-macos-arm64.dmg`, `bundle-scan.json` and `package.json`. It builds the game-independent
    iPhoneOS libatrac9 and FreeType when they are missing; `--release` fails when the iPhoneOS libraries or a
    license text are missing.
 4. Read `bundle-scan.json`: `ok` must be true and `failures` empty. The scan looks for game-derived

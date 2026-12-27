@@ -16,6 +16,7 @@ constants that C, C++, Objective-C and Swift read. Change a value there, not in 
 | In-game settings menu on every platform, quit and restart prompts, pause button, gesture feedback | Dear ImGui draw lists (`menu.cpp`, `menu_draw.h` in `runtime/gpu/ps4gpu`) | yes |
 | Performance overlay | presenter (`runtime/gpu/ps4gpu/perf_overlay.h`) | yes (`INK` panel, white text) |
 | macOS launcher | SwiftUI (`apps/macos-launcher`, shapes in `LauncherTheme.swift`) | yes |
+| macOS app icon and disk image window | SwiftUI (`apps/macos-dmg/Pictures.swift`, with the launcher's shapes) | yes |
 | Linux launcher | Dear ImGui with the SDL3 renderer (`apps/linux-launcher`, shapes in `launcher_theme.h`) | yes |
 | macOS alerts and file panels, iOS file pickers and menus, Linux folder dialogs (portal) | system | stay native |
 

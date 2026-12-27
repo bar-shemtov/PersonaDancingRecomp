@@ -6,7 +6,7 @@
 #   workflow_dispatch    on main with publish=true: the nightly; on any other ref, or without publish:
 #                        a dry run whose files are only a workflow artifact
 #
-# The release contains only the launcher app zip and the Linux AppImage (no game code, data, title or artwork;
+# The release contains only the launcher app's disk image and the Linux AppImage (no game code, data, title or artwork;
 # no IPA), the license and notice files, the packaging and bundle-scan records, and SHA-256 checksums. The
 # runners have no game files at all; bundle-scan must pass.
 name: Release
@@ -96,7 +96,7 @@ jobs:
           fi
           {
             echo "version=$version"; echo "label=$label"; echo "tag=$tag"; echo "title=$title"
-            echo "zip=PersonaDancingRecomp-$version${label:+-$label}-macos-arm64.zip"
+            echo "dmg=PersonaDancingRecomp-$version${label:+-$label}-macos-arm64.dmg"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Cache keys (sources, Homebrew downloads)
@@ -192,7 +192,7 @@ jobs:
 
       - name: Check the package
         env:
-          ZIP: ${{ steps.names.outputs.zip }}
+          DMG: ${{ steps.names.outputs.dmg }}
         run: |
           codesign --verify --deep --strict "build/macos-app/Persona Dancing Recomp.app"
           python3 - <<'EOF'
@@ -204,18 +204,25 @@ jobs:
           assert not package["missing_licenses"], package["missing_licenses"]
           print(f"bundle-scan ok: {scan['files']} files, {len(scan.get('warnings') or [])} warnings; iOS libraries included")
           EOF
-          # Defense in depth next to bundle-scan: no game-like or IPA file names in the zip.
-          if unzip -Z1 "build/macos-app/$ZIP" | grep -Ei '(^|/)(eboot\.[^/]*|[^/]*\.(sfo|prx|sprx|pkg|ipa|at9)|guest_image\.bin|pipelines\.bin|code_[0-9]+\.c)$'; then
-            echo "::error::the zip contains game-like file names"; exit 1
+          # Defense in depth next to bundle-scan: no game-like or IPA file names in the disk image, and the
+          # signature still holds inside it.
+          mkdir -p build/dmg-check
+          hdiutil attach "build/macos-app/$DMG" -readonly -nobrowse -noautoopen -mountpoint build/dmg-check
+          codesign --verify --deep --strict "build/dmg-check/Persona Dancing Recomp.app"
+          test -L build/dmg-check/Applications && test -s build/dmg-check/.DS_Store
+          names=$(find build/dmg-check)
+          hdiutil detach build/dmg-check
+          if echo "$names" | grep -Ei '(^|/)(eboot\.[^/]*|[^/]*\.(sfo|prx|sprx|pkg|ipa|at9)|guest_image\.bin|pipelines\.bin|code_[0-9]+\.c)$'; then
+            echo "::error::the disk image contains game-like file names"; exit 1
           fi
 
       - name: Assemble the release files
         env:
-          ZIP: ${{ steps.names.outputs.zip }}
+          DMG: ${{ steps.names.outputs.dmg }}
         run: |
           mkdir -p build/release/files
           cd build/release
-          cp "../macos-app/$ZIP" files/
+          cp "../macos-app/$DMG" files/
           cp ../macos-app/package.json files/macos-package.json
           cp ../macos-app/bundle-scan.json files/macos-bundle-scan.json
           cp ../../LICENSE ../../THIRD_PARTY_NOTICES.md files/
@@ -380,7 +387,7 @@ jobs:
             echo "::warning::could not generate the change list"
             changes=${previous:+"**Full Changelog**: https://github.com/$GH_REPO/compare/$previous...$TAG"}
           fi
-          zip=$(cd release/files && ls -- *-macos-arm64.zip)
+          dmg=$(cd release/files && ls -- *-macos-arm64.dmg)
           appimage=$(cd release/files && ls -- *-linux-x86_64.AppImage)
           download="https://github.com/$GH_REPO/releases/download/$TAG"
           docs="https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/user"
@@ -391,12 +398,12 @@ jobs:
             echo
             echo "| Platform | File | Guide |"
             echo "| --- | --- | --- |"
-            echo "| macOS, Apple silicon | [\`$zip\`]($download/$zip) | [macOS]($docs/macos-app.md) |"
+            echo "| macOS, Apple silicon | [\`$dmg\`]($download/$dmg) | [macOS]($docs/macos-app.md) |"
             echo "| Linux, x86-64 | [\`$appimage\`]($download/$appimage) | [Linux]($docs/linux-app.md) |"
             echo "| iPhone and iPad | built by the macOS app | [iOS]($docs/ios-app.md) |"
             echo
             echo "You need your own decrypted copy of the game; the downloads contain no game files."
-            echo "The macOS app is not notarized: the first time, right-click it and choose **Open**."
+            echo "The macOS app is not notarized: open it once, then allow it under System Settings > Privacy & Security with **Open Anyway**."
             echo
             echo "$changes"
             echo

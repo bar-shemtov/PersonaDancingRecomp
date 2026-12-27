@@ -28,8 +28,8 @@ by playing and by targeted tests, not proven for every code path.
 
 **macOS** (Apple silicon, macOS 26 or later)
 
-1. Open the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases) and download the `…-macos-arm64.zip` from the newest release.
-2. Move `Persona Dancing Recomp.app` to Applications. Right-click it and choose **Open**.
+1. Open the [releases page](https://github.com/bar-shemtov/PersonaDancingRecomp/releases) and download the `…-macos-arm64.dmg` from the newest release.
+2. Open it and drag the app onto Applications. Start the app once, then allow it under System Settings > Privacy & Security with **Open Anyway**.
 3. Add your decrypted game folder, for one game or both, and click **Build**. It takes about a minute; then click **Play**.
 
 **iPhone and iPad:** the Mac app builds a personal package for your device. See the
