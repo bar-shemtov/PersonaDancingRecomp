@@ -371,8 +371,10 @@ def main() -> int:
         if game_profiles.graft(four, game_profile).is_file():  # its songs, so far in P3D only
             grafts[four.title_id] = f"graft-{four.key}.json"
             copy(game_profiles.graft(four, game_profile), profile_dir / grafts[four.title_id])
+            copy(four.hooks, profile_dir / "persona4-hooks.json")
             persona4 = four.title_id
-        profile = dict(PROFILES[game_profile.key], grafts=grafts, persona4_title_id=persona4, title_id=game_profile.title_id, hooks="hooks.json", optimization="2",
+        profile = dict(PROFILES[game_profile.key], grafts=grafts, persona4_title_id=persona4, persona4_hooks="persona4-hooks.json" if persona4 else "",
+                       title_id=game_profile.title_id, hooks="hooks.json", optimization="2",
                        prepared_elf_sha256=hooks["executable_sha256"],
                        supported_note=f"This app supports {game_profile.title_id} version 01.00 (prepared executable "
                                       f"SHA-256 {hooks['executable_sha256'][:16]}...).")
