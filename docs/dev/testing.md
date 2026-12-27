@@ -116,7 +116,7 @@ so they need no timing, and a failure drops the commands after it.
 | `select <n>`, `press <button> [updates]` | Moves a menu's cursor; one press |
 | `mash on`, `mash off` | Presses the note buttons during songs |
 | `progress songs \| allnight \| partners \| outfits \| social \| seen \| reset` | The actions of [the Progress page](../user/settings-and-controls.md#unlocking-songs-outfits-and-social); needs the main menu first |
-| `settings display \| system \| progress \| controls \| dlc \| close` | Opens a page of the settings menu |
+| `settings games \| display \| system \| progress \| controls \| dlc \| close` | Opens a page of the settings menu |
 | `touch <x> <y>` | A finger taps there, in the 960x540 of the menus |
 | `tap <button> <ms>` | Presses it three times a second for that long, to read through a conversation |
 | `sleep <ms>`, `state` | Waits; logs the screens shown and their cursors |
