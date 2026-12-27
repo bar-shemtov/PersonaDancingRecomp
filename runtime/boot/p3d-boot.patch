@@ -36774,10 +36774,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..1a5f201
+index 0000000..40d21e4
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2343 @@
+@@ -0,0 +1,2295 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -38468,12 +38468,6 @@ index 0000000..1a5f201
 +    int confirm;  // a click waits for the cursor to reach goal
 +    int last_dir; // direction of the last forced step (a reversal means the game skipped the item)
 +    int steps;    // forced steps towards this goal
-+    // Touch, for a menu whose list scrolls: a vertical drag that started where drag_hit() >= 0 moves the
-+    // cursor one item per drag_pitch layout units, towards later items when the finger moves up, like
-+    // content under a finger (NULL: drags do nothing).
-+    int (*drag_hit)(GuestContext *ctx, float x, float y);
-+    float drag_pitch;
-+    double drag_acc;
 +} StepMenu;
 +
 +#define STEP_MAX 64
@@ -38539,26 +38533,6 @@ index 0000000..1a5f201
 +            m->confirm = 0;
 +            m->last_dir = m->steps = 0;
 +        }
-+    }
-+    if (f.drag && f.drag_axis == PS4_GAME_DRAG_VERTICAL && m->drag_hit && m->drag_pitch > 0.f &&
-+        m->drag_hit(ctx, f.drag_x0, f.drag_y0) >= 0) {
-+        m->drag_acc -= (double)f.drag_dy / (double)m->drag_pitch;
-+        const int n = (int)m->drag_acc; // whole items
-+        if (n) {
-+            m->drag_acc -= (double)n;
-+            int goal = (m->goal >= 0 ? m->goal : cur) + n;
-+            if (goal < 0) goal = 0;
-+            if (goal >= count) goal = count - 1;
-+            if (goal == 0 || goal == count - 1) {
-+                m->drag_acc = 0.0;
-+                if (f.drag == 2) ps4_game_mouse_coast_stop();
-+            }
-+            m->goal = goal;
-+            m->confirm = 0;
-+            m->last_dir = m->steps = 0;
-+        }
-+    } else if (!f.drag) {
-+        m->drag_acc = 0.0;
 +    }
 +    if (f.wheel && !f.pressed && m->goal < 0) {
 +        int goal = cur + f.wheel;
@@ -38712,30 +38686,15 @@ index 0000000..1a5f201
 +    return row < 6 ? row : -1;
 +}
 +
-+// "Select a character": AUTO, the available partners, NONE. Rows 40 apart from y = 150 (measured with
-+// 6 entries). With more than 8 the list scrolls in a way that was not measured: rows cannot be hit then,
-+// but a finger's drag over the list moves the game's cursor (the game scrolls its list along).
++// "Select a character": AUTO, up to four partners, NONE. Rows 40 apart from y = 150 (measured with 6 entries).
++// The list never scrolls: the game keeps no more than four partners (0x1bc196).
++#define MS_CHARA_MAX 6
 +static int ms_chara_read(GuestContext *ctx, int *cur, int *count) {
 +    if (!ms_ok(ctx)) return -1;
 +    *cur = gm_rd16s(ctx, ctx->r12 + MS_CHARA);
 +    *count = gm_rd16s(ctx, ctx->r12 + MS_CHARA_COUNT);
-+    if (*count < 1 || *count > 32 || *cur < 0 || *cur >= *count) return -1;
-+    static int debug = -1, seen_cur = -1, seen_top = -1;
-+    if (debug < 0) {
-+        const char *v = getenv("PS4_MOUSE_DEBUG");
-+        debug = v && *v && *v != '0';
-+    }
-+    const int top = ctx->mem_base[ctx->r12 + 0x20ce];
-+    if (debug && (seen_cur != *cur || seen_top != top)) {
-+        fprintf(stderr, "[mouse] debug character list: cursor %d of %d, byte +0x20ce = %d\n", *cur, *count, top);
-+        seen_cur = *cur;
-+        seen_top = top;
-+    }
-+    return 0;
++    return *count < 1 || *count > MS_CHARA_MAX || *cur < 0 || *cur >= *count ? -1 : 0;
 +}
-+// With more than 8 entries the list scrolls and its first visible entry is not known (the byte at +0x20ce
-+// that the game tests next to the cursor is not it: it read 1 for a list of 6 in a probe), so rows cannot be
-+// hit then; a finger's drag over the list moves the game's cursor instead (the game scrolls its list along).
 +// Persona 5's window hangs at the partner's row: 133 lower and 38 further right for each row (measured with
 +// 6 entries for the second and third visible rows).
 +static int p5d_chara_row(GuestContext *ctx, float x, float y) {
@@ -38745,16 +38704,10 @@ index 0000000..1a5f201
 +    return x >= 330.f && x < 620.f && y >= 0.f && y < 320.f ? (int)(y / 40.f) : -1;
 +}
 +static int ms_chara_hit(GuestContext *ctx, float x, float y) {
-+    if (gm_rd16s(ctx, ctx->r12 + MS_CHARA_COUNT) > 8) return -1;
 +    if (p3d_title_look() == 5) return p5d_chara_row(ctx, x, y);
 +    if (x < 142.f || x >= 458.f || y < 150.f) return -1;
 +    const int row = (int)((y - 150.f) / 40.f);
-+    return row < 8 ? row : -1;
-+}
-+static int ms_chara_drag_hit(GuestContext *ctx, float x, float y) {
-+    if (gm_rd16s(ctx, ctx->r12 + MS_CHARA_COUNT) <= 8) return -1; // all rows are visible: nothing to scroll
-+    if (p3d_title_look() == 5) return p5d_chara_row(ctx, x, y) >= 0 ? 0 : -1;
-+    return x >= 142.f && x < 458.f && y >= 150.f && y < 470.f ? 0 : -1;
++    return row < MS_CHARA_MAX ? row : -1;
 +}
 +
 +// "Change game settings": NEXT, CUSTOM, CONFIG, GAME MODE.
@@ -38794,21 +38747,20 @@ index 0000000..1a5f201
 +    return y >= 106.f ? 1 : 0;
 +}
 +
-+#define STEP_MENU_DRAG(id, title, readfn, hitfn, dragfn, pitch)                       \
-+    static StepMenu g_step_##id = {title, readfn, hitfn, PS4_GAME_MOUSE_SITE(title), -1, 0, 0, 0, dragfn, pitch, 0.0}; \
++#define STEP_MENU(id, title, readfn, hitfn)                                           \
++    static StepMenu g_step_##id = {title, readfn, hitfn, PS4_GAME_MOUSE_SITE(title), -1, 0, 0, 0}; \
 +    void ps4_hook_p3d_##id##_up(GuestContext *ctx) {                                  \
 +        step_up(ctx, &g_step_##id);                                                   \
 +    }                                                                                 \
 +    void ps4_hook_p3d_##id##_down(GuestContext *ctx) {                                \
 +        step_down(ctx, &g_step_##id);                                                 \
 +    }
-+#define STEP_MENU(id, title, readfn, hitfn) STEP_MENU_DRAG(id, title, readfn, hitfn, NULL, 0.f)
 +// Hook addresses (all `test al, al` after the repeat test): rows 0x1ac9e2 / 0x1ad2a9, entries 0x1ad4e6 /
 +// 0x1ae8e5, slots 0x1acbcc / 0x1b06cd, character 0x1ac0a6 / 0x1ad5d5, settings 0x1ad768 / 0x1ad7cf.
 +STEP_MENU(ms_rows, "costume and partner menu", ms_rows_read, ms_rows_hit)
 +STEP_MENU(ms_entries, "dancer entries", ms_entries_read, ms_entries_hit)
 +STEP_MENU(ms_slots, "costume slots", ms_slots_read, ms_slots_hit)
-+STEP_MENU_DRAG(ms_chara, "character list", ms_chara_read, ms_chara_hit, ms_chara_drag_hit, 40.f)
++STEP_MENU(ms_chara, "character list", ms_chara_read, ms_chara_hit)
 +STEP_MENU(ms_setting, "game settings menu", ms_setting_read, ms_setting_hit)
 +// With a single row (a track without dancers shows only NEXT) the game skips its Up/Down tests, so the
 +// hooks above never run. Before 0x1b125b `test al, al` (the menu's Triangle test, reached every frame the

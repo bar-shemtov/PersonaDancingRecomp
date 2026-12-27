@@ -7,21 +7,14 @@ The one list of what is wrong, missing or fragile and not finished. Reviewed 202
 - What a user meets is also in [the known limits](../user/settings-and-controls.md#known-limits).
 - What to do next is the user's choice; the [handoff](agent-handoff.md#recommended-work-in-order) proposes an order for the rest.
 
-## Wanted next
-
-| What | What is known |
-| --- | --- |
-| Touch in long partner lists | See [below](#touch-in-persona-5s-menus) |
-
-### Touch in Persona 5's menus
+## Touch in Persona 5's menus
 
 `ps4_p3d_menu_mouse.c` has the places of Persona 3's menus in `g_list_sites`; `p5d_list_layout` replaces those that were
 measured in Persona 5's.
 
 All lists were measured there and tapped once with P3D as the base game. What is left:
 
-- The window with the partners hangs at the partner's box. It was measured with 6 entries for the second and third box on the screen.
-  With more than 8 entries a tap chooses nothing, in both looks; a drag works.
+- The window with the partners hangs at the partner's box. It was measured for the second and third box on the screen.
 - With P5D as the base game SOCIAL was tapped. The outfit lists (`0x105c4d`, `0x105ad4`) are entered in `ps4_game.c` from the
   identical code around the calls; nobody has tapped them, as the test save has no unlocked dancer.
 - The places are changed once, before a list's first use (`p5d_placed`), and never back. SOCIAL, the one screen that changes its
@@ -49,7 +42,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - Every song was started once and song 25 was played almost to its end. Most of the others were not played to their end.
 - Song 30's add-on (`ADDCONTDLCD0000E`) was not in the dump, so that song was never played.
 - `p3d_persona4.c` does everything from tables to save files in more than 2,700 lines. Split it by the parts in
-  [its guide](persona4.md#how-it-is-put-together) before P5D gets the songs.
+  [its guide](persona4.md#how-it-is-put-together).
 - `P4_END`, `P4_WIPE` and `P4_PARTNER` are switches for tests that are read in every build.
 
 ## Menus and progress of both games
