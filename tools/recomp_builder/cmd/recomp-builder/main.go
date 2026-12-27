@@ -10,7 +10,8 @@
 //	recomp-builder build-macos --game DIR --resources DIR --support DIR --app-version V [--jobs N]
 //	recomp-builder build-ios --game DIR --resources DIR --support DIR --output DIR [--jobs N]
 //	recomp-builder set-folders --game DIR --resources DIR --support DIR [--dlc DIR] [--saves DIR]
-//	                           [--other-game DIR] [--other-dlc DIR]
+//	                           [--other-game DIR] [--other-dlc DIR] [--menus auto|p3|p5]
+//	                           [--clear dlc,saves,other-game,other-dlc]
 //
 // Development and test commands (tests/runtime/recomp_builder_test.py):
 //
@@ -86,6 +87,8 @@ func main() {
 	saves := fs.String("saves", "", "set-folders: save-data root")
 	otherGame := fs.String("other-game", "", "set-folders: decrypted folder of the other game, for its songs")
 	otherDLC := fs.String("other-dlc", "", "set-folders: DLC folder of the other game")
+	menus := fs.String("menus", "", "set-folders: whose menus the game shows, auto, p3 or p5")
+	clear := fs.String("clear", "", "set-folders: comma-separated folders to forget: dlc, saves, other-game, other-dlc")
 	in := fs.String("in", "", "input file")
 	out := fs.String("out", "", "output file")
 	ops := fs.String("ops", "", "ninja-edit: JSON list of edits")
@@ -123,7 +126,7 @@ func main() {
 		os.Exit(buildIOS(ctx, *game, *resources, *support, *output, *jobs))
 	case "set-folders":
 		os.Exit(setFolders(*game, *resources, *support,
-			folders{dlc: *dlc, saves: *saves, otherGame: *otherGame, otherDLC: *otherDLC}))
+			folders{dlc: *dlc, saves: *saves, otherGame: *otherGame, otherDLC: *otherDLC, menus: *menus, clear: *clear}))
 	case "prepare-elf":
 		os.Exit(prepareELFCommand(*in, *out))
 	case "ninja-edit":
