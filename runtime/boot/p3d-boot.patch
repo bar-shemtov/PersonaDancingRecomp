@@ -8523,10 +8523,10 @@ index 0000000..1dc5a0c
 +#endif // PS4_CONFIG_H
 diff --git a/pkg/runtime/core/ps4_game.c b/pkg/runtime/core/ps4_game.c
 new file mode 100644
-index 0000000..be494f2
+index 0000000..f615f59
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_game.c
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,61 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-game addresses (see ps4_game.h).
 +#include "ps4_game.h"
@@ -8564,6 +8564,10 @@ index 0000000..be494f2
 +    {0xe00d2, 0xdcf92},    // viewer voice list
 +    {0xe0136, 0xdcff6},    // viewer pose list
 +    {0xe2646, 0xdf506},    // score list
++    {0x12449a, 0x12135a},  // Persona 5's social character list
++    {0x12353e, 0x1203fe},  // Persona 5's social event list
++    {0x105c4d, 0x102b0d},  // Persona 5's costume menu
++    {0x105ad4, 0x102994},  // Persona 5's costume list
 +};
 +
 +const Ps4Game *ps4_game = &kP3d;
@@ -12514,10 +12518,10 @@ index 0000000..c3443b9
 +void p3d_config_menu_create(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..7b9e3e1
+index 0000000..ff7c4ba
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,395 @@
 +// Development control of P3D and P5D (games/p3d/p3d_dev_control.h). Off without its variables.
 +#include "p3d_dev_control.h"
 +#include "p3d_persona4.h"
@@ -12806,6 +12810,16 @@ index 0000000..7b9e3e1
 +            if (!strcmp(argument, kButtons[i].name) && g_run.gap++ % TAP_UPDATES == 0)
 +                press(kButtons[i].bits, 3), g_run.pressed = 1;
 +        if (!g_run.pressed) finish("unknown button");
++    } else if (!strcmp(text, "touch")) { // a finger taps: where, in the 960x540 of the game's menus
++        float x = 0, y = 0;
++        if (sscanf(argument, "%f %f", &x, &y) != 2) {
++            finish("where? X Y");
++            return;
++        }
++        if (start) ps4_game_mouse_host_touch(PS4_GAME_TOUCH_BEGAN, x / 960.f, y / 540.f, 960.f, 540.f);
++        if (ms < 80) return;
++        ps4_game_mouse_host_touch(PS4_GAME_TOUCH_ENDED, x / 960.f, y / 540.f, 960.f, 540.f);
++        finish(NULL);
 +    } else if (!strcmp(text, "press")) {
 +        if (g_run.pressed) {
 +            if (++g_run.gap >= PRESS_GAP) finish(NULL);
@@ -12905,10 +12919,10 @@ index 0000000..7b9e3e1
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.h b/pkg/runtime/games/p3d/p3d_dev_control.h
 new file mode 100644
-index 0000000..883d6e9
+index 0000000..dc334f3
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.h
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,42 @@
 +// Development control of P3D and P5D for scripts and agents (docs/dev/testing.md, Controlling the game).
 +//
 +// PS4_DEV_CONTROL=<file> makes the game follow commands appended to that file, one per line, and answer
@@ -12922,6 +12936,7 @@ index 0000000..883d6e9
 +//   open <screen>           main menu, song list or config menu
 +//   wait <screen> [ms]      until the screen is shown and steady (default 60000 ms)
 +//   gone <screen> [ms]      until the screen is not shown any more
++//   touch <x> <y>           a finger taps there, in the 960x540 of the menus
 +//   select <n>              moves the cursor of the shown menu to item n (0 = first)
 +//   press <button> [n]      one press, held for n pad updates (default 3)
 +//   mash on|off             presses all note buttons over and over while a song is played
@@ -14190,26 +14205,30 @@ index 0000000..ac271c4
 +void p3d_main_menu_confirm(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_movie_badge.c b/pkg/runtime/games/p3d/p3d_movie_badge.c
 new file mode 100644
-index 0000000..36e4236
+index 0000000..57a55eb
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_movie_badge.c
-@@ -0,0 +1,157 @@
-+// Round pictures for Persona 4's songs with a movie (p3d_movie_badge.h).
+@@ -0,0 +1,184 @@
++// Pictures for Persona 4's songs with a movie (p3d_movie_badge.h).
 +//
 +// The song list has a round picture for such a song, on a pale disc. Persona 4's are a television without a ground, small and
 +// not in the middle. This one is made from it when the game loads the file: larger, on Persona 4's yellow, with the two
-+// rings of the other titles' pictures.
++// rings of the other titles' pictures. Persona 5's menus show a tilted square instead and no opacity: there it is a square with
++// a white and a dark border, as the other titles' are.
 +#include "p3d_movie_badge.h"
 +
 +#include <math.h>
 +#include <stdlib.h>
 +#include <string.h>
 +
-+enum { SIDE = 512, TGA_HEAD = 18, PALETTE = 1024, DDS_HEAD = 128, BLOCK = 16 };
++enum { SIDE = 512, TGA_HEAD = 18, PALETTE = 1024, DDS_HEAD = 128, BLOCK = 16, GNF_HEAD = 0x100, GROUND_BLOCKS = 2048 / 4 };
 +#define RING 246.0f    // the outer edge of the dark ring, of the white one and of the ground
 +#define WHITE 226.0f
 +#define GROUND 212.0f
 +#define FARTHEST 222.0f // of the drawing's corners from the middle
++#define SQUARE_DARK 232.0f // half the side of the dark square on the white one, and of the ground
++#define SQUARE_GROUND 209.0f
++#define SQUARE_FARTHEST 185.0f // of the drawing's sides from the middle
 +
 +typedef struct { float r, g, b, a; } Color;
 +
@@ -14298,7 +14317,7 @@ index 0000000..36e4236
 +    for (int i = 0; i < 4; i++) to[i] = (uint8_t)(value >> 8 * i);
 +}
 +
-+int p3d_movie_badge(uint8_t *file, size_t size) {
++int p3d_movie_badge(uint8_t *file, size_t size, int square) {
 +    // A palette of 256 colors with opacity, one byte for each point.
 +    if (size < TGA_HEAD + PALETTE + SIDE * SIDE || file[1] != 1 || file[2] != 1 || file[3] || file[4] || file[5] ||
 +        file[6] != 1 || file[7] != 32 || file[12] || file[13] != SIDE >> 8 || file[14] || file[15] != SIDE >> 8 || file[16] != 8 ||
@@ -14315,7 +14334,9 @@ index 0000000..36e4236
 +        }
 +    if (right <= left || bottom <= top) return 0;
 +    const float middle = SIDE / 2.0f, across = (float)(left + right) / 2, down = (float)(top + bottom) / 2;
-+    const float scale = 2 * FARTHEST / hypotf((float)(right - left), (float)(bottom - top));
++    const float wide = (float)(right - left), high = (float)(bottom - top);
++    const float scale = square ? 2 * SQUARE_FARTHEST / fmaxf(wide, high) : 2 * FARTHEST / hypotf(wide, high);
++    const float ground = square ? SQUARE_GROUND : GROUND;
 +
 +    const size_t bytes = SIDE * SIDE;
 +    Color *points = malloc(sizeof(Color) * SIDE * 4);
@@ -14324,11 +14345,12 @@ index 0000000..36e4236
 +    static const Color kDark = {48, 48, 48, 1}, kWhite = {255, 255, 255, 1}, kInner = {255, 236, 60, 1}, kOuter = {250, 190, 0, 1};
 +    for (int row = 0; row < SIDE; row += 4) {
 +        for (int i = 0; i < SIDE * 4; i++) {
-+            const float x = (float)(i % SIDE) + 0.5f - middle, y = (float)(row + i / SIDE) + 0.5f - middle, d = hypotf(x, y);
-+            Color c = {kDark.r, kDark.g, kDark.b, inside(d, RING)};
-+            c = mix(c, kWhite, inside(d, WHITE));
-+            c = mix(c, mix(kInner, kOuter, d < GROUND ? d / GROUND : 1), inside(d, GROUND));
-+            if (d < GROUND) {
++            const float x = (float)(i % SIDE) + 0.5f - middle, y = (float)(row + i / SIDE) + 0.5f - middle, from = hypotf(x, y);
++            const float d = square ? fmaxf(fabsf(x), fabsf(y)) : from;
++            Color c = square ? kWhite : (Color){kDark.r, kDark.g, kDark.b, inside(d, RING)};
++            c = square ? mix(c, kDark, inside(d, SQUARE_DARK)) : mix(c, kWhite, inside(d, WHITE));
++            c = mix(c, mix(kInner, kOuter, from < ground ? from / ground : 1), inside(d, ground));
++            if (d < ground) {
 +                const Color over = sample(file, x / scale + across, y / scale + down);
 +                c = mix(c, over, over.a);
 +            }
@@ -14351,21 +14373,46 @@ index 0000000..36e4236
 +    free(points), free(made);
 +    return 1;
 +}
++
++static size_t place(uint32_t x, uint32_t y) { // of a block in "thin 1D" tiles of 8 x 8 blocks
++    size_t in = 0;
++    for (int i = 0; i < 3; i++) in |= (size_t)(x >> i & 1) << 2 * i | (size_t)(y >> i & 1) << (2 * i + 1);
++    return ((size_t)(y / 8) * (GROUND_BLOCKS / 8) + x / 8) * 64 + in;
++}
++
++int p3d_movie_ground(uint8_t *file, size_t size) {
++    static const uint8_t kHead[] = {'G', 'N', 'F', ' ', 0xf8, 0, 0, 0};
++    uint32_t w[4]; // of the texture's description: format, sides, tiles
++    if (size < GNF_HEAD + (size_t)GROUND_BLOCKS * GROUND_BLOCKS * BLOCK || memcmp(file, kHead, sizeof kHead)) return 0;
++    memcpy(w, file + 0x10, sizeof w);
++    if ((w[1] >> 20 & 0x3f) != 41 || (w[2] & 0xfffffff) != (2047 | 2047 << 14) || (w[3] >> 20 & 0x1f) != 13) return 0;
++    enum { LEFT = (2048 - 1920) / 2 / 4, TOP = (2048 - 1080) / 2 / 4 };
++    uint8_t *blocks = file + GNF_HEAD;
++    for (uint32_t y = 0; y + TOP < GROUND_BLOCKS; y++) // each block comes from a lower row
++        for (uint32_t x = 0; x + LEFT < GROUND_BLOCKS; x++)
++            memcpy(blocks + place(x, y) * BLOCK, blocks + place(x + LEFT, y + TOP) * BLOCK, BLOCK);
++    return 1;
++}
 diff --git a/pkg/runtime/games/p3d/p3d_movie_badge.h b/pkg/runtime/games/p3d/p3d_movie_badge.h
 new file mode 100644
-index 0000000..e435cf5
+index 0000000..2f61059
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_movie_badge.h
-@@ -0,0 +1,11 @@
-+// Round pictures for Persona 4's songs with a movie, like those of Persona 3's and 5's.
+@@ -0,0 +1,16 @@
++// Pictures for Persona 4's songs with a movie, like those of Persona 3's and 5's: round in Persona 3's menus, a framed
++// square in Persona 5's.
 +#ifndef P3D_MOVIE_BADGE_H
 +#define P3D_MOVIE_BADGE_H
 +#include <stddef.h>
 +#include <stdint.h>
 +
 +// file = a 512 x 512 .tga with a palette and a drawing somewhere in it, `size` bytes. Becomes a .dds of a badge with the
-+// drawing in its middle, in the same place. Returns 0 and leaves the file alone when it is something else.
-+int p3d_movie_badge(uint8_t *file, size_t size);
++// drawing in its middle, in the same place; `square` for Persona 5's menus. Returns 0 and leaves the file alone when it is something else.
++int p3d_movie_badge(uint8_t *file, size_t size, int square);
++
++// file = a 2048 x 2048 BC7 .gnf with a 1920 x 1080 picture in its middle, as Persona 4's backgrounds are. The screen before a
++// song shows the 1920 x 1080 points in the corner: moves the picture there. Returns 0 and leaves another file alone.
++int p3d_movie_ground(uint8_t *file, size_t size);
 +
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
@@ -14892,10 +14939,10 @@ index 0000000..df626a3
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..d42411c
+index 0000000..792187e
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2764 @@
+@@ -0,0 +1,2814 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -14910,6 +14957,7 @@ index 0000000..d42411c
 +#include "p3d_accessory_places.h"
 +#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
++#include "p3d_title.h"
 +#include "p3d_persona4.h"
 +
 +#include <dirent.h>
@@ -15633,6 +15681,7 @@ index 0000000..d42411c
 +#define CHEERS 0x55ef         // the last line of the archive
 +
 +#define BADGE_MARK "badge:"
++#define GROUND_MARK "ground:"
 +#define FACES_MARK "faces:"
 +#define OWN_MARK "p4:"
 +
@@ -16428,6 +16477,38 @@ index 0000000..d42411c
 +    return id < sizeof as_tall ? as_tall[id] : id;
 +}
 +
++// Those lined up before a song (0x1a2c60-0x1a4a00) stand where another table says: for each place seven positions in the
++// line, each for three poses, {x, y, distance, angle}; a smaller y is higher. The song's name hides Nanako, who gets the
++// place of Koromaru, who is never there, raised. It is Kanami's number, who gets one with the same usual positions.
++#define LINE_PLACES 0x64d3a0ULL
++static uint32_t line_place(GuestContext *ctx, uint32_t id) {
++    enum { KANAMI = 9, NANAKO = 10, KOROMARU = 9, USUAL = 14, POSITIONS = 7 * 3, USUAL_Y = 70, HIGHER = 210 };
++    static int prepared;
++    for (unsigned n = 0; !prepared && n < POSITIONS; n++) {
++        const uint64_t at = LINE_PLACES + 16 * (POSITIONS * KOROMARU + n) + 4;
++        float y;
++        memcpy(&y, ctx->mem_base + at, 4);
++        if (y == 0) continue; // no such position
++        if (y < USUAL_Y || y > 2 * USUAL_Y) fail("the line of dancers has other places", at);
++        y -= HIGHER;
++        memcpy(ctx->mem_base + at, &y, 4);
++    }
++    prepared = 1;
++    return id == NANAKO ? KOROMARU : id == KANAMI ? USUAL : id;
++}
++
++// Before 0xb74e6 `test r14, r14` in 0xb7430, which gives shape [rbp-0x2c] of a face's part (r12 = its name) a weight: r14 = the
++// part's shapes or 0, their number at +0x20. Faces of Persona 4 may lack one a pose asks for; it is left out like in a part
++// without shapes.
++void p3d_hook_face_shape(GuestContext *ctx) {
++    static uint32_t told;
++    if (!ctx->r14 || !g_ready) return;
++    const uint32_t shape = MEM_U32(ctx->rbp - 0x2c), count = MEM_U32(ctx->r14 + 0x20);
++    if (shape < count) return;
++    if (told++ < 8) fprintf(stderr, "[persona4] a face without shape %u of %s (%u)\n", shape, (const char *)ctx->mem_base + ctx->r12, count);
++    ctx->r14 = 0;
++}
++
 +// Before 0xe8f3d and 0xf2dc0 `call 0xf7b70`: beside COLLECTION's list everyone stands at (xmm0, xmm1), xmm2 away. Those of
 +// Persona 4 who are much shorter get what the other menus change for them. ebx = character.
 +void p3d_hook_collection_place(GuestContext *ctx) {
@@ -16491,7 +16572,7 @@ index 0000000..d42411c
 +}
 +
 +void p3d_cast_place(GuestContext *ctx) {
-+    enum { MENU_DANCER = 0x172400, MENU_DANCER_END = 0x176000, FAVORITE = 0xc3d20, WORE = 0xc4840, WORE_END = 0xc4940 };
++    enum { MENU_DANCER = 0x172400, MENU_DANCER_END = 0x176000, LINE = 0x1a2c60, LINE_END = 0x1a4a00, FAVORITE = 0xc3d20, WORE = 0xc4840, WORE_END = 0xc4940 };
 +    const uint32_t id = (uint32_t)ctx->rdi;
 +    const uint64_t from = MEM_U64(ctx->rsp);
 +    const int favorite = from >= FAVORITE && from < WORE, wore = from >= WORE && from < WORE_END;
@@ -16505,6 +16586,7 @@ index 0000000..d42411c
 +    }
 +    if (!own_dancer(id)) { orig_p3d_cast_place(ctx); return; }
 +    if (wore) answer(ctx, place_of(ctx, g_favorites + sizeof(Favorites), WORN_AT, id));
++    else if (from >= LINE && from < LINE_END) answer(ctx, line_place(ctx, id));
 +    else answer(ctx, from >= MENU_DANCER && from < MENU_DANCER_END ? menu_place(ctx, id) : id);
 +}
 +
@@ -16828,6 +16910,11 @@ index 0000000..d42411c
 +        snprintf(to, size, BADGE_MARK "dance/ui/chara/c000_%02u.tga", g_movie_picture[number]);
 +        return 1;
 +    }
++    // The background before a movie. Persona 4 has none for it: the stage its songs are on.
++    if (sscanf(path, "mainmenu/music_select/bg/bg_%3u", &number) == 1 && number <= SONGS && g_movie_picture[number]) {
++        snprintf(to, size, GROUND_MARK "bg/bg006_00.tga");
++        return 1;
++    }
 +    unsigned wearer;
 +    if (sscanf(path, "dance/player/accessory/acc%3u_%2u", &wearer, &number) == 2 && wearer >= 1 && wearer <= P3D_FACES &&
 +        number < 90 && !(g_own_accessory[wearer][number / 64] >> number % 64 & 1)) {
@@ -16873,11 +16960,20 @@ index 0000000..d42411c
 +    ctx->rdi = at;
 +}
 +
++void p3d_hook_file_exists(GuestContext *ctx) { // asked without the marks below
++    const uint64_t asked = ctx->rdi;
++    p3d_hook_file_path(ctx);
++    const char *mark = ctx->rdi == asked ? NULL : strchr((const char *)ctx->mem_base + ctx->rdi, ':');
++    if (mark) ctx->rdi += (uint64_t)(mark + 1 - ((const char *)ctx->mem_base + ctx->rdi));
++}
++
 +// The file worker looks for a file in the game's binder. "p4:..." is a file whose name the game's own disc has too.
 +// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
++// "ground:..." is one of Persona 4's backgrounds, whose picture has to be moved.
 +// "faces:..." is any sheet of the game's disc that is large enough: p3d_hook_file_read puts the faces in its place.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
 +    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
++    if (!strncmp((const char *)ctx->mem_base + *path, GROUND_MARK, sizeof GROUND_MARK - 1)) *path += sizeof GROUND_MARK - 1;
 +    if (!strncmp((const char *)ctx->mem_base + *path, FACES_MARK, sizeof FACES_MARK - 1)) *path += sizeof FACES_MARK - 1;
 +    if (strncmp((const char *)ctx->mem_base + *path, OWN_MARK, sizeof OWN_MARK - 1)) return;
 +    *path += sizeof OWN_MARK - 1;
@@ -16897,8 +16993,9 @@ index 0000000..d42411c
 +        else g_has_face = 0, fprintf(stderr, "[persona4] %s is too small for the faces\n", path);
 +        return;
 +    }
-+    if (strncmp(path, BADGE_MARK, sizeof BADGE_MARK - 1)) return;
-+    if (!p3d_movie_badge(ctx->mem_base + data, MEM_U32(request + SIZE)))
++    const int ground = !strncmp(path, GROUND_MARK, sizeof GROUND_MARK - 1);
++    if (!ground && strncmp(path, BADGE_MARK, sizeof BADGE_MARK - 1)) return;
++    if (ground ? !p3d_movie_ground(ctx->mem_base + data, MEM_U32(request + SIZE)) : !p3d_movie_badge(ctx->mem_base + data, MEM_U32(request + SIZE), p3d_title_look() == 5))
 +        fprintf(stderr, "[persona4] %s has another format; shown as it is\n", path);
 +}
 +
@@ -17662,10 +17759,10 @@ index 0000000..d42411c
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.h b/pkg/runtime/games/p3d/p3d_persona4.h
 new file mode 100644
-index 0000000..89029a0
+index 0000000..0e44569
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,60 @@
 +// Persona 4: Dancing All Night (CUSA12112) as an optional third disc: its songs in P3D and P5D.
 +#pragma once
 +
@@ -17715,6 +17812,8 @@ index 0000000..89029a0
 +
 +// Instruction hooks: rdi = the path of a file that is opened or looked for.
 +void p3d_hook_file_path(GuestContext *ctx);
++void p3d_hook_file_exists(GuestContext *ctx);
++void p3d_hook_face_shape(GuestContext *ctx);
 +void p3d_hook_assert_text(GuestContext *ctx);
 +
 +void p3d_persona4_screen(const char *name); // a screen of the menus is shown (p3d_dev_screen)
@@ -36382,10 +36481,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..c188225
+index 0000000..1a5f201
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2261 @@
+@@ -0,0 +1,2343 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -37601,6 +37700,14 @@ index 0000000..c188225
 +    return slot >= 8 && slot < 11 ? slot - 1 : -1;
 +}
 +
++// Persona 5's, and "Select costume" before a song, which ends with Favorite: rows 31 apart from y = 60.5, the gap is
++// before Favorite.
++static int p5d_viewer_menu_hit(const P3dListState *ls, float x, float y) {
++    if (x < 5.f || x >= 330.f || y < 60.5f) return -1;
++    const int slot = (int)((y - 60.5f) / 31.f), item = slot < 6 ? slot : slot - 1;
++    return slot != 6 && item < ls->count ? item : -1;
++}
++
 +// Choice window rows: 40 apart, x 266..691. The first row is at y = 172 for 4 and 5 entries (the window
 +// grows downwards) and one row lower, y = 211.4, for 3 entries (measured from window captures of the pause
 +// menu, the menu after a song and the staff roll's pause menu).
@@ -37680,6 +37787,15 @@ index 0000000..c188225
 +     PREVIEW},
 +    {0xdcf92, "viewer voice list", 1, LS_MAX_COUNT, 8, NULL, 96.f, 52.f, 358.f, 40.f, 40.f, SITE("viewer voice list"), PLAIN},
 +    {0xdcff6, "viewer pose list", 1, LS_MAX_COUNT, 8, NULL, 96.f, 52.f, 358.f, 40.f, 40.f, SITE("viewer pose list"), PREVIEW},
++    // Persona 5's menus have lists of their own for these: the characters of SOCIAL and one's events, what a dancer wears
++    // (in COLLECTION with voice, pose and VR mode) and the lists it opens.
++    {0x12135a, "Persona 5 social character list", 1, 16, 8, NULL, 10.f, 98.f, 410.f, 40.f, 40.f,
++     SITE("Persona 5 social character list"), PLAIN_B, NULL, 0, 0x1203fe},
++    {0x1203fe, "Persona 5 social event list", 1, LS_MAX_COUNT, 5, NULL, 305.f, 75.f, 620.f, 90.f, 90.f,
++     SITE("Persona 5 social event list"), PLAIN},
++    {0x102b0d, "Persona 5 costume menu", 7, 10, 10, p5d_viewer_menu_hit, 0, 0, 0, 0, 0, SITE("Persona 5 costume menu"), PLAIN},
++    {0x102994, "Persona 5 costume list", 1, LS_MAX_COUNT, 8, NULL, 75.f, 62.5f, 350.f, 31.f, 31.f,
++     SITE("Persona 5 costume list"), PREVIEW},
 +    // COLLECTION -> SCORE: 5 rows of 63.84; the difficulty selector with its arrows above.
 +    {0xdf506, "score list", 1, LS_MAX_COUNT, 5, NULL, 108.f, 168.3f, 816.f, 63.84f, 63.84f, SITE("score list"), PLAIN_B,
 +     BUTTONS(kScoreArrows)},
@@ -37723,6 +37839,14 @@ index 0000000..c188225
 +
 +// Where Persona 5's menus draw a list Persona 3's have too, at other places (measured from window captures): the sites are
 +// moved once, before their first use.
++static const ListButton kP5dTutorialTabs[] = {
++    {{170.f, 34.f, 278.f, 68.f}, P3D_BTN_L1, "tab Tutorial (L1)"},
++    {{448.f, 26.f, 322.f, 62.f}, P3D_BTN_R1, "tab Game Help (R1)"},
++};
++static const ListButton kP5dScoreArrows[] = {
++    {{285.f, 46.f, 100.f, 62.f}, P3D_BTN_LEFT, "difficulty tabs, left"},
++    {{800.f, 46.f, 145.f, 62.f}, P3D_BTN_RIGHT, "difficulty tabs, right"},
++};
 +static const ListButton kP5dSongArrows[] = {
 +    {{420.f, 28.f, 130.f, 52.f}, P3D_BTN_LEFT, "difficulty tabs, left"},
 +    {{800.f, 18.f, 140.f, 52.f}, P3D_BTN_RIGHT, "difficulty tabs, right"},
@@ -37735,6 +37859,15 @@ index 0000000..c188225
 +        s->x = 630.f, s->y = 194.f, s->w = 210.f, s->pitch = 36.f, s->h = 36.f;
 +    } else if (s->caller == 0xdfd08) { // its characters: 8 rows 30 apart on the left
 +        s->x = 100.f, s->y = 159.f, s->w = 250.f, s->pitch = 30.f, s->h = 30.f, s->visible = 8;
++    } else if (s->caller == 0xdf506) { // its scores: 5 rows 69 apart
++        s->x = 200.f, s->y = 138.f, s->w = 700.f, s->pitch = 69.f, s->h = 69.f;
++        s->buttons = kP5dScoreArrows;
++    } else if (s->caller == 0x176579) { // TUTORIAL: 8 rows 51 apart
++        s->x = 170.f, s->y = 118.5f, s->w = 600.f;
++        s->buttons = kP5dTutorialTabs;
++    } else if (s->caller == 0x18412e) { // CUSTOM: 10 rows 31 apart
++        s->x = 145.f, s->y = 153.5f, s->w = 685.f, s->pitch = 31.f, s->h = 31.f;
++        s->ok = (Ps4GameMouseRect){350.f, 72.f, 255.f, 60.f};
 +    } else if (s->caller == 0x13688a) {
 +        // Config menu: value controls further left. The rows are where P3D has them at the top of the
 +        // list and 10 units higher once it is scrolled: the hit area takes the middle.
@@ -38218,7 +38351,23 @@ index 0000000..c188225
 +    if (*count < 1 || *count > 16 || *cur < 0 || *cur >= *count || top < 0 || top > *cur) return -1;
 +    return 0;
 +}
++// In Persona 5's menus: NEXT, then boxes 126 apart, each 30 further right. The name of the dancer in row r is at
++// y = 176 + 126 * (r - 1 - top), the line "Costume Settings" 31 below. *line = 0 for the name, 1 for the other.
++static int p5d_dancer_row(GuestContext *ctx, float x, float y, int *line) {
++    const int top = gm_rd16s(ctx, ctx->r12 + MS_ROW_TOP);
++    if (x < 45.f || x >= 400.f) return -1;
++    if (!top && y < 120.f) return y >= 36.f && x < 260.f ? 0 : -1;
++    const float from = y - (50.f - 26.f);
++    if (from < 0.f) return -1;
++    const int row = (int)(from / 126.f);
++    const float dy = from - 126.f * (float)row;
++    if (dy >= 94.f) return -1; // the title of the next box
++    *line = dy >= 42.f;
++    return top + row;
++}
 +static int ms_rows_hit(GuestContext *ctx, float x, float y) {
++    int line = 0;
++    if (p3d_title_look() == 5) return p5d_dancer_row(ctx, x, y, &line);
 +    const int row = circle_row(x, y);
 +    return row < 0 ? -1 : gm_rd16s(ctx, ctx->r12 + MS_ROW_TOP) + row;
 +}
@@ -38238,6 +38387,11 @@ index 0000000..c188225
 +    return 0;
 +}
 +static int ms_entries_hit(GuestContext *ctx, float x, float y) {
++    if (p3d_title_look() == 5) {
++        int line = 0;
++        const int row = p5d_dancer_row(ctx, x, y, &line);
++        return row < 1 ? -1 : 2 * (row - 1) + line;
++    }
 +    if (x < 215.f || x >= 450.f) return -1;
 +    const int vis = circle_row(x, y);
 +    if (vis < 0) return -1;
@@ -38289,14 +38443,24 @@ index 0000000..c188225
 +// With more than 8 entries the list scrolls and its first visible entry is not known (the byte at +0x20ce
 +// that the game tests next to the cursor is not it: it read 1 for a list of 6 in a probe), so rows cannot be
 +// hit then; a finger's drag over the list moves the game's cursor instead (the game scrolls its list along).
++// Persona 5's window hangs at the partner's row: 133 lower and 38 further right for each row (measured with
++// 6 entries for the second and third visible rows).
++static int p5d_chara_row(GuestContext *ctx, float x, float y) {
++    const int below = gm_rd16s(ctx, ctx->r12 + MS_ROW) - gm_rd16s(ctx, ctx->r12 + MS_ROW_TOP) - 2;
++    x -= 38.f * (float)below;
++    y -= 120.f + 133.f * (float)below;
++    return x >= 330.f && x < 620.f && y >= 0.f && y < 320.f ? (int)(y / 40.f) : -1;
++}
 +static int ms_chara_hit(GuestContext *ctx, float x, float y) {
 +    if (gm_rd16s(ctx, ctx->r12 + MS_CHARA_COUNT) > 8) return -1;
++    if (p3d_title_look() == 5) return p5d_chara_row(ctx, x, y);
 +    if (x < 142.f || x >= 458.f || y < 150.f) return -1;
 +    const int row = (int)((y - 150.f) / 40.f);
 +    return row < 8 ? row : -1;
 +}
 +static int ms_chara_drag_hit(GuestContext *ctx, float x, float y) {
 +    if (gm_rd16s(ctx, ctx->r12 + MS_CHARA_COUNT) <= 8) return -1; // all rows are visible: nothing to scroll
++    if (p3d_title_look() == 5) return p5d_chara_row(ctx, x, y) >= 0 ? 0 : -1;
 +    return x >= 142.f && x < 458.f && y >= 150.f && y < 470.f ? 0 : -1;
 +}
 +
@@ -38309,6 +38473,12 @@ index 0000000..c188225
 +}
 +static int ms_setting_hit(GuestContext *ctx, float x, float y) {
 +    (void)ctx;
++    if (p3d_title_look() == 5) {
++        static const float kEdges[5] = {36.f, 125.f, 202.f, 262.f, 348.f};
++        for (int i = 0; i < 4 && x >= 95.f && x < 500.f; i++)
++            if (y >= kEdges[i] && y < kEdges[i + 1]) return i;
++        return -1;
++    }
 +    return circle_row(x, y);
 +}
 +
@@ -38323,6 +38493,10 @@ index 0000000..c188225
 +}
 +static int ms_start_hit(GuestContext *ctx, float x, float y) {
 +    (void)ctx;
++    if (p3d_title_look() == 5) { // LET'S DANCE!!, Back
++        if (x >= 45.f && x < 310.f && y >= 8.f && y < 108.f) return 0;
++        return x >= 22.f && x < 130.f && y >= 112.f && y < 188.f ? 1 : -1;
++    }
 +    if (x < 45.f || x >= 180.f || y < 70.f || y >= 142.f) return -1;
 +    return y >= 106.f ? 1 : 0;
 +}
@@ -38386,6 +38560,7 @@ index 0000000..c188225
 +}
 +static int ms_sort_hit(GuestContext *ctx, float x, float y) {
 +    (void)ctx;
++    if (p3d_title_look() == 5) return x >= 155.f && x < 375.f && y >= 81.f && y < 241.f ? (int)((y - 81.f) / 40.f) : -1;
 +    if (x < 60.f || x >= 265.f || y < 192.f) return -1;
 +    const int row = (int)((y - 192.f) / 40.2f);
 +    return row < 4 ? row : -1;
@@ -38407,6 +38582,12 @@ index 0000000..c188225
 +}
 +static int ms_mode_hit(GuestContext *ctx, float x, float y) {
 +    (void)ctx;
++    if (p3d_title_look() == 5) {
++        static const float kEdges[5] = {185.f, 253.f, 320.f, 384.f, 448.f};
++        for (int i = 0; i < 4 && x >= 480.f && x < 790.f; i++)
++            if (y >= kEdges[i] && y < kEdges[i + 1]) return i;
++        return -1;
++    }
 +    if (x < 130.f || x >= 456.f || y < 191.7f) return -1;
 +    const int row = (int)((y - 191.7f) / 40.f);
 +    return row < 8 ? row : -1;
