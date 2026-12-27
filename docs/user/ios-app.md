@@ -36,7 +36,8 @@ the port itself: [decision 0005](../decisions/0005-ios-port.md) and [decision 00
    - **Extras** accepts optional DLC and save folders. Back up saves first. Matching saves
      will be replaced. Choose **Import** or **Continue Without Extras**.
      With the folder of the other Persona Dancing game (and optionally its DLC), this game can also
-     play that game's songs and wear its costumes.
+     play that game's songs and wear its costumes. An app of Persona 3 that was built with
+     [Persona 4](settings-and-controls.md#persona-4s-songs) also asks for that game's folder and DLC.
    - **Import** shows progress. Cancelling removes an unfinished game copy. Files already
      imported into existing DLC and save folders can remain.
    - Choose **Play** once the folders are ready.

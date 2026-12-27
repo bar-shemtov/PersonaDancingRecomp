@@ -1,6 +1,6 @@
 # Start here for development
 
-Reviewed 2026-12-26. This is the current review for [AGENTS.md](../../AGENTS.md).
+Reviewed 2026-12-27. This is the current review for [AGENTS.md](../../AGENTS.md).
 Use it with the [strategy](strategy.md) and the latest merged PR for your area.
 The [historical reviews](../reviews/README.md) record what happened on earlier builds.
 Older commit IDs, paths and Actions runs can predate the current history.
@@ -42,6 +42,7 @@ Older commit IDs, paths and Actions runs can predate the current history.
 | Automation | [CI](testing.md#ci) exercises game-free fixtures and relaxes selected real-time deadlines. [Release](release-process.md) builds and scans the launcher. Neither runs the game. |
 | P5D | US CUSA12380 01.00 (prepared ELF `7f06b9d2…`) with the ported P3D features. The user completed songs on macOS and played it on Linux. See the [P5D plan](p5d-plan.md) progress. Never reuse P3D addresses or claims of compatibility without P5D evidence. |
 | Combined games | Each game plays the other's songs with its dancers and outfits, and both games' add-ons. See [combining the games](combined-games.md) for the checks made and the limits. Known songs, dancers, modifiers, items and addresses are in [game IDs](game-ids.md). |
+| Persona 4's songs | P3D plays the songs of P4D US CUSA12112 01.00 with their dancers, outfits, voices, results and saves, on macOS. The iPhone app compiles with them and has not been run. P5D as the base is not supported. See [Persona 4's songs](persona4.md). |
 
 For CONFIG and shared pad/list code, start with the [function guide](p3d-functions.md)
 and [hook index](p3d-hook-index.md). Scripted Linux runs opened all four PORT

@@ -68,6 +68,7 @@ working trees.
 `--other-game /path/to/CUSA12380` (or P3D's folder in a P5D build) gives the other game's songs and SOCIAL
 events [their own display](combined-games.md#the-display-of-each-song-and-event). It copies code, so adding the
 game later needs a new build. `ios_build.py` and `linux_build.py` have the same option.
+`--persona4 /path/to/CUSA12112` adds [Persona 4's songs](persona4.md) to a P3D build in the same way.
 
 DLC: put each extracted add-on folder into the DLC folder (`[dlc] folder` in `config.toml`, default
 `addcont` next to it; see [settings and controls](../user/settings-and-controls.md)).
