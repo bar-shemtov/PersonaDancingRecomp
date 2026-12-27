@@ -15,7 +15,34 @@
 
 namespace ps4gpu_draw {
 
+// Whose look the settings menu has: Persona 5's, or Persona 3's. Set before a frame is drawn.
+inline bool g_p5 = false;
+
+// The colour of Persona 5's look that has the same part as a colour of Persona 3's.
+inline unsigned Tone(unsigned rgb) {
+    if (!g_p5) {
+        return rgb;
+    }
+    switch (rgb) {
+    case PS4_UI_NIGHT:
+    case PS4_UI_PANEL:
+    case PS4_UI_INK:
+        return PS4_UI_P5_BLACK;
+    case PS4_UI_DEEP:
+        return PS4_UI_P5_DEEP;
+    case PS4_UI_ROW:
+        return PS4_UI_P5_RED;
+    case PS4_UI_ORANGE:
+        return PS4_UI_P5_CYAN;
+    case PS4_UI_PAPER:
+        return PS4_UI_WHITE;
+    default:
+        return rgb;
+    }
+}
+
 inline ImU32 Col(unsigned rgb, float alpha = 1.f) {
+    rgb = Tone(rgb);
     const int a = static_cast<int>(std::clamp(alpha, 0.f, 1.f) * 255.f + 0.5f);
     return IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, a);
 }
@@ -125,8 +152,36 @@ inline void ArcBand(ImDrawList* dl, ImVec2 c, float r, float y0, float y1, float
     dl->AddConvexPolyFilled(pts, n, color);
 }
 
+// A box whose edges do not meet at right angles, as in Persona 5's menus; lean in pixels.
+inline void CrookedBox(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float lean, ImU32 fill) {
+    dl->AddQuadFilled(ImVec2(p0.x + lean, p0.y), ImVec2(p1.x, p0.y + lean * 0.5f), ImVec2(p1.x - lean * 1.2f, p1.y),
+                      ImVec2(p0.x, p1.y - lean * 0.6f), fill);
+}
+
+// A box: rounded, or crooked in Persona 5's look.
+inline void Box(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 fill, float round) {
+    if (g_p5) {
+        CrookedBox(dl, p0, p1, (p1.y - p0.y) * 0.12f, fill);
+    } else {
+        dl->AddRectFilled(p0, p1, fill, round);
+    }
+}
+
+// The outline of a five-pointed star.
+inline void Star(ImDrawList* dl, ImVec2 c, float r, float turn, ImU32 color, float thickness) {
+    for (int i = 0; i < 10; ++i) {
+        const float a = turn - 1.5707963f + 0.62831853f * static_cast<float>(i), k = i % 2 == 0 ? r : r * 0.46f;
+        dl->PathLineTo(ImVec2(c.x + std::cos(a) * k, c.y + std::sin(a) * k));
+    }
+    dl->PathStroke(color, ImDrawFlags_Closed, thickness);
+}
+
 // A slanted name tag (parallelogram leaning right) holding text, the open page tab and dialog titles.
 inline void NameTag(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 fill) {
+    if (g_p5) {
+        CrookedBox(dl, p0, p1, (p1.y - p0.y) * 0.16f, fill);
+        return;
+    }
     const float lean = (p1.y - p0.y) * static_cast<float>(PS4_UI_SLANT);
     dl->AddQuadFilled(ImVec2(p0.x + lean, p0.y), ImVec2(p1.x + lean, p0.y), ImVec2(p1.x - lean, p1.y),
                       ImVec2(p0.x - lean, p1.y), fill);
@@ -306,7 +361,10 @@ inline void KeyCap(ImDrawList* dl, ImFont* font, ImVec2 p, float h, const char* 
 // A round INK arrow button (the game's difficulty arrows), pointing left or right.
 inline void ArrowButton(ImDrawList* dl, ImVec2 c, float r, bool right, bool enabled, bool selected_row) {
     const float a = enabled ? 1.f : 0.3f;
-    dl->AddCircleFilled(c, r, Col(selected_row ? PS4_UI_ROW : PS4_UI_INK, a), 24);
+    dl->AddCircleFilled(c, r, Col(selected_row && !g_p5 ? PS4_UI_ROW : PS4_UI_INK, a), 24);
+    if (g_p5) {
+        dl->AddCircle(c, r, Col(PS4_UI_WHITE, a), 24, r * 0.12f);
+    }
     const float k = r * 0.45f;
     const ImU32 white = Col(PS4_UI_WHITE, a);
     if (right) {
