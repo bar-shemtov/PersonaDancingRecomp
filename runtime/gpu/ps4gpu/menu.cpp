@@ -62,7 +62,6 @@ struct HostCopy {
     Ps4GpuMenuSettings settings{0, 1, 60, 0, 0, 0, 0};
     int window_max_height = 0;
     int ps4_pro_at_launch = 0;
-    int menu_look_at_launch = 0;
     int metal_hud_live = 0;
     unsigned env_mask = 0;
     std::array<std::string, PS4GPU_MENU_ENV_COUNT> env_names;
@@ -674,7 +673,6 @@ struct State {
     bool close = false, close_by_pad = false;
     int dlc_from = -1;              // the Games page asked for this game's add-ons: put the focus there
     unsigned dlc_open = 0;          // DLC page: bit of each game whose add-ons are listed
-    int look_game = 0;              // the restart question is about the menus of this game (3 or 5)
     std::vector<ImVec4> cards;      // Games page: where each row's button was drawn (units)
     bool keep_visible = false;      // a key or button moved the focus: scroll it into view
 };
@@ -707,9 +705,9 @@ struct Frame {
     }
 };
 
-// The settings menu looks like the game's menus of this run ([display] menuLook at launch).
+// The settings menu looks like the chosen menus ([display] menuLook).
 bool LookIsP5(const HostCopy& host) {
-    return host.menu_look_at_launch ? host.menu_look_at_launch == 2 : host.title.find("Persona 5") != std::string::npos;
+    return host.settings.menu_look ? host.settings.menu_look == 2 : host.title.find("Persona 5") != std::string::npos;
 }
 
 Frame MakeFrame(vk::Extent2D extent) {
@@ -834,11 +832,10 @@ bool LaunchPending(const HostCopy& host, const Ps4GpuMenuSettings& next) {
     const int next_height = next.render_height ? next.render_height : (next.is_ps4_pro ? 2160 : 1080);
     const bool size_pending = host.render_size_known && next_height != host.render_height;
     const bool pro_pending = (next.is_ps4_pro != 0) != (host.ps4_pro_at_launch != 0);
-    return size_pending || pro_pending || next.menu_look != host.menu_look_at_launch;
+    return size_pending || pro_pending;
 }
 
-void AskRestart(int look_game) {
-    g_ui.look_game = look_game;
+void AskRestart() {
     g_ui.dialog = Dialog::Restart;
     g_ui.dialog_focus = 0;
     g_ui.dialog_t = g_ui_time;
@@ -849,7 +846,7 @@ void AddRestart(const HostCopy& host, const Ps4GpuMenuSettings& next, std::vecto
         return;
     }
     Row r = Action("Restart now to apply", [] {
-        AskRestart(0);
+        AskRestart();
     }, true);
     r.note = "The game boots again with the new settings.";
     rows.push_back(std::move(r));
@@ -999,8 +996,7 @@ void BuildSystem(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& row
     rows.push_back(Section("Game"));
     Row look = Choice("Menus", {"This game's", "Persona 3", "Persona 5"}, next.menu_look,
                       [&next](int v) { next.menu_look = v; }, 0);
-    look.note = std::string("The main menu, song list and other menus. The other game's need its files. Applies when the game restarts.") +
-                RestartNote(host, next);
+    look.note = "The main menu, song list and other menus. The other game's need its files. The main menu changes to them.";
     rows.push_back(std::move(look));
     Row skip = Toggle("Skip intro", next.skip_intro != 0, [&next](int v) { next.skip_intro = v; }, 0);
     skip.note = "Applies on next launch.";
@@ -1146,20 +1142,14 @@ void BuildGames(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows
         return;
     }
     const int running = RunningGame();
-    const int look = next.menu_look ? next.menu_look - 1 : running; // whose menus the next start has
+    const int look = next.menu_look ? next.menu_look - 1 : running; // whose menus are used
     for (int game = 0; game < PS4GPU_GAMES; ++game) {
         if (!Mounted(game)) {
             continue;
         }
         if (game != PS4GPU_GAME_PERSONA4 && look != game) {
-            Row menus = Action("USE ITS MENUS", [&next, game, running] {
-                next.menu_look = game == running ? 0 : game + 1;
-                if (RestartHandler()) {
-                    AskRestart(kNumbers[game]);
-                }
-            });
-            menus.note = std::string("The main menu, song list and other menus. Applies when the game restarts.") +
-                         (RestartHandler() ? "" : " Close and reopen the app to apply.");
+            Row menus = Action("USE ITS MENUS", [&next, game, running] { next.menu_look = game == running ? 0 : game + 1; });
+            menus.note = "The main menu, song list and other menus. The main menu changes to them.";
             menus.game = game;
             rows.push_back(std::move(menus));
         }
@@ -2663,11 +2653,8 @@ std::vector<std::string> Facts(const HostCopy& host, int game, bool narrow) {
         out.push_back(g.note);
     }
     const int look = LookIsP5(host) ? PS4GPU_GAME_PERSONA5 : PS4GPU_GAME_PERSONA3;
-    const int next = host.settings.menu_look ? host.settings.menu_look - 1 : RunningGame();
     if (game == look) {
         out.push_back("Its menus are used");
-    } else if (game == next) {
-        out.push_back("Its menus after a restart");
     }
     return out;
 }
@@ -3371,9 +3358,6 @@ void BuildUi(vk::Extent2D extent) {
                      "The game boots again with the new settings. Progress since your last in-game save is lost.",
                      {"Restart", "Later"},
                      0};
-        if (g_ui.look_game) {
-            d.body = "Persona " + std::to_string(g_ui.look_game) + "'s menus are used from the next start. Progress since your last in-game save is lost.";
-        }
         DrawDialog(f, d, g_ui.dialog_focus, g_ui.dialog_t, nullptr);
     }
     g_inner_modal = g_ui.dialog != Dialog::None || g_ui.editing >= 0 || question;
@@ -3753,7 +3737,6 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.attached = true;
     g_host.settings = host->settings;
     g_host.ps4_pro_at_launch = host->ps4_pro_at_launch;
-    g_host.menu_look_at_launch = host->menu_look_at_launch;
     g_host.metal_hud_live = host->metal_hud_live;
     g_host.window_max_height = host->window_max_height;
     g_host.env_mask = host->env_mask;

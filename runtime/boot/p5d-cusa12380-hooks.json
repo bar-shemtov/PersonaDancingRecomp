@@ -887,6 +887,49 @@
       "reason": "menu look: the results' task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c)"
     },
     {
+      "address": "0x157487",
+      "function": "p3d_style_menu_leave",
+      "expect": "cmp eax, 0x3",
+      "reason": "menu look: Persona 3's main menu, its wipe closed: eax = the item whose screen opens; for another style no screen opens and the menu ends (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x144dea",
+      "function": "p3d_style_menu_confirm",
+      "expect": "test al, al",
+      "reason": "menu look: Persona 5's main menu: al = Cross pressed, set when the settings ask for the other style (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x144e0b",
+      "function": "p3d_style_menu_item",
+      "expect": "cmp eax, 0x5",
+      "reason": "menu look: Persona 5's main menu: eax = the item; leaving for another style must not open CONFIG or SYSTEM inside the menu (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x1452e1",
+      "function": "p3d_style_menu_leave",
+      "expect": "cmp eax, 0x3",
+      "reason": "menu look: Persona 5's main menu: as 0x157487 (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x212840",
+      "function": "p3d_style_screen_task",
+      "expect": "push rbp",
+      "reason": "menu look: every frame, the task that watches which screen is open; while the style changes, exchanges its pieces, music and sounds and opens the main menu (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x15705f",
+      "function": "p3d_style_menu_confirm",
+      "expect": "test al, al",
+      "reason": "menu look: Persona 3's main menu: al = Cross pressed, set when the settings ask for the other style (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x157079",
+      "function": "p3d_style_menu_item",
+      "expect": "cmp eax, 0x5",
+      "reason": "menu look: Persona 3's main menu: eax = the item; leaving for another style must not open CONFIG or SYSTEM inside the menu (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
       "address": "0x1461f3",
       "function": "p3d_hook_portraits",
       "expect": "lea rdi, ptr [rsp+0x60]",

@@ -1010,6 +1010,37 @@
       "reason": "menu look: the results' task ends, the menus' own look again (pkg/runtime/games/p3d/p3d_title.c)"
     },
     {
+      "address": "0x1541c7",
+      "function": "p3d_style_menu_leave",
+      "expect": "cmp eax, 0x3",
+      "reason": "menu look: Persona 3's main menu, its wipe closed: eax = the item whose screen opens; for another style no screen opens and the menu ends (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x141b2a",
+      "function": "p3d_style_menu_confirm",
+      "expect": "test al, al",
+      "reason": "menu look: Persona 5's main menu: al = Cross pressed, set when the settings ask for the other style; Persona 3's asks in p3d_hook_main_menu_confirm (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x141b4b",
+      "function": "p3d_style_menu_item",
+      "expect": "cmp eax, 0x5",
+      "reason": "menu look: Persona 5's main menu: eax = the item; leaving for another style must not open CONFIG or SYSTEM inside the menu (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "address": "0x142021",
+      "function": "p3d_style_menu_leave",
+      "expect": "cmp eax, 0x3",
+      "reason": "menu look: Persona 5's main menu: as 0x1541c7 (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x20fd50",
+      "function": "p3d_style_screen_task",
+      "expect": "push rbp",
+      "reason": "menu look: every frame, the task that watches which screen is open; while the style changes, exchanges its pieces, music and sounds and opens the main menu (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
       "address": "0x142f33",
       "function": "p3d_hook_portraits",
       "expect": "lea rdi, ptr [rsp+0x60]",
