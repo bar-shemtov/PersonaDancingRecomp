@@ -57,6 +57,9 @@ func TestCheckDLC(t *testing.T) {
 	if err := checkDLC(dir); err != nil {
 		t.Errorf("extracted add-ons: %v", err)
 	}
+	if checkDLC(filepath.Join(dir, "none")) == nil || checkDLC(filepath.Join(dir, "a.pkg")) == nil {
+		t.Error("something that is no folder was accepted")
+	}
 }
 
 func TestGetTOMLString(t *testing.T) {
