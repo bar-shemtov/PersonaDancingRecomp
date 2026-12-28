@@ -678,7 +678,12 @@ void Presenter::Present(Frame* frame, DumpFn dump, void* dump_user) {
                                              swapchain->ImageView(), rect, display);
     }
     EndPresentTiming(cmdbuf, frame->id);
-    if (dump_now) {
+    // Development: with PS4GPU_PRESENT_DUMP_MENU=1 the picture is taken with the settings menu on it.
+    static const bool dump_menu = [] {
+        const char* v = std::getenv("PS4GPU_PRESENT_DUMP_MENU");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (dump_now && !dump_menu) {
         DumpPresented(cmdbuf, target, extent, 0);
     }
     if (overlay) {
@@ -688,6 +693,9 @@ void Presenter::Present(Frame* frame, DumpFn dump, void* dump_user) {
         }
     }
     const vk::ImageLayout target_layout = DrawMenu(cmdbuf, target, extent);
+    if (dump_now && dump_menu) {
+        DumpPresented(cmdbuf, target, extent, 0, target_layout);
+    }
     const bool menu_drawn = target_layout == vk::ImageLayout::eColorAttachmentOptimal;
     const std::array post{
         vk::ImageMemoryBarrier2{
@@ -798,7 +806,7 @@ void Presenter::EndPresentTiming(vk::CommandBuffer cmdbuf, u32 slot) {
 }
 
 void Presenter::DumpPresented(vk::CommandBuffer cmdbuf, vk::Image target, vk::Extent2D extent,
-                              u32 index) {
+                              u32 index, vk::ImageLayout layout) {
     if (dump_extent != extent) {
         if (dump_buffer) {
             vmaDestroyBuffer(instance.GetAllocator(), dump_buffer, dump_allocation);
@@ -822,7 +830,7 @@ void Presenter::DumpPresented(vk::CommandBuffer cmdbuf, vk::Image target, vk::Ex
         .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
         .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
         .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
-        .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+        .oldLayout = layout,
         .newLayout = vk::ImageLayout::eTransferSrcOptimal,
         .image = target,
         .subresourceRange = ColorRange,
@@ -838,10 +846,10 @@ void Presenter::DumpPresented(vk::CommandBuffer cmdbuf, vk::Image target, vk::Ex
     const auto to_dst = vk::ImageMemoryBarrier2{
         .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
         .srcAccessMask = vk::AccessFlagBits2::eTransferRead,
-        .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
-        .dstAccessMask = vk::AccessFlagBits2::eTransferWrite,
+        .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+        .dstAccessMask = vk::AccessFlagBits2::eMemoryWrite,
         .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
-        .newLayout = vk::ImageLayout::eTransferDstOptimal,
+        .newLayout = layout,
         .image = target,
         .subresourceRange = ColorRange,
     };

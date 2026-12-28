@@ -146,8 +146,10 @@ std::atomic<uint64_t> g_hold_stamp_us{0};
 std::atomic<float> g_chord_progress{-1.f}; // L3+R3 (ps4gpu_menu_pad)
 std::atomic<uint64_t> g_chord_stamp_us{0};
 // Development only: PS4_MENU_FAKE_DEVICE=phone|tablet lays the menu out as on a touch screen of that
-// class (a 390 or 820 point tall screen filling the drawable) with touch prompts. Unset, nothing changes.
-enum class FakeDevice { None, Phone, Tablet };
+// class (a 390 or 820 point tall screen filling the drawable) with touch prompts; portrait is a phone held
+// upright (467 x 680 points) in the left part of the drawable, 787x1092 one of that size. Unset, nothing changes.
+enum class FakeDevice { None, Phone, Tablet, Portrait };
+uint32_t g_fake_width = 467, g_fake_height = 680; // points, of Portrait
 FakeDevice FakeDeviceClass() {
     static const FakeDevice device = [] {
         const char* v = std::getenv("PS4_MENU_FAKE_DEVICE");
@@ -156,6 +158,14 @@ FakeDevice FakeDeviceClass() {
         }
         if (v && std::strcmp(v, "tablet") == 0) {
             return FakeDevice::Tablet;
+        }
+        unsigned width = 0, height = 0;
+        if (v && std::sscanf(v, "%ux%u", &width, &height) == 2 && width >= 300 && width <= 4096 && height >= 300 && height <= 4096) {
+            g_fake_width = width, g_fake_height = height;
+            return FakeDevice::Portrait;
+        }
+        if (v && std::strcmp(v, "portrait") == 0) {
+            return FakeDevice::Portrait;
         }
         return FakeDevice::None;
     }();
@@ -168,6 +178,8 @@ float PixelsPerPoint(float drawable_height) {
         return drawable_height / 390.f;
     case FakeDevice::Tablet:
         return drawable_height / 820.f;
+    case FakeDevice::Portrait:
+        return drawable_height / static_cast<float>(g_fake_height);
     default:
         return g_pixels_per_point.load();
     }
@@ -579,6 +591,8 @@ constexpr const char* PageNames[PageCount] = {"GAMES", "DISPLAY", "SYSTEM", "PRO
 
 // Layout units (docs/dev/ui-design.md): the drawable is a canvas at least 1280 units wide or 720 high.
 constexpr float kHeaderH = 76.f, kBarH = 56.f, kRowH = 54.f, kSectionH = 44.f, kBindHeaderH = 40.f, kNavW = 208.f;
+// A narrow canvas (a screen held upright) has the pages in a line below the header and the list in its whole width.
+constexpr float kNarrow = 1100.f, kTabsH = 58.f, kStacked = 38.f; // a row whose value is below its label is this much higher
 
 enum class RowKind { Section, Toggle, Choice, Slider, Action, Field, Info, BindHeader, Binding };
 
@@ -604,6 +618,7 @@ struct Row {
     int bind = -1;              // Binding: the Controls view row
     int game = -1;              // Action: a button of this game on the Games page, or its add-ons on the DLC page
     int open = -1;              // Action: its rows are listed below it (1) or not (0)
+    bool stacked = false;       // narrow canvas: the value has no room beside the label and is below it
 };
 
 bool Focusable(const Row& r) {
@@ -674,6 +689,8 @@ struct Frame {
     float cw = 1280.f, ch = 720.f; // canvas, units
     float x0 = 24.f, x1 = 1256.f;  // content edges inside the safe insets, units
     bool touch = false;
+    bool narrow = false;        // higher than wide, without room for the pages beside the list
+    float bar = kBarH;          // height of the bottom bar
     Source source = Source::Keyboard;
     GlyphStyle style = GlyphStyle::PlayStation;
     ImVec2 P(float x, float y) const { return ImVec2(x * s, y * s); }
@@ -709,6 +726,7 @@ Frame MakeFrame(vk::Extent2D extent) {
     }
     f.cw = w / f.s;
     f.ch = h / f.s;
+    f.narrow = f.ch > f.cw && f.cw < kNarrow;
     f.x0 = std::max(28.f, inset_l + 14.f);
     f.x1 = f.cw - std::max(28.f, inset_r + 14.f);
     f.dl = ImGui::GetForegroundDrawList();
@@ -717,6 +735,9 @@ Frame MakeFrame(vk::Extent2D extent) {
     f.source = static_cast<Source>(g_source.load());
     if (f.touch && f.source == Source::Mouse) {
         f.source = Source::Touch; // a pointer on a touch screen is a finger
+    }
+    if (f.narrow && f.source != Source::Touch) {
+        f.bar = kBarH + 34.f; // the help text above the prompts
     }
     return f;
 }
@@ -1343,7 +1364,7 @@ float RowHeight(const Row& r) {
     case RowKind::BindHeader:
         return kBindHeaderH;
     default:
-        return kRowH;
+        return kRowH + (r.stacked ? kStacked : 0.f);
     }
 }
 
@@ -1894,7 +1915,7 @@ void DrawBackdrop(const Frame& f, float k) {
         Sparkle(dl, f.P(x, y), f.U(r), Col(sparkle_tints[i % 4], (0.45f + 0.4f * rnd()) * k));
     }
     static constexpr unsigned confetti[] = {PS4_UI_CYAN, PS4_UI_PINK, PS4_UI_YELLOW, PS4_UI_LIME, PS4_UI_CYAN, PS4_UI_PURPLE};
-    for (int i = 0; i < 12; ++i) { // between the page list and the disc
+    for (int i = 0; i < (f.narrow ? 0 : 12); ++i) { // between the page list and the disc
         const float x = f.x0 + kNavW - 50.f + rnd() * 44.f, y = kHeaderH + rnd() * (f.ch - kHeaderH - kBarH);
         const float r = 6.f + rnd() * 9.f, a = rnd() * 6.2831853f;
         ImVec2 pts[3];
@@ -1928,10 +1949,14 @@ struct ListGeometry {
     float r = 0.f;  // disc radius, units
     float top = 0.f, bottom = 0.f; // visible list, units
     float value_r = 0.f;            // trailing edge of the values, units
+    bool narrow = false;            // the list has the whole width; the disc or the panel rises from below
 };
 
 // The leading edge of the list at a height, units: the disc's arc, or the slanted edge of Persona 5's panel.
 float ListEdge(const ListGeometry& g, float y) {
+    if (g.narrow) {
+        return 0.f;
+    }
     return g_p5 ? g.c.x - g.r + 34.f - (y - g.c.y) * 0.10f : CircleLeftX(g.c, g.r, y);
 }
 
@@ -1955,13 +1980,46 @@ void DrawToggle(const Frame& f, float xr, float cy, const Row& r, int index, flo
     g_ui.hits.push_back({ImVec2(m.x, a.y), b, HitKind::SwitchOff, index});
 }
 
-void DrawChoice(const Frame& f, float xr, float cy, const Row& r, int index, bool focused, float alpha) {
-    const float size = 20.f, rad = 16.f;
+float ChoiceW(const Frame& f, const Row& r) {
     float widest = 0.f;
     for (const auto& o : r.options) {
-        widest = std::max(widest, f.TextW(size, o.c_str()));
+        widest = std::max(widest, f.TextW(20.f, o.c_str()));
     }
-    const float w = std::max(200.f, widest + 2.f * (2.f * rad + 16.f));
+    return std::max(200.f, widest + 96.f);
+}
+
+// Narrow canvas: whether the value has to go below the label. room is the width of the row's content.
+bool Stacked(const Frame& f, const Row& r, float room) {
+    float value = 0.f;
+    switch (r.kind) {
+    case RowKind::Toggle:
+        value = 150.f;
+        break;
+    case RowKind::Choice:
+        value = ChoiceW(f, r);
+        break;
+    case RowKind::Slider:
+        value = 280.f;
+        break;
+    case RowKind::Field:
+        value = 280.f;
+        break;
+    case RowKind::Info:
+    case RowKind::Action:
+        if (r.value.empty()) {
+            return false;
+        }
+        value = (r.path ? 280.f : f.TextW(20.f, r.value.c_str())) + (r.kind == RowKind::Action ? 26.f : 0.f);
+        break;
+    default:
+        return false;
+    }
+    return f.TextW(23.f, r.label.c_str()) + (r.game >= 0 ? 60.f : 0.f) + (r.locked ? 36.f : 0.f) + 26.f + value > room;
+}
+
+void DrawChoice(const Frame& f, float xr, float cy, const Row& r, int index, bool focused, float alpha) {
+    const float size = 20.f, rad = 16.f;
+    const float w = ChoiceW(f, r);
     const float x = xr - w;
     const int n = static_cast<int>(r.options.size());
     auto can = [&](int dir) {
@@ -2003,9 +2061,14 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
     ImDrawList* dl = f.dl;
     const ImVec2 cpx = f.P(g.c.x, g.c.y);
     const float rpx = f.U(g.r);
-    if (g_p5) {
+    if (g_p5 && g.narrow) {
+        // The black panel and its paper rise from below, higher at one side.
+        const float y0 = g.top, y1 = f.ch - f.bar;
+        dl->AddQuadFilled(f.P(-4.f, y0 + 2.f), f.P(f.cw + 4.f, y0 - 9.f), f.P(f.cw + 4.f, y1), f.P(-4.f, y1), Col(PS4_UI_WHITE, k_open));
+        dl->AddQuadFilled(f.P(-4.f, y0 + 9.f), f.P(f.cw + 4.f, y0 + 1.f), f.P(f.cw + 4.f, y1), f.P(-4.f, y1), Col(PS4_UI_P5_BLACK, k_open));
+    } else if (g_p5) {
         // A black panel on torn white paper.
-        const float y0 = kHeaderH + 4.f, y1 = f.ch - kBarH;
+        const float y0 = kHeaderH + 4.f, y1 = f.ch - f.bar;
         const struct { float out, step; unsigned tint; } sheets[] = {{16.f, 7.f, PS4_UI_WHITE}, {0.f, 0.f, PS4_UI_P5_BLACK}};
         for (const auto& s : sheets) {
             const float ym = y0 + (y1 - y0) * 0.55f;
@@ -2014,6 +2077,18 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             dl->AddQuadFilled(f.P(ListEdge(g, ym) - s.out - s.step, ym - 2.f), f.P(f.cw + 4.f, ym - 2.f), f.P(f.cw + 4.f, y1),
                               f.P(ListEdge(g, y1) - s.out, y1), Col(s.tint, k_open));
         }
+    } else if (g.narrow) {
+        // The top of a disc so large that ImGui's own circles would show corners.
+        std::vector<ImVec2> pts;
+        for (int i = 0; i <= 48; ++i) {
+            const float x = -6.f + (f.cw + 12.f) * static_cast<float>(i) / 48.f;
+            pts.push_back(f.P(x, g.c.y - std::sqrt(g.r * g.r - (x - g.c.x) * (x - g.c.x))));
+        }
+        const size_t rim = pts.size();
+        pts.push_back(f.P(f.cw + 6.f, f.ch - f.bar));
+        pts.push_back(f.P(-6.f, f.ch - f.bar));
+        dl->AddConvexPolyFilled(pts.data(), static_cast<int>(pts.size()), Col(PS4_UI_PANEL, k_open));
+        dl->AddPolyline(pts.data(), static_cast<int>(rim), Col(PS4_UI_WHITE, k_open), ImDrawFlags_None, f.U(6.f));
     } else {
         // The disc: PANEL, a white rim and a dotted ring outside it.
         dl->AddCircleFilled(cpx, rpx, Col(PS4_UI_PANEL, k_open), 0);
@@ -2025,7 +2100,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
     const float alpha = k_open * (0.25f + 0.75f * k_page);
     const int focus = g_ui.focus[g_ui.page];
     dl->PushClipRect(f.P(0.f, g.top), f.P(f.cw, g.bottom), true);
-    const float base = g.top + 10.f - g_ui.scroll;
+    const float base = g.top + (g.narrow ? 14.f : 10.f) - g_ui.scroll;
     // The focus band, gliding between rows.
     if (focus >= 0 && focus < static_cast<int>(rows.size())) {
         const float y0 = base + g_ui.band, y1 = y0 + RowHeight(rows[focus]);
@@ -2033,6 +2108,8 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             const float edge = ListEdge(g, (y0 + y1) * 0.5f);
             dl->AddQuadFilled(f.P(edge - 6.f, y0 + 6.f), f.P(f.cw + 2.f, y0 - 1.f), f.P(f.cw + 2.f, y1 - 1.f), f.P(edge + 4.f, y1 + 1.f),
                               Col(PS4_UI_P5_RED, alpha));
+        } else if (g.narrow) {
+            dl->AddRectFilled(f.P(0.f, y0 + 2.f), f.P(f.cw + 2.f, y1 - 2.f), Col(PS4_UI_WHITE, alpha));
         } else {
             ArcBand(dl, cpx, rpx, f.U(y0 + 2.f), f.U(y1 - 2.f), f.U(f.cw) + 2.f, Col(PS4_UI_WHITE, alpha), f.U(8.f));
         }
@@ -2042,7 +2119,8 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
     const ImU32 white = Col(PS4_UI_WHITE, alpha);
     for (size_t i = 0; i < rows.size(); ++i) {
         Row& r = rows[i];
-        const float y0 = base + ys[i], h = RowHeight(r), y1 = y0 + h, cy = (y0 + y1) * 0.5f;
+        const float y0 = base + ys[i], h = RowHeight(r), y1 = y0 + h, cy = r.stacked ? y0 + 28.f : (y0 + y1) * 0.5f;
+        const float vy = r.stacked ? y1 - 28.f : cy; // the middle of the value
         if (y1 < g.top - 2.f || y0 > g.bottom + 2.f) {
             continue;
         }
@@ -2099,15 +2177,15 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         float value_left = xr;
         switch (r.kind) {
         case RowKind::Toggle:
-            DrawToggle(f, xr, cy, r, index, alpha * fade);
+            DrawToggle(f, xr, vy, r, index, alpha * fade);
             value_left = xr - 150.f;
             break;
         case RowKind::Choice:
-            DrawChoice(f, xr, cy, r, index, focused, alpha * fade);
+            DrawChoice(f, xr, vy, r, index, focused, alpha * fade);
             value_left = xr - 260.f;
             break;
         case RowKind::Slider:
-            DrawSlider(f, xr, cy, r, index, focused, alpha * fade);
+            DrawSlider(f, xr, vy, r, index, focused, alpha * fade);
             value_left = xr - 300.f;
             break;
         case RowKind::Info:
@@ -2115,18 +2193,18 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             if (r.kind == RowKind::Action && !r.primary) {
                 const float k = 8.f;
                 if (r.open > 0) {
-                    dl->AddTriangleFilled(f.P(xr - k * 1.8f, cy - k * 0.6f), f.P(xr + k * 0.2f, cy - k * 0.6f), f.P(xr - k * 0.8f, cy + k * 0.6f), text);
+                    dl->AddTriangleFilled(f.P(xr - k * 1.8f, vy - k * 0.6f), f.P(xr + k * 0.2f, vy - k * 0.6f), f.P(xr - k * 0.8f, vy + k * 0.6f), text);
                 } else {
-                    dl->AddTriangleFilled(f.P(xr - k * 0.2f, cy), f.P(xr - k * 1.4f, cy - k), f.P(xr - k * 1.4f, cy + k), text);
+                    dl->AddTriangleFilled(f.P(xr - k * 0.2f, vy), f.P(xr - k * 1.4f, vy - k), f.P(xr - k * 1.4f, vy + k), text);
                 }
             }
             if (!r.value.empty()) {
                 const float vs = 20.f;
-                const float room = xr - (r.kind == RowKind::Action ? 26.f : 0.f) - (lx + f.TextW(size, r.label.c_str()) + 30.f);
+                const float room = xr - (r.kind == RowKind::Action ? 26.f : 0.f) - (lx + (r.stacked ? 0.f : f.TextW(size, r.label.c_str()) + 30.f));
                 const std::string v = r.path ? FitPath(f, vs, r.value, room) : r.value;
                 const float right = xr - (r.kind == RowKind::Action ? 26.f : 0.f);
                 const float vw = std::min(f.TextW(vs, v.c_str()), std::max(0.f, room));
-                TextFit(dl, f.font, f.U(vs), f.P(right - vw, cy - vs * 0.54f),
+                TextFit(dl, f.font, f.U(vs), f.P(right - vw, vy - vs * 0.54f),
                         Col(focused ? OnBand() : PS4_UI_WHITE, (focused ? 1.f : 0.9f) * alpha * (r.dim ? 0.5f : 1.f)),
                         v.c_str(), f.U(std::max(0.f, room)));
                 value_left = right - vw;
@@ -2136,22 +2214,22 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         case RowKind::Field: {
             const bool editing = g_ui.editing == r.field;
             const char* buffer = r.field == 0 ? g_save_edit : g_dlc_edit;
-            const float x0 = std::max(lx + f.TextW(size, r.label.c_str()) + (r.locked ? 58.f : 30.f), xr - 600.f);
-            const ImVec2 a = f.P(x0, cy - 19.f), b = f.P(xr, cy + 19.f);
+            const float x0 = r.stacked ? lx : std::max(lx + f.TextW(size, r.label.c_str()) + (r.locked ? 58.f : 30.f), xr - 600.f);
+            const ImVec2 a = f.P(x0, vy - 19.f), b = f.P(xr, vy + 19.f);
             dl->AddRectFilled(a, b, editing ? Col(PS4_UI_WHITE, alpha) : Col(focused ? BandFill() : g_p5 ? PS4_UI_P5_SMOKE : PS4_UI_INK, (focused ? 0.12f : g_p5 ? 1.f : 0.35f) * alpha),
                               f.U(6.f));
             if (editing) {
-                dl->AddRect(f.P(x0 - 3.f, cy - 22.f), f.P(xr + 3.f, cy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
+                dl->AddRect(f.P(x0 - 3.f, vy - 22.f), f.P(xr + 3.f, vy + 22.f), Col(PS4_UI_ORANGE, alpha), f.U(8.f), 0, f.U(3.f));
             }
             const float vs = 20.f, room = xr - x0 - 24.f;
             const bool empty = buffer[0] == '\0';
             std::string shown = empty && !editing ? r.value : FitPath(f, vs, buffer, room - 6.f);
             const ImU32 col = editing ? Col(PS4_UI_INK, alpha)
                                       : Col(focused ? OnBand() : PS4_UI_WHITE, (empty ? 0.7f : 1.f) * alpha * fade);
-            TextFit(dl, f.font, f.U(vs), f.P(x0 + 12.f, cy - vs * 0.54f), col, shown.c_str(), f.U(room));
+            TextFit(dl, f.font, f.U(vs), f.P(x0 + 12.f, vy - vs * 0.54f), col, shown.c_str(), f.U(room));
             if (editing) {
                 const float cx = x0 + 12.f + std::min(room, f.TextW(vs, shown.c_str())) + 2.f;
-                dl->AddRectFilled(f.P(cx, cy - 12.f), f.P(cx + 2.f, cy + 12.f), Col(PS4_UI_ROW, alpha));
+                dl->AddRectFilled(f.P(cx, vy - 12.f), f.P(cx + 2.f, vy + 12.f), Col(PS4_UI_ROW, alpha));
             }
             value_left = x0;
             break;
@@ -2183,7 +2261,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
             break;
         }
         if (r.locked) {
-            Lock(dl, f.P(value_left - 22.f, cy - 2.f), f.U(20.f), text);
+            Lock(dl, f.P((r.stacked ? xr : value_left) - 22.f, cy - 2.f), f.U(20.f), text);
         }
     }
     // Column titles of the binding table, over its cells.
@@ -2454,8 +2532,44 @@ void DrawHeader(const Frame& f, const ListGeometry& g, bool cards, float k) {
         g_ui.hits.push_back({f.P(f.x1 - 140.f, 4.f), f.P(f.cw, kHeaderH), HitKind::Tab, PS4GPU_MENU_PAGE_GAMES});
     }
 
-    // The pages, following the leading edge of the list.
     const bool marks = f.source != Source::Touch;
+    if (f.narrow) {
+        // The pages in a line, as large as fits, with the keys that turn them at its ends.
+        const float gh = 26.f, side = marks ? 44.f : 0.f, y = kHeaderH + kTabsH * 0.5f - 4.f;
+        float all = 0.f;
+        for (const char* name : PageNames) {
+            all += f.HeadW(30.f, name) / 30.f;
+        }
+        const float gap = 20.f, room = f.x1 - f.x0 - 2.f * side;
+        const float size = std::min(34.f, (room - gap * static_cast<float>(PageCount - 1)) / all);
+        const float space = (room - all * size) / static_cast<float>(PageCount - 1);
+        for (int next = 0; marks && next < 2; ++next) {
+            const float x = next ? f.x1 - 34.f : f.x0;
+            if (f.source == Source::Pad) {
+                Glyph(dl, f.font, f.P(x, y - gh * 0.5f), f.U(gh), next ? Button::R1 : Button::L1, f.style);
+            } else {
+                KeyCap(dl, f.font, f.P(x, y - gh * 0.5f), f.U(gh), next ? "E" : "Q");
+            }
+            g_ui.hits.push_back({f.P(x - 6.f, y - 24.f), f.P(x + 40.f, y + 24.f), next ? HitKind::PageNext : HitKind::PagePrev});
+        }
+        float x = f.x0 + side;
+        for (int i = 0; i < PageCount; ++i) {
+            const bool here = i == g_ui.page;
+            const float w = f.HeadW(size, PageNames[i]);
+            if (g_p5 && here) {
+                CrookedBox(dl, f.P(x - 10.f, y - 20.f), f.P(x + w + 11.f, y + 20.f), f.U(6.f), Col(PS4_UI_WHITE, k));
+                CrookedBox(dl, f.P(x - 6.f, y - 16.f), f.P(x + w + 7.f, y + 16.f), f.U(5.f), Col(PS4_UI_P5_BLACK, k));
+            }
+            f.Head(size, x, y, g_p5 || here ? Col(PS4_UI_WHITE, k) : Raw(PS4_UI_PALE, k), PageNames[i], g_p5 && here ? 0.f : here ? 3.5f : 2.f, k);
+            if (!g_p5 && here) {
+                dl->AddRectFilled(f.P(x, y + 17.f), f.P(x + w, y + 21.f), Col(PS4_UI_YELLOW, k), f.U(2.f));
+            }
+            g_ui.hits.push_back({f.P(x - space * 0.5f, y - kTabsH * 0.5f), f.P(x + w + space * 0.5f, y + kTabsH * 0.5f), HitKind::Tab, i});
+            x += w + space;
+        }
+        return;
+    }
+    // The pages, following the leading edge of the list.
     const float top = g.top + 14.f + (marks ? 34.f : 0.f), bottom = g.bottom - 14.f - (marks ? 34.f : 0.f);
     const float step = std::min(58.f, (bottom - top) / static_cast<float>(PageCount));
     const auto page_mark = [&](bool next, float y) {
@@ -2558,10 +2672,109 @@ std::vector<std::string> Facts(const HostCopy& host, int game, bool narrow) {
     return out;
 }
 
+// The Games page on a narrow canvas: the games below each other.
+void DrawGamesNarrow(const Frame& f, const HostCopy& host, const std::vector<Row>& rows, const ListGeometry& g, float k, float text_k) {
+    ImDrawList* dl = f.dl;
+    const float height = g.bottom + 2.f - g.top, band = height * 0.355f;
+    const float tops[PS4GPU_GAMES + 1] = {g.top, g.top + band, g.top + 2.f * band, g.bottom + 2.f};
+    const float lean = 9.f; // each edge between two games falls to the left by this much
+    const float w = f.cw + 2.f;
+    dl->PushClipRect(f.P(0.f, g.top - lean - 4.f), f.P(f.cw, g.bottom + 2.f), true);
+    for (int game = 0; game < PS4GPU_GAMES; ++game) { // Persona 3, 5, 4: each lies over the end of the one above
+        const float y0 = tops[game], y1 = tops[game + 1] + lean;
+        const auto sheet = [&](float up, ImU32 col) {
+            dl->AddQuadFilled(f.P(-2.f, y0 + lean - up), f.P(w, y0 - lean - up), f.P(w, y1), f.P(-2.f, y1), col);
+        };
+        sheet(7.f, Raw(PS4_UI_WHITE, k));
+        if (game == PS4GPU_GAME_PERSONA3) {
+            sheet(0.f, Raw(PS4_UI_PANEL, k));
+            DrawMosaic(f, f.cw + 6.f, y0 - lean, 40.f, k);
+        } else if (game == PS4GPU_GAME_PERSONA5) {
+            sheet(0.f, Raw(PS4_UI_P5_RED, k));
+            dl->PushClipRect(f.P(0.f, y0 + lean), f.P(f.cw, y1), true);
+            dl->AddTriangleFilled(f.P(f.cw, y0), f.P(f.cw, y1), f.P(f.cw - 150.f, y1), Raw(PS4_UI_P5_DEEP, k));
+            for (int i = 0; i < 4; ++i) {
+                const float grow = static_cast<float>(i);
+                Star(dl, f.P(f.cw - 80.f, (y0 + y1) * 0.5f), f.U(34.f + 28.f * grow), 0.16f, Raw(PS4_UI_P5_BLACK, (0.5f - 0.1f * grow) * k), f.U(5.f));
+            }
+            dl->PopClipRect();
+        } else {
+            sheet(0.f, Raw(PS4_UI_P4_YELLOW, k));
+            for (int row = 0; row < 16; ++row) {
+                for (int column = 0; column < 14; ++column) {
+                    const float y = y0 + 12.f + static_cast<float>(row) * 13.f;
+                    dl->AddCircleFilled(f.P(f.cw - 205.f + static_cast<float>(column) * 15.f + (row % 2 ? 7.5f : 0.f), y),
+                                        f.U(0.8f + 5.f * static_cast<float>(column) / 14.f), Raw(PS4_UI_P4_SHADE, 0.8f * k), 12);
+                }
+            }
+        }
+        const bool there = Mounted(game), four = game == PS4GPU_GAME_PERSONA4, five = game == PS4GPU_GAME_PERSONA5;
+        if (!there) {
+            sheet(0.f, Raw(PS4_UI_P5_BLACK, 0.72f * k));
+        }
+        // The name, then its subtitle and state, the facts and the buttons, spread over the band.
+        const float space = tops[game + 1] - y0, x = f.x0, room = f.x1 - f.x0;
+        const float part = std::clamp(space / 212.f, 0.7f, 1.3f), size = std::min(50.f * part, 50.f * room / (f.HeadW(50.f, kNames[game]) * 1.45f));
+        const unsigned ink = four && there ? PS4_UI_P5_BLACK : PS4_UI_WHITE;
+        float y = y0 + 14.f * part;
+        if (five) {
+            CutLetters(dl, f.heading, f.U(size * 0.92f), f.P(x, y), kNames[game], text_k * (there ? 1.f : 0.6f));
+        } else {
+            if (!four) {
+                f.Head(size, x + 3.f, y + size * 0.54f + 3.f, Raw(PS4_UI_INK, text_k), kNames[game]);
+            }
+            f.Head(size, x, y + size * 0.54f, Raw(ink, text_k), kNames[game]);
+        }
+        y += size + 6.f * part + 14.f;
+        const float sub = 24.f, tag = 19.f, sw = f.HeadW(sub, kSubtitles[game]), tx = x + sw + 26.f, tw = f.HeadW(tag, StateText(game));
+        if (five) {
+            CrookedBox(dl, f.P(x - 6.f, y - 14.f), f.P(x + sw + 10.f, y + 14.f), f.U(4.f), Raw(PS4_UI_P5_BLACK, text_k));
+        }
+        f.Head(sub, x + 1.f, y, Raw(ink, text_k), kSubtitles[game]);
+        const bool playing = g_games.games[game].state == PS4GPU_GAME_RUNNING;
+        const unsigned paper = four && there ? PS4_UI_P5_BLACK : playing ? (five ? PS4_UI_P5_CYAN : PS4_UI_YELLOW) : PS4_UI_WHITE;
+        if (game == PS4GPU_GAME_PERSONA3) {
+            dl->AddRectFilled(f.P(tx, y - 14.f), f.P(tx + tw + 24.f, y + 14.f), Raw(paper, text_k), f.U(14.f));
+        } else {
+            CrookedBox(dl, f.P(tx, y - 14.f), f.P(tx + tw + 24.f, y + 14.f), f.U(4.f), Raw(paper, text_k));
+        }
+        f.Head(tag, tx + 12.f, y, Raw(four && there ? PS4_UI_P4_YELLOW : PS4_UI_INK, text_k), StateText(game));
+        y += 14.f + 8.f * part;
+        for (const auto& fact : there ? Facts(host, game, true) : std::vector<std::string>{AbsentNote(game)}) {
+            TextFit(dl, f.font, f.U(20.f), f.P(x + 1.f, y), Raw(ink, text_k), fact.c_str(), f.U(room));
+            y += 24.f;
+        }
+        const float bh = std::min(46.f, space * 0.24f), lowest = tops[game + 1] - lean - bh - 8.f;
+        const auto button_w = [&](const Row& row) { return f.HeadW(25.f, row.label.c_str()) + 40.f; };
+        const bool beside = y + 2.f > lowest; // no room below the facts: to the right of them
+        float bx = x, all = -10.f;
+        for (const Row& row : rows) {
+            all += row.game == game ? button_w(row) + 16.f : 0.f;
+        }
+        if (beside) {
+            bx = f.x1 - all;
+        }
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].game == game) {
+                const float bw = button_w(rows[i]);
+                DrawCardButton(f, rows[i], static_cast<int>(i), bx, beside ? lowest - 2.f : std::min(y + 6.f * part, lowest), bw, bh,
+                               static_cast<int>(i) == g_ui.focus[g_ui.page], text_k);
+                bx += bw + 16.f;
+            }
+        }
+    }
+    dl->PopClipRect();
+}
+
 // The Games page: the two games on either side of a tear, as in the launcher, and Persona 4 on a strip below.
 void DrawGames(const Frame& f, const HostCopy& host, const std::vector<Row>& rows, const ListGeometry& g, float k_open, float k_page) {
     ImDrawList* dl = f.dl;
     const float k = k_open, text_k = k_open * (0.25f + 0.75f * k_page);
+    if (g.narrow) {
+        g_ui.cards.assign(rows.size(), ImVec4());
+        DrawGamesNarrow(f, host, rows, g, k, text_k);
+        return;
+    }
     const float y0 = g_p5 ? g.top : 0.f, y1 = g.bottom + 2.f, height = g.bottom - g.top;
     const float strip = std::clamp(height * 0.24f, 84.f, 140.f), split = y1 - strip;
     const float edge = ListEdge(g, (g.top + g.bottom) * 0.5f), wide = f.cw - edge;
@@ -2640,13 +2853,23 @@ void DrawGames(const Frame& f, const HostCopy& host, const std::vector<Row>& row
             const unsigned ink = there ? PS4_UI_P5_BLACK : PS4_UI_WHITE;
             f.Head(size, x, cy - size * 0.24f, Raw(ink, text_k), kNames[game]);
             f.Head(size * 0.4f, x + 2.f, cy + size * 0.42f, Raw(ink, text_k), kSubtitles[game]);
-            float fx = x + f.HeadW(size, kNames[game]) + 44.f, fy = cy - 16.f * static_cast<float>(facts.size() - 1) * 0.5f * 1.5f;
-            const float tw = f.HeadW(tag_size, StateText(game));
+            // On a small screen the gaps shrink first, then the letters, so that the button hides nothing.
+            const float tw = f.HeadW(tag_size, StateText(game)), name_end = x + f.HeadW(size, kNames[game]);
+            float facts_w = 0.f, end = f.x1 - 20.f;
+            for (const auto& fact : facts) {
+                facts_w = std::max(facts_w, f.TextW(22.f, fact.c_str()));
+            }
+            for (int index : buttons) {
+                end = std::min(end, f.x1 - f.HeadW(25.f, rows[static_cast<size_t>(index)].label.c_str()) - 64.f);
+            }
+            const float gap = std::clamp((end - name_end - tw - 26.f - facts_w) * 0.5f, 12.f, 34.f);
+            const float left_w = std::max(end - name_end - tw - 26.f - 2.f * gap, 1.f), fact_size = std::clamp(22.f * left_w / std::max(facts_w, 1.f), 15.f, 22.f);
+            float fx = name_end + gap + 10.f * (gap - 12.f) / 22.f, fy = cy - 16.f * static_cast<float>(facts.size() - 1) * 0.5f * 1.5f;
             CrookedBox(dl, f.P(fx, cy - 16.f), f.P(fx + tw + 26.f, cy + 16.f), f.U(5.f), Raw(there ? PS4_UI_P5_BLACK : PS4_UI_WHITE, text_k));
             f.Head(tag_size, fx + 13.f, cy, Raw(there ? PS4_UI_P4_YELLOW : PS4_UI_P5_BLACK, text_k), StateText(game));
-            fx += tw + 50.f;
+            fx += tw + 26.f + gap;
             for (const auto& fact : facts) {
-                f.Label(22.f, fx, fy - 12.f, Raw(ink, text_k), fact.c_str());
+                f.Label(fact_size, fx, fy - 12.f, Raw(ink, text_k), fact.c_str());
                 fy += 24.f;
             }
             for (int index : buttons) {
@@ -2657,7 +2880,7 @@ void DrawGames(const Frame& f, const HostCopy& host, const std::vector<Row>& row
         }
         const bool five = game == PS4GPU_GAME_PERSONA5;
         float y = g.top + 26.f * scale;
-        const float room = five ? f.x1 - tear.x1 - 40.f : tear.x0 - edge - 70.f;
+        const float room = 1.f + std::max(0.f, five ? f.x1 - tear.x1 - 40.f : tear.x0 - edge - 70.f); // never below 1: a font has a size
         const float size = std::min(74.f * scale, 74.f * room / (f.HeadW(74.f, kNames[game]) * (five ? 1.45f : 1.f)));
         const auto left = [&](float at) { return five ? tear.x1 + (tear.x0 - tear.x1) * (at - tear.y0) / (tear.y1 - tear.y0) + 62.f : edge_at(at) + 40.f; };
         const float lead = left(y + 20.f);
@@ -2699,12 +2922,22 @@ void DrawGames(const Frame& f, const HostCopy& host, const std::vector<Row>& row
 void DrawBottomBar(const Frame& f, const std::vector<Prompt>& prompts, const std::string& help, unsigned help_color,
                    bool binding, float k) {
     ImDrawList* dl = f.dl;
-    const float y0 = f.ch - kBarH;
+    const float y0 = f.ch - f.bar;
     dl->AddRectFilled(f.P(0.f, y0), f.P(f.cw, f.ch), Col(PS4_UI_NIGHT, 0.94f * k));
     dl->AddLine(f.P(0.f, y0), f.P(f.cw, y0), Col(PS4_UI_WHITE, 0.25f * k), f.U(2.f));
-    const float cy = y0 + kBarH * 0.5f;
+    const float cy = f.ch - kBarH * 0.5f;
     const float left = DrawPrompts(f, prompts, f.x1, cy, false, binding);
-    if (!help.empty()) {
+    if (f.bar > kBarH) {
+        TextFit(dl, f.font, f.U(19.f), f.P(f.x0, y0 + 13.f), Col(help_color, k), help.c_str(), f.U(f.x1 - f.x0));
+    } else if (const float room = left - f.x0 - 16.f; f.narrow && !help.empty() && f.TextW(20.f, help.c_str()) > room) {
+        // Two lines, smaller if they do not hold it.
+        float size = 19.f;
+        while (size > 13.f && TextSize(f.font, f.U(size), "A").y * 2.1f < f.font->CalcTextSizeA(f.U(size), FLT_MAX, f.U(room), help.c_str()).y) {
+            size -= 1.f;
+        }
+        const float h = f.font->CalcTextSizeA(f.U(size), FLT_MAX, f.U(room), help.c_str()).y / f.s;
+        dl->AddText(f.font, f.U(size), f.P(f.x0, cy - h * 0.5f), Col(help_color, k), help.c_str(), nullptr, f.U(room));
+    } else if (!help.empty()) {
         const float size = 20.f;
         TextFit(dl, f.font, f.U(size), f.P(f.x0, cy - size * 0.54f), Col(help_color, k), help.c_str(),
                 f.U(std::max(40.f, left - f.x0 - 16.f)));
@@ -2735,7 +2968,14 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
         body_lines_h = f.font->CalcTextSizeA(f.U(body_size), FLT_MAX, f.U(wrap), d.body.c_str()).y / f.s;
     }
     const float btn_h = 50.f;
-    const float h = 40.f + std::max(body_lines_h, d.ring >= 0.f ? 72.f : 0.f) + 28.f + btn_h + (prompts ? 44.f : 0.f) + 26.f;
+    const auto button_w = [&](size_t i) { return std::max(140.f, f.HeadW(25.f, d.buttons[i].c_str()) + 52.f); };
+    float all_w = -14.f;
+    for (size_t i = 0; i < d.buttons.size(); ++i) {
+        all_w += button_w(i) + 14.f;
+    }
+    const bool below = all_w > w - 2.f * pad; // no room for the buttons in a line
+    const float more_h = below ? (btn_h + 12.f) * static_cast<float>(d.buttons.size() - 1) : 0.f;
+    const float h = 40.f + std::max(body_lines_h, d.ring >= 0.f ? 72.f : 0.f) + 28.f + btn_h + more_h + (prompts ? 44.f : 0.f) + 26.f;
     const float scale = 0.94f + 0.06f * k;
     const float cx = f.cw * 0.5f, cy = f.ch * 0.5f;
     const float x0 = cx - w * 0.5f * scale, y0 = cy - h * 0.5f * scale, x1 = cx + w * 0.5f * scale, y1 = cy + h * 0.5f * scale;
@@ -2770,12 +3010,15 @@ void DrawDialog(const Frame& f, const DialogSpec& d, int focus, double opened, c
     float bx = x1 - pad;
     std::vector<std::pair<float, float>> spans(d.buttons.size());
     for (int i = static_cast<int>(d.buttons.size()) - 1; i >= 0; --i) {
-        const float bw = std::max(140.f, f.HeadW(25.f, d.buttons[static_cast<size_t>(i)].c_str()) + 52.f);
-        spans[static_cast<size_t>(i)] = {bx - bw, bx};
+        const float bw = button_w(static_cast<size_t>(i));
+        spans[static_cast<size_t>(i)] = below ? std::pair(x0 + pad, x1 - pad) : std::pair(bx - bw, bx);
         bx -= bw + 14.f;
     }
     for (size_t i = 0; i < d.buttons.size(); ++i) {
         const auto [a, b] = spans[i];
+        if (below && i > 0) {
+            y += btn_h + 12.f;
+        }
         const bool primary = static_cast<int>(i) == d.primary, focused = static_cast<int>(i) == focus;
         const ImVec2 p0 = f.P(a, y), p1 = f.P(b, y + btn_h);
         unsigned fill = primary ? PS4_UI_ORANGE : PS4_UI_WHITE, ink = primary ? PS4_UI_INK : PS4_UI_ROW;
@@ -2910,6 +3153,11 @@ void BuildUi(vk::Extent2D extent) {
     }
     const bool cards = g_ui.page == PS4GPU_MENU_PAGE_GAMES && g_games_known;
 
+    if (f.narrow) {
+        for (Row& row : rows) {
+            row.stacked = Stacked(f, row, f.x1 - 8.f - 44.f);
+        }
+    }
     // Row positions (list units) and the list geometry.
     std::vector<float> ys(rows.size());
     float y = 0.f;
@@ -2919,8 +3167,9 @@ void BuildUi(vk::Extent2D extent) {
     }
     const float content = cards ? 0.f : y + 20.f;
     ListGeometry g;
-    g.top = kHeaderH + 4.f;
-    g.bottom = f.ch - kBarH - 2.f;
+    g.narrow = f.narrow;
+    g.top = kHeaderH + 4.f + (f.narrow ? kTabsH : 0.f);
+    g.bottom = f.ch - f.bar - 2.f;
     g_ui.list_top = g.top;
     g_ui.list_bottom = g.bottom;
     const float k_open = EaseOut(static_cast<float>((g_ui_time - g_ui.open_t) / static_cast<double>(PS4_UI_MOTION_ENTER)));
@@ -2929,6 +3178,11 @@ void BuildUi(vk::Extent2D extent) {
     const float arc_x = f.x0 + kNavW + (1.f - k_open) * 160.f;
     g.c = ImVec2(arc_x + g.r, (g.top + g.bottom) * 0.5f);
     g.value_r = std::min(f.x1 - 14.f, arc_x + 1160.f);
+    if (g.narrow) {
+        g.r = f.cw * 3.f;
+        g.c = ImVec2(f.cw * 0.5f, g.top - 4.f + g.r + (1.f - k_open) * 160.f);
+        g.value_r = f.x1 - 8.f;
+    }
 
     PointerInput(host, f, rows, in);
 
@@ -3063,7 +3317,9 @@ void BuildUi(vk::Extent2D extent) {
                 help_color = PS4_UI_YELLOW;
             }
         }
-        prompts.push_back({PPages, "Page"});
+        if (!f.narrow) { // there its keys are beside the pages
+            prompts.push_back({PPages, "Page"});
+        }
         prompts.push_back({PBack, "Close"});
     }
     // Results and problems take the help line before the row's note.
@@ -3421,6 +3677,9 @@ namespace Ps4Gpu::Menu {
 
 bool BeginFrame(const Vulkan::Instance& instance, vk::Format format, u32 frames_in_flight,
                 vk::Extent2D extent) {
+    if (FakeDeviceClass() == FakeDevice::Portrait) {
+        extent.width = std::min(extent.width, extent.height * g_fake_width / g_fake_height);
+    }
     g_render.draw_data = nullptr;
     RunMenuScript();
     // With the menu and the prompt closed, ImGui still runs while there is something to draw over the
