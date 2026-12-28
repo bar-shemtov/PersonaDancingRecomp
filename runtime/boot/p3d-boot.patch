@@ -15053,10 +15053,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..e26d23d
+index 0000000..4803660
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,3031 @@
+@@ -0,0 +1,3041 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -16144,11 +16144,21 @@ index 0000000..e26d23d
 +}
 +
 +void p3d_stage_format(GuestContext *ctx) {
-+    enum { GROUND = 0x38 }; // P3D's number of the picture before the song; Persona 4 keeps the kind of its stage there
-+    uint32_t song;
-+    const int own = own_index(ctx, &song);
 +    stage_records(ctx, STAGE_FORMAT, orig_p3d_stage_format);
-+    if (own && ctx->rax) MEM_U16(ctx->rax + GROUND) = (uint16_t)song;
++}
++// Before 0x1ad0d2 `mov cx, word ptr [rax + 0x38]`, which reads the number of the picture before the song from rax = its stage
++// record and needs nothing else of it. Persona 4 keeps something its stages need there, so this gives another place with the
++// song's number and leaves the record alone.
++void p3d_hook_ground_number(GuestContext *ctx) {
++    enum { GROUND = 0x38, SIZE = 0x40 };
++    static uint64_t numbers;
++    for (uint32_t song = 1; g_ready && ctx->rax && song <= SONGS; song++) {
++        if (table_data(ctx, STAGE_FORMAT, song) + 0x10 != ctx->rax) continue;
++        if (!numbers) numbers = guest_block(ctx, SIZE * (SONGS + 1), "persona4 grounds");
++        MEM_U16(numbers + SIZE * song + GROUND) = (uint16_t)song;
++        ctx->rax = numbers + SIZE * song;
++        return;
++    }
 +}
 +void p3d_stage_adjust(GuestContext *ctx) {
 +    stage_records(ctx, MOTION_ADJUST, orig_p3d_stage_adjust);
@@ -22141,10 +22151,10 @@ index 0000000..0bc70f7
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_style.c b/pkg/runtime/games/p3d/p3d_style.c
 new file mode 100644
-index 0000000..991cf2b
+index 0000000..9a2a70b
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_style.c
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,156 @@
 +// The menus change between Persona 3's and Persona 5's while the game runs (games/p3d/p3d_style.h).
 +//
 +// The style of the settings ([display] menuLook) is taken over by the main menu only: every other screen keeps the
@@ -22189,6 +22199,7 @@ index 0000000..991cf2b
 +#define WIPE_IDLE_P3 2u // loaded, draws nothing
 +#define WIPE_END_P5 6u  // ends itself; the next user creates it again
 +#define MUSIC_FRAMES 15u
++#define LAST_ITEM 5u // SYSTEM; the port's QUIT follows it in P3D with Persona 3's menu only
 +#define NO_SCREEN 99u // the main menu ends without opening one
 +
 +typedef enum { STEP_REMOVE, STEP_REMOVED, STEP_LOADING } ExchangeStep;
@@ -22256,7 +22267,7 @@ index 0000000..991cf2b
 +static void begin(uint64_t item) {
 +    g_change.change = CHANGE_PIECES, g_change.step = STEP_REMOVE;
 +    g_change.next = p3d_title_chosen_look();
-+    g_change.item = item;
++    g_change.item = item > LAST_ITEM ? LAST_ITEM : item;
 +}
 +
 +int p3d_style_menu_return(GuestContext *ctx) {
@@ -22273,7 +22284,7 @@ index 0000000..991cf2b
 +}
 +int p3d_style_menu_leaving(void) { return g_change.change == CHANGE_LEAVING; }
 +void p3d_style_menu_item(GuestContext *ctx) {
-+    if (g_change.change == CHANGE_LEAVING) ctx->rax = 0; // CONFIG and SYSTEM would open inside the menu
++    if (g_change.change == CHANGE_LEAVING) ctx->rax = 0; // CONFIG and SYSTEM open inside the menu
 +}
 +void p3d_style_menu_leave(GuestContext *ctx) {
 +    if (g_change.change != CHANGE_LEAVING) return;
@@ -22302,7 +22313,7 @@ index 0000000..991cf2b
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_style.h b/pkg/runtime/games/p3d/p3d_style.h
 new file mode 100644
-index 0000000..7b08f15
+index 0000000..ce1791c
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_style.h
 @@ -0,0 +1,23 @@
@@ -22323,7 +22334,7 @@ index 0000000..7b08f15
 +// the other style the menu leaves as if an item was chosen, but opens none.
 +void p3d_style_menu_confirm(GuestContext *ctx); // 0x153d9f, 0x141b2a: al = Cross pressed
 +int p3d_style_menu_leaving(void);               // for the other users of these places
-+void p3d_style_menu_item(GuestContext *ctx);    // 0x153db9, 0x141b4b: eax = the item
++void p3d_style_menu_item(GuestContext *ctx);    // 0x153db9, 0x141b4b, 0x141fe1: eax = the item
 +void p3d_style_menu_leave(GuestContext *ctx);   // 0x1541c7, 0x142021: eax = the item whose screen opens, 0..3
 +// Replaces 0x20fd50, the task that watches which screen is open (every frame).
 +void p3d_style_screen_task(GuestContext *ctx);

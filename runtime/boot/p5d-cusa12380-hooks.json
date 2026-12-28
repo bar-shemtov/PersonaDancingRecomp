@@ -905,6 +905,12 @@
       "reason": "menu look: Persona 5's main menu: eax = the item; leaving for another style must not open CONFIG or SYSTEM inside the menu (pkg/runtime/games/p3d/p3d_style.c)"
     },
     {
+      "address": "0x1452a1",
+      "function": "p3d_style_menu_item",
+      "expect": "cmp eax, 0x3",
+      "reason": "menu look: Persona 5's main menu leaves: eax = the item, whose camera move sets how long that takes; CONFIG and SYSTEM have none and would never end (pkg/runtime/games/p3d/p3d_style.c)"
+    },
+    {
       "address": "0x1452e1",
       "function": "p3d_style_menu_leave",
       "expect": "cmp eax, 0x3",
@@ -1494,6 +1500,12 @@
       "function": "p3d_hook_list_entry",
       "expect": "mov edi, dword ptr [rbp-0x30]",
       "reason": "Persona 4: the place of its songs in the list (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1afbc2",
+      "function": "p3d_hook_ground_number",
+      "expect": "mov cx, word ptr [rax+0x38]",
+      "reason": "Persona 4: the picture before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "address": "0x1c5ad5",

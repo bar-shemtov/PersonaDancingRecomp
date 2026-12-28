@@ -37,7 +37,7 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md); those in P4D's
 | Ending | The persona at the end of a song, with its music |
 | Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
 | Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read, or a framed square in Persona 5's menus, which show no transparency. The background before the song is P4D's Midnight Stage, moved from the middle of its file to the corner |
-| Before a song | The "Let's dance" screen shows P4D's picture of the song's stage (`kGrounds`, from `bg/`). `p3d_hook_ground_size` keeps the game from drawing it twice as large, as it does its own small ones. P4D has no poses for the dancers there: `p3d_still_pose.c` holds one moment of a motion on their disc still while the file is read. `kStill` lists three moments for each dancer, chosen by eye. `line_place` lifts Nanako above the song's name |
+| Before a song | The "Let's dance" screen shows P4D's picture of the song's stage (`kGrounds`, from `bg/`); `p3d_hook_ground_number` gives the game the song as its number. `p3d_hook_ground_size` keeps the game from drawing it twice as large, as it does its own small ones. P4D has no poses for the dancers there: `p3d_still_pose.c` holds one moment of a motion on their disc still while the file is read. `kStill` lists three moments for each dancer, chosen by eye. `line_place` lifts Nanako above the song's name |
 | Faces | P4D has no round faces for the settings of a song. `p3d_face_badge.c` draws them at the start from the portraits on the user's disc, in the ink and white of P3D's. The sheet replaces `mainmenu/commonP3.spr6` as it is read: the game never loads that file itself. A file it does load must not be used, as both requests would get the faces |
 | Accessories | Glasses, masks, headphones, contact lenses and wigs come after P3D's own items in its lists, with P4D's names, help texts and rules for what goes together. `p3d_accessory_places.c` turns P4D's files of where a dancer wears them into the lists P3D reads |
 | Save | `persona4.bin` next to the game's own save: records, crowns, outfits, accessories, favorites and replays. The game's save has no room for them. A favorite is found by the place in the cast, 4 bytes each: `p3d_cast_place` gives a place that is in a block of the port |
@@ -66,6 +66,9 @@ Differences between the two programs that have caused faults:
   its songs, so `p3d_persona4_flag` and `p3d_display_time` call them. Frame rates above 60, scratches with a finger and
   "a click is not a button now" depend on this.
 - **Characters.** P3D's tables have no rows for dancers 1 to 32. Functions that index them get P4D's answer or a neutral one.
+- **Stage records.** P3D's have the number of the picture before the song at `+0x38`, P4D's something the stage itself needs.
+  Writing the song's number there left songs 14, 16 and 23, and maybe more, black while they loaded: no stage was ever asked for.
+  Only the reader of the picture gets the number now. After a change to the tables start every song once.
 - **Executable.** One dump tool names the section table in the header of `eboot.bin`, another does not. Both builders ignore it.
 - **The list of sound players.** The game removes the first of its players without telling the next one (`0x211ad0`). Alone it never
   matters: all go together. Persona 4's stay when CONFIG changes the voices' language, and the next song list crashed.
