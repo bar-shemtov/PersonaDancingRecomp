@@ -19230,10 +19230,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..c46e798
+index 0000000..33d44de
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,3079 @@
+@@ -0,0 +1,3202 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -19248,6 +19248,7 @@ index 0000000..c46e798
 +#include "p3d_accessory_places.h"
 +#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
++#include "p3d_pose.h"
 +#include "p3d_title.h"
 +#include "p3d_persona4.h"
 +
@@ -19992,6 +19993,8 @@ index 0000000..c46e798
 +#define FILE_BINDER 0x8009a8u // the game's own binder
 +#define CHEERS 0x55ef         // the last line of the archive
 +
++#define POSE_MARK "pose" // and four digits, the number of the pose, then ":"
++enum { POSE_LENGTH = sizeof POSE_MARK - 1 + 4 + 1 };
 +#define BADGE_MARK "badge:"
 +#define GROUND_MARK "ground:"
 +#define FACES_MARK "faces:"
@@ -20207,6 +20210,9 @@ index 0000000..c46e798
 +        if (MEM_U32(ctx->rdi + fields[i]) < AT_LEAST) MEM_U32(ctx->rdi + fields[i]) = AT_LEAST;
 +}
 +
++static char (*g_pack)[1200]; // the archives of its add-ons
++static int g_packs;
++
 +// Its add-ons with songs are folders "...ADDCONTDLCD" and a number, with an archive "DLCD" and the number in each.
 +static void bind_song_packs(GuestContext *ctx) {
 +    const char *folder = chosen_folder(PS4_PERSONA4_DLC);
@@ -20224,6 +20230,8 @@ index 0000000..c46e798
 +        Bytes list = archive_list(f, &base);
 +        fclose(f);
 +        if (!list.data) { fprintf(stderr, "[persona4] %s is damaged; ignored\n", path); continue; }
++        char (*more)[1200] = realloc(g_pack, (size_t)(g_packs + 1) * sizeof *g_pack);
++        if (more) g_pack = more, memcpy(g_pack[g_packs++], path, sizeof path);
 +        if (!mounted && ps4_vfs_mount(DLC_MOUNT_POINT, folder)) { free(list.data); break; }
 +        mounted = 1;
 +        snprintf(path, sizeof path, DLC_MOUNT_POINT "/%s/%s.cpk", e->d_name, id + 7);
@@ -21430,6 +21438,7 @@ index 0000000..c46e798
 +    [1] = 2, 3, 7, 8, 8, 10, 11, 11, 13, 14, 14, 16, 17, 17, 2, 2, 2, 22, 24, 24, 2, 25, 29, 30, 31, 35,
 +    [33] = 27, 35, 28, 6};
 +static int g_own_ground; // the screen before a song has a picture of Persona 4
++static unsigned g_grounds; // how often one was asked for, always before the poses
 +
 +// Before 0x1c2fe5 `cmp bx, 0`, which draws that picture: ebx = how many dancers wait. With any, the game doubles its own small
 +// pictures; Persona 4's are as large as those the game has for songs with a movie or with everybody.
@@ -21437,11 +21446,42 @@ index 0000000..c46e798
 +    if (g_own_ground) ctx->rbx = 0;
 +}
 +
-+// Before 0x1b0210 `mov esi, dword ptr [rax + 0x10]`: rdi = those who will wait before the song, seven of {id, outfit}; 0 is
-+// nobody. Persona 4 has no poses for that, and a moment of a dance is a poor one, so its songs show their stage alone.
-+void p3d_hook_line(GuestContext *ctx) {
-+    enum { PLACES = 7, PLACE = 0x1c };
-+    if (g_own_ground) memset(ctx->mem_base + ctx->rdi, 0, PLACES * PLACE);
++// Before 0x1a94ca `vmovss dword ptr [rbp - 0x44], xmm0` in 0x1a9410: where one of those who wait before the song stands. xmm0 =
++// [rbp-0x44], the height of their place on the screen, less what the game has for the dancer's own height (0x44b730);
++// r14 = the dancer.
++void p3d_hook_line_height(GuestContext *ctx) {
++    enum { DANCER_ID = 0xd4d70 };
++    static const float kHeights[DANCERS + 1] = {
++        [1] = 170, 168, 149, 155, 152, 176, 153, 146, 146, 124, 163, 156, 168, 155}; // Yu to Miku; Teddie and Nanako stand lower
++    const uint64_t rdi = ctx->rdi, rcx = ctx->rcx;
++    const xmm_reg_t y = ctx->xmm[0];
++    const uint32_t id = (uint32_t)call(ctx, AT(DANCER_ID), ctx->r14, 0, 0, 0);
++    ctx->rdi = rdi, ctx->rcx = rcx, ctx->xmm[0] = y;
++    if (!own_dancer(id)) return;
++    float place;
++    memcpy(&place, ctx->mem_base + ctx->rbp - 0x44, sizeof place);
++    ctx->xmm[0].f32[0] = place - kHeights[id];
++}
++
++// Before 0x1a9442 `vmovss xmm0, dword ptr [r15]` in the same function: r15 = {x, y, distance, turn} of the place, made for the
++// poses of Persona 3. Persona 4's are turned as they should be already, and Teddie is as wide as three.
++void p3d_hook_line_place(GuestContext *ctx) {
++    enum { DANCER_ID = 0xd4d70, DISTANCE = 8, TURN = 0xc, TEDDIE = 8 };
++    static uint64_t block;
++    const uint64_t rax = ctx->rax;
++    const uint32_t id = (uint32_t)call(ctx, AT(DANCER_ID), ctx->r14, 0, 0, 0);
++    ctx->rax = rax;
++    if (!own_dancer(id)) return;
++    if (!block) block = guest_block(ctx, TURN + 4, "persona4 places");
++    memcpy(ctx->mem_base + block, ctx->mem_base + ctx->r15, TURN);
++    MEM_U32(block + TURN) = 0;
++    if (id == TEDDIE) {
++        float distance;
++        memcpy(&distance, ctx->mem_base + block + DISTANCE, sizeof distance);
++        distance *= 1.45f;
++        memcpy(ctx->mem_base + block + DISTANCE, &distance, sizeof distance);
++    }
++    ctx->r15 = block;
 +}
 +
 +// Before 0x59a65 `test r15d, r15d`: the name of a movie that covers the stage for a part of a song, r15d = the song's number for
@@ -21468,6 +21508,7 @@ index 0000000..c46e798
 +    if (sscanf(path, "mainmenu/music_select/bg/bg_%3u", &number) == 1) {
 +        g_own_ground = p3d_persona4_song(number);
 +        if (!g_own_ground) return 0;
++        g_grounds++;
 +        snprintf(to, size, GROUND_MARK "bg/bg%03u_00.tga", kGrounds[number] ? kGrounds[number] : 6);
 +        return 1;
 +    }
@@ -21482,10 +21523,15 @@ index 0000000..c46e798
 +    const char *rest = path + sizeof root - 1;
 +    unsigned folder, id, song;
 +    int end = 0;
-+    if (sscanf(rest, "pose/pcp%3u_%*u%n", &id, &end) == 1 && end) { // of COLLECTION
++    if (sscanf(rest, "pose/pcp%3u_%*u%n", &id, &end) == 1 && end) { // of COLLECTION or those who wait before the song
 +        unsigned pose = 0;
 +        sscanf(rest, "pose/pcp%*3u_%u", &pose);
 +        const uint32_t song = id && id == g_posing ? pose_of(id, pose) : 0;
++        if (id && id != g_posing) { // the game's own choice is the same each time for some
++            const char *test = getenv("P4_POSE");
++            const int mark = snprintf(to, size, POSE_MARK "%04u:", (test ? (unsigned)atoi(test) : pose + g_grounds) % 1000);
++            to += mark, size -= (size_t)mark;
++        }
 +        if (!song) snprintf(to, size, "dance/player/step/pcs%03u%s", id, rest + end); // their step instead
 +        else if (song == CALLS_PERSONA) snprintf(to, size, "dance/player/%03u/pc%03u_ps%s", id, id, rest + end);
 +        else snprintf(to, size, "dance/player/%s%.*u/pc%03u_%02u%s", rest[end] == '.' ? "view" : "", rest[end] == '.' ? 0 : 3, rest[end] == '.' ? 0 : id, id, song, rest + end);
@@ -21524,10 +21570,12 @@ index 0000000..c46e798
 +}
 +
 +// The file worker looks for a file in the game's binder. "p4:..." is a file whose name the game's own disc has too.
++// "pose0001:..." is a dancer's step that p3d_hook_file_read turns into one of their poses (p3d_pose.h).
 +// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
 +// "ground:..." is one of Persona 4's backgrounds, whose picture has to be moved.
 +// "faces:..." is any sheet of the game's disc that is large enough: p3d_hook_file_read puts the faces in its place.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
++    if (!strncmp((const char *)ctx->mem_base + *path, POSE_MARK, sizeof POSE_MARK - 1)) *path += POSE_LENGTH;
 +    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
 +    if (!strncmp((const char *)ctx->mem_base + *path, GROUND_MARK, sizeof GROUND_MARK - 1)) *path += sizeof GROUND_MARK - 1;
 +    if (!strncmp((const char *)ctx->mem_base + *path, FACES_MARK, sizeof FACES_MARK - 1)) *path += sizeof FACES_MARK - 1;
@@ -21538,12 +21586,87 @@ index 0000000..c46e798
 +void p3d_hook_find_own_file(GuestContext *ctx) { own_file(ctx, &ctx->rdi, &ctx->rsi); } // before 0x20c11e and 0x20c1e0
 +void p3d_hook_load_own_file(GuestContext *ctx) { own_file(ctx, &ctx->rsi, &ctx->rdx); } // before 0x20c20a
 +
++// A file of Persona 4's disc or of its add-ons, read without the game.
++static Bytes persona4_file(const char *name) {
++    char path[1200];
++    const char *folder = chosen_folder(PS4_PERSONA4_GAME);
++    if (!folder) return (Bytes){0};
++    for (int i = -1; i < g_packs; i++) {
++        if (i < 0) snprintf(path, sizeof path, "%s/data/data.cpk", folder);
++        FILE *f = fopen(i < 0 ? path : g_pack[i], "rb");
++        if (!f) continue;
++        uint64_t base = 0;
++        const Bytes toc = archive_list(f, &base);
++        const Bytes file = toc.data ? archive_file(f, &toc, base, name) : (Bytes){0};
++        free(toc.data);
++        fclose(f);
++        if (file.data) return file;
++    }
++    return (Bytes){0};
++}
++
++// How the hair and the clothes of an outfit hang, from its model. The dancer's own step (outfit 0) has only the hair of all of
++// their outfits: from the one they start with. Read once, by the one thread that reads files.
++static void outfit_rest(unsigned dancer, unsigned outfit, P3dPoseHelp *help) {
++    enum { BONES = 400 };
++    static struct { P3dRest *bone; int count, looked; } known[DANCERS + 1][COSTUMES];
++    if (dancer > DANCERS || outfit >= COSTUMES) return;
++    if (!known[dancer][outfit].looked) {
++        known[dancer][outfit].looked = 1;
++        char name[64];
++        snprintf(name, sizeof name, "dance/player/pc%03u_%02u.GMD", dancer, outfit ? outfit : g_outfits[g_outfit[dancer]].costume);
++        const Bytes model = persona4_file(name);
++        P3dRest *bones = model.data ? malloc(BONES * sizeof *bones) : NULL;
++        if (bones) known[dancer][outfit].count = p3d_pose_rest(model.data, model.size, bones, BONES), known[dancer][outfit].bone = bones;
++        if (!known[dancer][outfit].count) fprintf(stderr, "[persona4] no model to hang the clothes of %u_%02u by\n", dancer, outfit);
++        free(model.data);
++    }
++    help->rest = known[dancer][outfit].bone, help->rests = known[dancer][outfit].count;
++}
++
++// Margaret is in Persona 3 and 5 too, as an add-on's partner, and has poses there that both discs hold.
++static void own_pose(unsigned choice, P3dPoseHelp *help) {
++    enum { OWN = 3 };
++    static Bytes own[OWN];
++    static int looked;
++    char path[1200];
++    FILE *f = !looked && !ps4_vfs_resolve("/app0/data/data.cpk", path, sizeof path) ? fopen(path, "rb") : NULL;
++    looked = 1;
++    if (f) {
++        uint64_t base = 0;
++        const Bytes toc = archive_list(f, &base);
++        for (int i = 0; i < OWN && toc.data; i++) {
++            snprintf(path, sizeof path, "dance/player/p3/pose/pcp116_%d.GAP", i);
++            own[i] = archive_file(f, &toc, base, path);
++        }
++        free(toc.data);
++        fclose(f);
++    }
++    if (!own[choice % OWN].data) fprintf(stderr, "[persona4] no pose %u of Margaret's own\n", choice % OWN);
++    help->own = own[choice % OWN].data, help->own_size = own[choice % OWN].size;
++}
++
 +// Before 0x20c614 `mov dword ptr [r14 + 0x4], 0x12`: the file of the request r14 was read.
 +void p3d_hook_file_read(GuestContext *ctx) {
 +    enum { PATH = 0x8, SIZE = 0x88, DATA = 0x98 };
 +    const uint64_t request = ctx->r14, data = MEM_U64(request + DATA);
 +    const char *path = (const char *)ctx->mem_base + request + PATH;
 +    if (!data) return;
++    unsigned pose, id;
++    int end = 0;
++    if (sscanf(path, POSE_MARK "%4u:dance/player/step/pcs%3u%n", &pose, &id, &end) == 2) {
++        enum { MARGARET = 11 };
++        const uint32_t size = MEM_U32(request + SIZE);
++        P3dPoseHelp help = {0};
++        unsigned outfit = 0;
++        const int clothes = path[end] == '_'; // a file with only those
++        if (clothes) sscanf(path + end, "_%2u", &outfit);
++        outfit_rest(id, outfit, &help);
++        if (!clothes && id == MARGARET) own_pose(pose, &help);
++        if (!(clothes ? p3d_pose_clothes(ctx->mem_base + data, size, &help) : p3d_pose(ctx->mem_base + data, size, id, pose, &help)))
++            fprintf(stderr, "[persona4] %s keeps its own motion\n", path);
++        return;
++    }
 +    if (!strncmp(path, FACES_MARK, sizeof FACES_MARK - 1)) {
 +        if (g_faces.size <= MEM_U32(request + SIZE)) memcpy(ctx->mem_base + data, g_faces.data, g_faces.size);
 +        else g_has_face = 0, fprintf(stderr, "[persona4] %s is too small for the faces\n", path);
@@ -22396,7 +22519,7 @@ index 0000000..5fdd9bb
 +int p3d_persona4_take_save(const uint8_t *data, size_t size);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_places.h b/pkg/runtime/games/p3d/p3d_persona4_places.h
 new file mode 100644
-index 0000000..35ab403
+index 0000000..00b9019
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_places.h
 @@ -0,0 +1,28 @@
@@ -22410,7 +22533,7 @@ index 0000000..35ab403
 +    {0x53230, 0x56370}, {0x56420, 0x59560}, {0x57520, 0x5a660}, {0x5e8c0, 0x61a00}, {0x5ebc0, 0x61d00},
 +    {0x5ec30, 0x61d70}, {0x66b40, 0x69c80}, {0x71bc0, 0x74d00}, {0x76000, 0x79140}, {0xc2970, 0xc5ab0},
 +    {0xc3d20, 0xc6e60}, {0xc4840, 0xc7980}, {0xc4940, 0xc7a80}, {0xc51a0, 0xc82e0}, {0xc5750, 0xc8890},
-+    {0xc5be0, 0xc8d20}, {0xc8790, 0xcb8d0}, {0xccb42, 0xcfc82}, {0xd8a80, 0xdbbc0}, {0xdaa70, 0xddbb0},
++    {0xc5be0, 0xc8d20}, {0xc8790, 0xcb8d0}, {0xccb42, 0xcfc82}, {0xd4d70, 0xd7eb0}, {0xd8a80, 0xdbbc0}, {0xdaa70, 0xddbb0},
 +    {0xf70d0, 0xfa210}, {0xf77a0, 0xfa8e0}, {0x170290, 0x173550}, {0x172400, 0x1756c0}, {0x176000, 0x1792c0},
 +    {0x17fb10, 0x182dd0}, {0x17ffe0, 0x1832a0}, {0x180040, 0x183300}, {0x180070, 0x183330}, {0x19e860, 0x1a1350},
 +    {0x19ed30, 0x1a1820}, {0x19fab0, 0x1a25a0}, {0x1a2c60, 0x1a5750}, {0x1a4a00, 0x1a74f0}, {0x1adb56, 0x1b0646},
@@ -25043,6 +25166,847 @@ index 0000000..351f6cd
 +int p3d_portrait_texture(const char *picture, uint8_t *texture);
 +
 +#endif
+diff --git a/pkg/runtime/games/p3d/p3d_pose.c b/pkg/runtime/games/p3d/p3d_pose.c
+new file mode 100644
+index 0000000..6804c9a
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_pose.c
+@@ -0,0 +1,619 @@
++// Poses for Persona 4's dancers while they wait (p3d_pose.h).
++//
++// A motion, all numbers with the high byte first: a head of 16 bytes, "GFS0" at its start; a part of {version, 0x100fd, size,
++// 0} with {flags, count of motions}; for each motion {flags, seconds, count of things that move}; for each of those
++// {u16 kind, u32 number, u16 length, name, u32 hash, count of tracks}; and for each track {kind of its keys, count, the
++// time of each key, the keys}. Keys of half floats are followed by the two scales they are meant in. Kind 1 of things are
++// bones; their keys are the place in the bone above and the turn {x, y, z, w}.
++//
++// A pose says how the hips, the chest and the head are turned and where the hands and the feet are (p3d_pose_data.h). The
++// arms and the legs follow from that and from the lengths of the dancer's own bones, which the motion has. When nothing
++// turns the bones, the dancer looks along z with the arms out to the sides: x along an arm, y up, and the palms down.
++//
++// Marie, Adachi and Miku have a skeleton like Persona 3's: other names, the bones of the limbs point along their x, and more
++// of them, which share the turn of a joint.
++#define _GNU_SOURCE
++#include "p3d_pose.h"
++#include "p3d_pose_data.h"
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++enum { HEAD = 16, MOTIONS = 0x100fd, BONE = 1, MOST = 1000, SHAPE = 5, PICTURE = 21, FRAMES = 1024 };
++
++typedef struct { float x, y, z, w; } Turn;
++typedef struct { float x, y, z; } Place;
++typedef struct { Place at; Turn turn; } Stand;
++
++static Turn both(Turn a, Turn b) {
++    return (Turn){a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
++                  a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
++}
++static Turn back(Turn a) { return (Turn){-a.x, -a.y, -a.z, a.w}; }
++static Turn whole(Turn a) {
++    const float l = sqrtf(a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w);
++    return l > 0 ? (Turn){a.x / l, a.y / l, a.z / l, a.w / l} : (Turn){0, 0, 0, 1};
++}
++static Place turned(Turn q, Place v) {
++    const Turn r = both(both(q, (Turn){v.x, v.y, v.z, 0}), back(q));
++    return (Place){r.x, r.y, r.z};
++}
++static Place plus(Place a, Place b) { return (Place){a.x + b.x, a.y + b.y, a.z + b.z}; }
++static Stand under(Stand above, Stand own) { return (Stand){plus(above.at, turned(above.turn, own.at)), both(above.turn, own.turn)}; }
++static float length(Place a) { return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
++
++// ---- files ----
++
++static uint32_t number(const uint8_t *p, int bytes) {
++    uint32_t value = 0;
++    for (int i = 0; i < bytes; i++) value = value << 8 | p[i];
++    return value;
++}
++static float real(const uint8_t *p) {
++    const uint32_t bits = number(p, 4);
++    float value;
++    memcpy(&value, &bits, sizeof value);
++    return value;
++}
++static float half(const uint8_t *p) {
++    const uint32_t bits = number(p, 2);
++    const int power = bits >> 10 & 31;
++    const float part = (float)(bits & 1023);
++    const float value = power ? ldexpf(part + 1024, power - 25) : ldexpf(part, -24);
++    return bits >> 15 ? -value : value;
++}
++static void put_real(uint8_t *p, float value) {
++    uint32_t bits;
++    memcpy(&bits, &value, sizeof bits);
++    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(bits >> (24 - 8 * i));
++}
++static void put_half(uint8_t *p, float value) { // of -1 to 1
++    int power = 0;
++    const float size = fabsf(value);
++    uint32_t bits = 0;
++    if (size >= ldexpf(1, -14)) {
++        frexpf(size, &power);
++        bits = (uint32_t)(power + 14) << 10; // the rounding may carry into the power, as it should
++        bits += (uint32_t)lrintf(ldexpf(size, 11 - power)) - 1024;
++    } else bits = (uint32_t)lrintf(ldexpf(size, 24));
++    if (value < 0) bits |= 0x8000;
++    p[0] = (uint8_t)(bits >> 8), p[1] = (uint8_t)bits;
++}
++
++typedef struct { const char *name; uint32_t letters, thing, number, kind, count; size_t times, keys; } Track; // number: of those with this name
++typedef struct { const uint8_t *data; float seconds; int count; Track track[MOST]; } Motion;
++
++static size_t key_size(uint32_t kind, size_t *after) {
++    *after = kind >= 26 && kind <= 28 ? 24 : 0;
++    switch (kind) {
++    case 1: return 28;           // place and turn
++    case 2: return 40;           // and size
++    case 27: return 20;          // the same in half floats
++    case 26: case 28: return 14; // place and turn in half floats
++    case 21: return 20;          // of a picture on a face
++    case 31: return 8;
++    case 5: case 16: case 23: case 24: return 4; // a shape of the face, seen or not, of a camera
++    default: return 0;
++    }
++}
++
++static int read_motion(Motion *m, const uint8_t *data, size_t size) {
++    size_t at = 40;
++    if (size < at + 12 || memcmp(data, "GFS0", 4) || number(data + 20, 4) != MOTIONS || !number(data + 36, 4)) return 0;
++    m->data = data, m->seconds = real(data + 44), m->count = 0;
++    const uint32_t things = number(data + 48, 4);
++    at = 52;
++    for (uint32_t t = 0; t < things; t++) {
++        if (at + 8 > size) return 0;
++        const uint32_t kind = number(data + at, 2), letters = number(data + at + 6, 2);
++        const char *name = (const char *)data + at + 8;
++        at += 8 + letters + 4;
++        if (at + 4 > size) return 0;
++        const uint32_t tracks = number(data + at, 4);
++        at += 4;
++        for (uint32_t k = 0; k < tracks; k++) {
++            if (at + 8 > size) return 0;
++            const uint32_t keys = number(data + at, 4), count = number(data + at + 4, 4);
++            size_t after;
++            const size_t each = key_size(keys, &after);
++            if (!each || count > (size - at) / (each + 4)) return 0;
++            Track track = {name, letters, kind, 0, keys, count, at + 8, at + 8 + 4 * (size_t)count};
++            at = track.keys + count * each + after;
++            if (at > size) return 0;
++            const int bone = kind == BONE && !k && (keys == 1 || keys == 2 || (keys >= 26 && keys <= 28));
++            if (!count || (!bone && (kind == BONE || (keys != SHAPE && keys != PICTURE)))) continue;
++            for (int i = m->count; i--;) { // they follow each other
++                if (m->track[i].thing != kind || m->track[i].letters != letters || memcmp(m->track[i].name, name, letters)) continue;
++                track.number = m->track[i].number + 1;
++                break;
++            }
++            if (m->count == MOST) return 0;
++            m->track[m->count++] = track;
++        }
++    }
++    return m->seconds > 0;
++}
++
++static int named(const Track *t, const char *name) { return strlen(name) == t->letters && !memcmp(name, t->name, t->letters); }
++static int find(const Motion *m, const char *name) {
++    for (int i = 0; i < m->count; i++)
++        if (m->track[i].thing == BONE && named(&m->track[i], name)) return i;
++    return -1;
++}
++
++static Stand key_of(const Motion *m, const Track *t, uint32_t key) {
++    size_t after;
++    const size_t each = key_size(t->kind, &after);
++    const uint8_t *p = m->data + t->keys + key * each, *scale = m->data + t->keys + t->count * each;
++    if (!after) return (Stand){{real(p), real(p + 4), real(p + 8)}, whole((Turn){real(p + 12), real(p + 16), real(p + 20), real(p + 24)})};
++    return (Stand){{half(p) * real(scale), half(p + 2) * real(scale + 4), half(p + 4) * real(scale + 8)},
++                   whole((Turn){half(p + 6), half(p + 8), half(p + 10), half(p + 12)})};
++}
++
++static Stand stand_at(const Motion *m, int track, float seconds) {
++    const Track *t = &m->track[track];
++    uint32_t next = 0;
++    while (next < t->count && real(m->data + t->times + 4 * next) <= seconds) next++;
++    if (!next || next == t->count) return key_of(m, t, next ? next - 1 : 0);
++    const Stand a = key_of(m, t, next - 1), b = key_of(m, t, next);
++    const float from = real(m->data + t->times + 4 * (next - 1)), to = real(m->data + t->times + 4 * next);
++    const float part = to > from ? (seconds - from) / (to - from) : 0, rest = 1 - part;
++    const float side = a.turn.x * b.turn.x + a.turn.y * b.turn.y + a.turn.z * b.turn.z + a.turn.w * b.turn.w < 0 ? -part : part;
++    return (Stand){{a.at.x * rest + b.at.x * part, a.at.y * rest + b.at.y * part, a.at.z * rest + b.at.z * part},
++                   whole((Turn){a.turn.x * rest + b.turn.x * side, a.turn.y * rest + b.turn.y * side,
++                                a.turn.z * rest + b.turn.z * side, a.turn.w * rest + b.turn.w * side})};
++}
++
++// ---- bones ----
++
++// Each after the one it hangs on ("on", a place in this list; -1: the one before). The second name and "other_on" are of the
++// other skeleton, which has one bone more in the back.
++typedef struct { const char *name, *other; int8_t on, other_on; } Bone;
++#define BONE_ON(name, other, on) {name, other, on, on}
++#define FINGER(name, other, on) {name "_00", other "1", on, on}, {name "_01", other "2", -1, -1}, {name "_02", other "3", -1, -1}
++enum { ROOT, HIP, WAIST, SPINE_0, SPINE_1, NECK, SKULL, R_COLLAR, R_ARM, R_ELBOW, R_HAND, L_COLLAR, L_ARM, L_ELBOW, L_HAND,
++       R_UPLEG, R_KNEE, R_FOOT, R_TOE, L_UPLEG, L_KNEE, L_FOOT, L_TOE, NEEDED, THUMB = 0, INDEX = 3, JOINTS = 15 };
++static const Bone kBones[] = {
++    [ROOT] = BONE_ON("root", "root", -1), [HIP] = BONE_ON("hip", "Hips", ROOT), [WAIST] = BONE_ON("", "Spine", HIP),
++    [SPINE_0] = {"spine_00", "Spine1", ROOT, WAIST}, [SPINE_1] = BONE_ON("spine_01", "Spine2", SPINE_0),
++    [NECK] = BONE_ON("neck", "neck", SPINE_1), [SKULL] = BONE_ON("head", "head", NECK),
++    [R_COLLAR] = BONE_ON("R_collar", "RightShoulder", SPINE_1), [R_ARM] = BONE_ON("R_shoulder", "RightArm", R_COLLAR),
++    [R_ELBOW] = BONE_ON("R_ellbow", "RightForeArm", R_ARM), [R_HAND] = BONE_ON("R_hand", "RightHand", R_ELBOW),
++    [L_COLLAR] = BONE_ON("L_collar", "LeftShoulder", SPINE_1), [L_ARM] = BONE_ON("L_shoulder", "LeftArm", L_COLLAR),
++    [L_ELBOW] = BONE_ON("L_ellbow", "LeftForeArm", L_ARM), [L_HAND] = BONE_ON("L_hand", "LeftHand", L_ELBOW),
++    [R_UPLEG] = BONE_ON("R_upleg", "RightUpLeg", HIP), [R_KNEE] = BONE_ON("R_knee", "RightLeg", R_UPLEG),
++    [R_FOOT] = BONE_ON("R_foot", "RightFoot", R_KNEE), [R_TOE] = BONE_ON("R_toe", "RightToeBase", R_FOOT),
++    [L_UPLEG] = BONE_ON("L_upleg", "LeftUpLeg", HIP), [L_KNEE] = BONE_ON("L_knee", "LeftLeg", L_UPLEG),
++    [L_FOOT] = BONE_ON("L_foot", "LeftFoot", L_KNEE), [L_TOE] = BONE_ON("L_toe", "LeftToeBase", L_FOOT),
++    FINGER("R_oya", "RightHandThumb", R_HAND), FINGER("R_hito", "RightHandIndex", R_HAND), FINGER("R_naka", "RightHandMiddle", R_HAND),
++    FINGER("R_kusu", "RightHandRing", R_HAND), FINGER("R_ko", "RightHandPinky", R_HAND),
++    FINGER("L_oya", "LeftHandThumb", L_HAND), FINGER("L_hito", "LeftHandIndex", L_HAND), FINGER("L_naka", "LeftHandMiddle", L_HAND),
++    FINGER("L_kusu", "LeftHandRing", L_HAND), FINGER("L_ko", "LeftHandPinky", L_HAND),
++};
++enum { BONES = sizeof kBones / sizeof kBones[0] };
++
++// The bones of the other skeleton that share a joint's turn: about which axis of which joint, and how much of it.
++typedef struct { const char *name; int8_t right, left; char axis; float part; } Share;
++static const Share kShares[] = {
++    {"_forarm_Roll_01", R_HAND, L_HAND, 'x', .25f}, {"_forarm_Roll_02", R_HAND, L_HAND, 'x', .6f}, {"_forarm_Roll_03", R_HAND, L_HAND, 'x', .9f},
++    {"_ellbow_Roll", R_ELBOW, L_ELBOW, 'y', .5f}, {"_arm_Roll_01", R_ARM, L_ARM, 'x', 0}, {"_arm_Roll_02", R_ARM, L_ARM, 'x', 0},
++    {"_upleg_Roll", R_UPLEG, L_UPLEG, 'x', 0}, {"_knee_Roll_01", R_KNEE, L_KNEE, 'z', .48f}, {"_knee_Roll_02", R_KNEE, L_KNEE, 'z', .58f},
++};
++enum { SHARES = sizeof kShares / sizeof kShares[0] };
++
++typedef struct {
++    Motion motion;
++    int other;         // the skeleton like Persona 3's
++    int own[BONES];    // tracks; -1: the dancer has no such bone
++    Stand rest[BONES]; // the first key of the step, for the lengths of the bones
++    Turn axes[BONES];  // of the bones while nothing turns them; Persona 4's are the world's
++    Turn below;        // the turn of what the root hangs on: none, but Marie's skeleton lies on its side
++    float floor, toes; // how high an ankle and the ball are when the foot stands
++    struct { Place root; Turn turn[BONES]; } frame[FRAMES];
++} Work;
++
++static int on(const Work *w, int bone) {
++    const int above = w->other ? kBones[bone].other_on : kBones[bone].on;
++    return above < 0 && bone ? bone - 1 : above;
++}
++static const char *name_of(const Work *w, int bone) { return w->other ? kBones[bone].other : kBones[bone].name; }
++
++static float lower(float a, float b) { return a < b ? a : b; }
++static Place middle(Place a, Place b) { return (Place){(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2}; }
++static Place times(Place a, float by) { return (Place){a.x * by, a.y * by, a.z * by}; }
++static Place minus(Place a, Place b) { return plus(a, times(b, -1)); }
++static float dot(Place a, Place b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
++static Place cross(Place a, Place b) { return (Place){a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
++static Place unit(Place a) { const float l = length(a); return l > 1e-6f ? times(a, 1 / l) : (Place){0, 1, 0}; }
++static Place square(Place a, Place to) { return unit(minus(a, times(to, dot(a, to)))); } // the part of a across the unit "to"
++
++static Turn about(char axis, float degrees) {
++    const float half_turn = degrees * (float)M_PI / 360, s = sinf(half_turn), c = cosf(half_turn);
++    return (Turn){axis == 'x' ? s : 0, axis == 'y' ? s : 0, axis == 'z' ? s : 0, c};
++}
++// Turned to the dancer's left, bent forward, leaning to their right, in degrees.
++static Turn facing(const float *angle) { return both(about('y', angle[0]), both(about('x', angle[1]), about('z', angle[2]))); }
++static Turn between(Turn a, Turn b, float part) {
++    const float side = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -part : part, rest = 1 - part;
++    return whole((Turn){a.x * rest + b.x * side, a.y * rest + b.y * side, a.z * rest + b.z * side, a.w * rest + b.w * side});
++}
++static Turn axes(Place x, Place y, Place z) { // the turn that takes the world's axes to these
++    const float trace = x.x + y.y + z.z;
++    if (trace > 0) return whole((Turn){y.z - z.y, z.x - x.z, x.y - y.x, trace + 1});
++    if (x.x > y.y && x.x > z.z) return whole((Turn){1 + x.x - y.y - z.z, y.x + x.y, z.x + x.z, y.z - z.y});
++    if (y.y > z.z) return whole((Turn){y.x + x.y, 1 + y.y - x.x - z.z, z.y + y.z, z.x - x.z});
++    return whole((Turn){z.x + x.z, z.y + y.z, 1 + z.z - x.x - y.y, x.y - y.x});
++}
++static Turn onto(Place from, Place to) { // the shortest turn between two directions
++    const Place a = unit(from), b = unit(to), c = cross(a, b);
++    const float d = dot(a, b);
++    if (d < -.9999f) { const Place s = square(fabsf(a.x) < .9f ? (Place){1, 0, 0} : (Place){0, 1, 0}, a); return (Turn){s.x, s.y, s.z, 0}; }
++    return whole((Turn){c.x, c.y, c.z, 1 + d});
++}
++
++// Two bones from "a" to "c", as near as they reach: the joint between them, to the side of "way". Moves c.
++static Place bend(Place a, Place *c, float first, float second, Place way) {
++    const Place far = minus(*c, a), along = unit(far);
++    float l = length(far);
++    const float most = (first + second) * .998f, least = fabsf(first - second) * 1.05f + .001f;
++    if (l > most || l < least) l = l > most ? most : least, *c = plus(a, times(along, l));
++    const float reach = (first * first - second * second + l * l) / (2 * l), out = sqrtf(fmaxf(0, first * first - reach * reach));
++    return plus(a, plus(times(along, reach), times(square(way, along), out)));
++}
++
++// Where the bones are, with the turns at them.
++static void place(const Work *w, const Turn *turn, Place root, Stand *to) {
++    for (int b = 0; b < BONES; b++) {
++        const Stand own = {b ? w->rest[b].at : root, turn[b]};
++        to[b] = b ? under(to[on(w, b)], own) : own;
++    }
++}
++
++static void stands(const Work *w, float seconds, Stand *to) { // in the motion as it is
++    Turn turn[BONES];
++    for (int b = 0; b < BONES; b++) turn[b] = w->own[b] < 0 ? w->rest[b].turn : stand_at(&w->motion, w->own[b], seconds).turn;
++    place(w, turn, stand_at(&w->motion, w->own[ROOT], seconds).at, to);
++}
++
++// How far the joints of the fingers are bent, and where the thumb points: along the hand, to its back, to the thumb's side.
++typedef struct { float index[3], others[3], little[3], thumb[3][3]; } Grip;
++static const Grip kGrips[] = {
++    [LOOSE] = {{14, 22, 14}, {22, 28, 18}, {30, 34, 22}, {{.6f, -.35f, .7f}, {.8f, -.4f, .45f}, {.88f, -.4f, .25f}}},
++    [FIST] = {{72, 95, 60}, {80, 98, 62}, {84, 98, 62}, {{.62f, -.6f, .5f}, {.55f, -.8f, -.1f}, {.2f, -.55f, -.8f}}},
++    [FLAT] = {{4, 6, 4}, {4, 8, 5}, {6, 10, 6}, {{.7f, -.2f, .7f}, {.85f, -.15f, .5f}, {.93f, -.1f, .35f}}},
++    [SPREAD] = {{-4, 4, 3}, {-2, 6, 4}, {-4, 8, 5}, {{.45f, -.1f, .9f}, {.5f, 0, .87f}, {.55f, .05f, .83f}}},
++    [POINT] = {{0, 4, 3}, {80, 98, 62}, {84, 98, 62}, {{.62f, -.6f, .5f}, {.6f, -.78f, .05f}, {.35f, -.7f, -.6f}}},
++    [PEACE] = {{0, 3, 3}, {80, 98, 62}, {84, 98, 62}, {{.62f, -.62f, .45f}, {.5f, -.8f, -.25f}, {.2f, -.5f, -.85f}}},
++    [THUMB_UP] = {{76, 95, 60}, {82, 98, 62}, {84, 98, 62}, {{.35f, -.1f, .93f}, {.15f, .05f, .98f}, {.0f, .12f, .99f}}},
++    [CUPPED] = {{26, 38, 24}, {32, 42, 26}, {36, 46, 28}, {{.55f, -.55f, .65f}, {.75f, -.5f, .4f}, {.85f, -.5f, .15f}}},
++};
++
++static void grip(const Work *w, const Grip *g, int kind, int right, const Turn *hand, Turn *world) {
++    const float out = right ? -1 : 1;
++    const int first = NEEDED + (right ? 0 : JOINTS);
++    for (int joint = 0; joint < 3; joint++) { // the thumb: each part along its own bone
++        const int b = first + THUMB + joint, next = first + THUMB + (joint < 2 ? joint + 1 : 2);
++        const Place bone = w->own[next] < 0 ? (Place){out, 0, 0} : w->rest[next].at;
++        const Place way = turned(*hand, (Place){out * g->thumb[joint][0], g->thumb[joint][1], g->thumb[joint][2]});
++        const Turn as_it_was = both(joint ? world[b - 1] : both(*hand, w->axes[right ? R_HAND : L_HAND]), w->rest[b].turn);
++        world[b] = both(onto(turned(as_it_was, bone), way), as_it_was);
++    }
++    for (int finger = 0; finger < 4; finger++)
++        for (int joint = 0; joint < 3; joint++) {
++            const int b = first + INDEX + 3 * finger + joint;
++            const float *bent = finger == 0 || (kind == PEACE && finger == 1) ? g->index : finger == 3 ? g->little : g->others;
++            const float aside = joint ? 0 : (kind == SPREAD ? 9 : kind == PEACE && finger < 2 ? 11 : 1.5f) * (kind == PEACE ? .5f - (float)finger : 1.2f - (float)finger);
++            const Turn own = both(about('y', -out * aside), about('z', -out * bent[joint]));
++            world[b] = both(joint ? world[b - 1] : *hand, own);
++        }
++}
++
++static void arm(const Work *w, const P3dArm *p, int right, Place shoulder, Turn chest, Place base, Place up, float torso, float broad, Turn *world) {
++    const int b = right ? R_COLLAR : L_COLLAR;
++    const float out = right ? -1 : 1, first = length(w->rest[b + 2].at), second = length(w->rest[b + 3].at);
++    // the place of the hand: from the middle of the hips, in halves of the shoulders, up to the neck, and forearms
++    const Place x = turned(chest, (Place){1, 0, 0}), z = unit(cross(x, up)), side = cross(up, z);
++#define BODY(v) plus(plus(times(side, (v)[0]), times(up, (v)[1])), times(z, (v)[2]))
++    Place wrist = plus(plus(base, times(side, p->hand[0] * broad)), plus(times(up, p->hand[1] * torso), times(z, p->hand[2] * second)));
++    // the collar follows: down with a hanging arm, up with a raised one
++    const Place collar = shoulder;
++    const float raised = asinf(fmaxf(-1, lower(1, dot(unit(minus(wrist, plus(collar, turned(both(chest, w->axes[b]), w->rest[b + 1].at)))), up)))) * 180 / (float)M_PI;
++    world[b] = both(chest, both(about('z', out * (raised < 0 ? raised * .11f : raised * .3f)), about('y', -out * p->forward)));
++    const Place from = plus(collar, turned(both(world[b], w->axes[b]), w->rest[b + 1].at));
++    const Place elbow = bend(from, &wrist, first, second, BODY(p->elbow));
++    const Place upper = unit(minus(elbow, from)), fore = unit(minus(wrist, elbow));
++    Place back_of = times(cross(upper, fore), -out);
++    back_of = length(back_of) > .05f ? unit(back_of) : square(BODY(p->elbow), upper);
++    const Place upper_x = times(upper, out), fore_x = times(fore, out);
++    world[b + 1] = axes(upper_x, square(back_of, upper), cross(upper_x, square(back_of, upper)));
++    const Place fingers = unit(BODY(p->fingers)), hand_x = times(fingers, out), hand_y = times(square(BODY(p->palm), fingers), -1);
++    world[b + 3] = axes(hand_x, hand_y, cross(hand_x, hand_y));
++    const Turn straight = axes(fore_x, square(back_of, fore), cross(fore_x, square(back_of, fore)));
++    // half of the hand's roll is in the forearm
++    const Place rolled = turned(both(onto(fingers, fore), world[b + 3]), (Place){0, 1, 0});
++    const Place y = turned(straight, (Place){0, 1, 0}), z_fore = turned(straight, (Place){0, 0, 1});
++    const float roll = atan2f(dot(rolled, z_fore), dot(rolled, y)) * 180 / (float)M_PI;
++    world[b + 2] = both(straight, about('x', roll * .5f));
++    grip(w, &kGrips[p->grip], p->grip, right, &world[b + 3], world);
++}
++
++// From the turns in the world to each bone's own. The thumbs are along their bones already.
++static void locals(const Work *w, const Turn *world, Turn *turn) {
++    Turn whole_turn[BONES];
++    for (int b = 0; b < BONES; b++) {
++        whole_turn[b] = both(world[b], w->axes[b]);
++        turn[b] = b ? whole(both(back(whole_turn[on(w, b)]), whole_turn[b])) : whole_turn[b];
++    }
++}
++
++static void pose_at(const Work *w, const P3dPose *p, float part, Turn *turn, Place *root) {
++    Turn world[BONES];
++    Stand own[BONES];
++    const float breath = sinf(part * 4 * (float)M_PI), sway = sinf(part * 2 * (float)M_PI);
++    float chest[3] = {p->chest[0], p->chest[1] - 1.1f * breath, p->chest[2] + .5f * sway}, head[3] = {p->head[0] + 1.2f * sway, p->head[1] + .5f * breath, p->head[2]};
++    world[ROOT] = world[HIP] = world[WAIST] = facing(p->hips);
++    world[SPINE_1] = facing(chest), world[SPINE_0] = between(world[ROOT], world[SPINE_1], .5f);
++    world[SKULL] = facing(head), world[NECK] = between(world[SPINE_1], world[SKULL], .5f);
++
++    // the legs, from the floor up
++    const float leg = length(w->rest[R_KNEE].at) + length(w->rest[R_FOOT].at);
++    const Place joint[2] = {turned(world[ROOT], plus(w->rest[HIP].at, w->rest[R_UPLEG].at)), turned(world[ROOT], plus(w->rest[HIP].at, w->rest[L_UPLEG].at))};
++    const Place centre = middle(joint[0], joint[1]);
++    Place ankle[2], hips = {.004f * leg * sway, p->height * leg + w->floor, 0};
++    for (int i = 0; i < 2; i++) {
++        const P3dLeg *l = i ? &p->left : &p->right;
++        const int b = i ? L_UPLEG : R_UPLEG;
++        const Place sole = w->rest[b + 3].at; // from the ankle to the ball
++        world[b + 3] = about('y', l->turn), world[b + 2] = both(world[b + 3], about('x', l->heel));
++        ankle[i] = (Place){l->place[0] * leg, l->up * leg + w->floor + turned(both(world[b + 3], w->axes[b + 2]), sole).y - turned(both(world[b + 2], w->axes[b + 2]), sole).y, l->place[1] * leg};
++        const Place from = minus(joint[i], centre);
++        const float x = hips.x + from.x - ankle[i].x, z = hips.z + from.z - ankle[i].z, reach = leg * .996f;
++        hips.y = lower(hips.y, ankle[i].y - from.y + sqrtf(fmaxf(0, reach * reach - x * x - z * z)));
++    }
++    for (int i = 0; i < 2; i++) {
++        const P3dLeg *l = i ? &p->left : &p->right;
++        const int b = i ? L_UPLEG : R_UPLEG;
++        const Place from = plus(hips, minus(joint[i], centre)), way = turned(about('y', l->knee), (Place){0, 0, 1});
++        const Place knee = bend(from, &ankle[i], length(w->rest[b + 1].at), length(w->rest[b + 2].at), way);
++        const Place thigh = unit(minus(from, knee)), shin = unit(minus(knee, ankle[i])), a = square(way, thigh), c = square(way, shin);
++        world[b] = axes(cross(thigh, a), thigh, a), world[b + 1] = axes(cross(shin, c), shin, c);
++    }
++
++    for (int b = R_COLLAR; b < BONES; b++)
++        if (b < R_UPLEG || b >= NEEDED) world[b] = world[SPINE_1];
++    locals(w, world, turn);
++    place(w, turn, (Place){0, 0, 0}, own);
++    const Place now = middle(own[R_UPLEG].at, own[L_UPLEG].at), up = unit(minus(own[NECK].at, now));
++    const float torso = length(minus(own[NECK].at, now)), broad = (length(w->rest[R_ARM].at) + length(w->rest[L_ARM].at) + length(minus(w->rest[R_COLLAR].at, w->rest[L_COLLAR].at))) / 2;
++    arm(w, &p->right_arm, 1, own[R_COLLAR].at, world[SPINE_1], now, up, torso, broad, world);
++    arm(w, &p->left_arm, 0, own[L_COLLAR].at, world[SPINE_1], now, up, torso, broad, world);
++    locals(w, world, turn);
++    *root = minus(hips, now);
++}
++
++static void write_key(uint8_t *data, const Track *t, uint32_t key, Turn turn, const Place *at, Place scale) {
++    size_t after;
++    const size_t each = key_size(t->kind, &after);
++    uint8_t *p = data + t->keys + key * each;
++    const float value[] = {turn.x, turn.y, turn.z, turn.w}, where[] = {at ? at->x : 0, at ? at->y : 0, at ? at->z : 0};
++    const float by[] = {scale.x, scale.y, scale.z};
++    for (int i = 0; i < 4; i++) after ? put_half(p + 6 + 2 * i, value[i]) : put_real(p + 12 + 4 * i, value[i]);
++    for (int i = 0; at && i < 3; i++) after ? put_half(p + 2 * i, where[i] / by[i]) : put_real(p + 4 * i, where[i]);
++}
++
++// The face at rest: none of its shapes, but the eyes still close for a moment now and then. That is the first shape of the
++// lids, and the lids are the part whose name ends with 00. Teddie's eyes are pictures: the one that is seen longest stays.
++static void rest_face(uint8_t *data, const Motion *m) {
++    const float blink = .4f;
++    for (int i = 0; i < m->count; i++) {
++        const Track *t = &m->track[i];
++        if (t->thing == BONE) continue;
++        if (t->kind == PICTURE) {
++            if (t->letters < 3 || !memmem(t->name, t->letters, "eye", 3)) continue;
++            uint8_t longest[20];
++            float most = -1;
++            for (uint32_t k = 0; k < t->count; k++) {
++                float seen = 0;
++                for (uint32_t j = 0; j + 1 < t->count; j++)
++                    if (!memcmp(data + t->keys + 20 * j, data + t->keys + 20 * k, 20)) seen += real(data + t->times + 4 * (j + 1)) - real(data + t->times + 4 * j);
++                if (seen > most) most = seen, memcpy(longest, data + t->keys + 20 * k, 20);
++            }
++            for (uint32_t k = 0; k < t->count; k++) memcpy(data + t->keys + 20 * k, longest, 20);
++            continue;
++        }
++        const int lids = !t->number && t->letters > 2 && !memcmp(t->name + t->letters - 2, "00", 2) && !memmem(t->name, t->letters, "mayu", 4);
++        for (uint32_t k = 0; k < t->count;) {
++            uint32_t end = k;
++            float most = 0;
++            while (end < t->count && real(data + t->keys + 4 * end) > .01f) most = fmaxf(most, real(data + t->keys + 4 * end)), end++;
++            const float from = real(data + t->times + 4 * (k ? k - 1 : 0)), to = real(data + t->times + 4 * (end < t->count ? end : t->count - 1));
++            if (!lids || most < .9f || to - from > blink)
++                for (uint32_t j = k; j < end; j++) put_real(data + t->keys + 4 * j, 0);
++            k = end + 1;
++        }
++    }
++}
++
++// The bones of a model are a name with its length before it and a number after it, then a place, a turn and a size.
++int p3d_pose_rest(const uint8_t *model, size_t size, P3dRest *to, int most) {
++    enum { LEAST = 2, VALUES = 10 };
++    int count = 0;
++    for (size_t at = 0; at + 2 < size && count < most; at++) {
++        const size_t letters = model[at + 1];
++        if (model[at] || letters < LEAST || letters >= sizeof to->name || at + 2 + letters + 4 + 4 * VALUES > size) continue;
++        int is = 1;
++        for (size_t i = 0; i < letters && is; i++) is = model[at + 2 + i] > ' ' && model[at + 2 + i] < 127;
++        if (!is) continue;
++        float value[VALUES], turn = 0;
++        for (int i = 0; i < VALUES; i++) value[i] = real(model + at + 2 + letters + 4 + 4 * i), is &= fabsf(value[i]) < 2000;
++        for (int i = 3; i < 7; i++) turn += value[i] * value[i];
++        for (int i = 7; i < 10; i++) is &= value[i] > .01f;
++        if (!is || fabsf(turn - 1) > .002f) continue;
++        memset(to[count].name, 0, sizeof to->name);
++        memcpy(to[count].name, model + at + 2, letters), memcpy(to[count].turn, value + 3, sizeof to->turn);
++        count++, at += 1 + letters;
++    }
++    return count;
++}
++
++// Hair and clothes swing with the dance. In a pose they hang as the model has them, or are where they were on average in
++// the dance, and sway slowly the way they swung most, each part of a chain a little after the one it hangs on.
++static int moves(const Track *t) { // a bone of the poses, or one that shares a joint with them
++    for (int b = 0; b < BONES; b++)
++        if (named(t, kBones[b].name) || named(t, kBones[b].other)) return 1;
++    for (int i = 0; i < SHARES; i++)
++        if (t->letters > 1 && t->letters - 1 == strlen(kShares[i].name) && !memcmp(kShares[i].name, t->name + 1, t->letters - 1)) return 1;
++    return 0;
++}
++static void calm(uint8_t *data, const Motion *m, const P3dPoseHelp *help) {
++    const float sway = .06f, most = 1.5f, seconds = 3.4f; // of the largest swing; degrees; for one sway
++    for (int i = 0; i < m->count; i++) {
++        const Track *t = &m->track[i];
++        if (t->thing != BONE || t->count < 2 || moves(t)) continue;
++        Turn sum = {0, 0, 0, 0};
++        const Turn first = key_of(m, t, 0).turn;
++        for (uint32_t k = 0; k < t->count; k++) {
++            const Turn q = key_of(m, t, k).turn;
++            const float side = first.x * q.x + first.y * q.y + first.z * q.z + first.w * q.w < 0 ? -1 : 1;
++            sum = (Turn){sum.x + side * q.x, sum.y + side * q.y, sum.z + side * q.z, sum.w + side * q.w};
++        }
++        const Turn mean = whole(sum);
++        Place way = {0, 0, 0}; // half the sine of the largest swing, about its axis
++        for (uint32_t k = 0; k < t->count; k++) {
++            const Turn off = both(back(mean), key_of(m, t, k).turn);
++            const Place axis = times((Place){off.x, off.y, off.z}, off.w < 0 ? -1 : 1);
++            if (length(axis) > length(way)) way = axis;
++        }
++        Turn hangs = mean;
++        for (int k = 0; help && k < help->rests; k++)
++            if (named(t, help->rest[k].name)) { memcpy(&hangs, help->rest[k].turn, sizeof hangs); break; }
++        const float swing = lower(most, sway * asinf(lower(1, length(way))) * 360 / (float)M_PI) * (float)M_PI / 360;
++        const char last = t->name[t->letters - 1];
++        const float late = last >= '0' && last <= '9' ? .7f * (float)(last - '0') : 0, sways = fmaxf(1, roundf(m->seconds / seconds));
++        for (uint32_t k = 0; k < t->count; k++) {
++            const float angle = swing * sinf(real(data + t->times + 4 * k) / m->seconds * sways * 2 * (float)M_PI - late);
++            const Place by = times(unit(way), sinf(angle));
++            write_key(data, t, k, both(whole(hangs), (Turn){by.x, by.y, by.z, cosf(angle)}), NULL, (Place){1, 1, 1});
++        }
++    }
++}
++
++int p3d_pose_clothes(uint8_t *motion, size_t size, const P3dPoseHelp *help) {
++    Motion *m = calloc(1, sizeof *m);
++    const int ok = m && read_motion(m, motion, size);
++    if (ok) calm(motion, m, help), rest_face(motion, m);
++    free(m);
++    return ok;
++}
++
++// Reads a motion and learns the skeleton from it. Returns 0 without all the bones a pose needs.
++static int prepare(Work *w, const uint8_t *motion, size_t size) {
++    if (!read_motion(&w->motion, motion, size)) return 0;
++    w->other = find(&w->motion, "RightUpLeg") >= 0;
++    for (int b = 0; b < BONES; b++) {
++        w->own[b] = find(&w->motion, name_of(w, b));
++        if (w->own[b] < 0 && b < NEEDED && *name_of(w, b)) return 0;
++        w->axes[b] = (Turn){0, 0, 0, 1};
++        w->rest[b] = w->own[b] < 0 ? (Stand){{0, 0, 0}, {0, 0, 0, 1}} : key_of(&w->motion, &w->motion.track[w->own[b]], 0);
++    }
++
++    const int moments = 32;
++    w->floor = w->toes = 1e9f;
++    for (int i = 0; i < moments; i++) { // where an ankle is when the foot stands in the step
++        Stand own[BONES];
++        stands(w, w->motion.seconds * (float)i / moments, own);
++        w->floor = lower(w->floor, lower(own[R_FOOT].at.y, own[L_FOOT].at.y)), w->toes = lower(w->toes, lower(own[R_TOE].at.y, own[L_TOE].at.y));
++    }
++    w->below = (Turn){0, 0, 0, 1};
++    if (!w->other) return 1;
++    const int reference = find(&w->motion, "Reference");
++    if (reference >= 0) w->below = key_of(&w->motion, &w->motion.track[reference], 0).turn;
++    const Turn upright = {.5f, .5f, .5f, .5f}; // x up, y to the front
++    if (w->rest[SPINE_1].at.x > fabsf(w->rest[SPINE_1].at.y)) // Persona 3's own, the whole trunk
++        for (int b = ROOT; b <= SKULL; b++) w->axes[b] = upright;
++    else if (w->rest[NECK].at.x > fabsf(w->rest[NECK].at.y)) // Marie's, from the chest
++        w->axes[SPINE_1] = upright, w->axes[NECK] = about('z', 90);
++    for (int b = R_COLLAR; b < BONES; b++) {
++        const Turn along = {0, -.70710678f, 0, .70710678f}, down = {-.5f, .5f, -.5f, .5f}, out = {0, 1, 0, 0}; // x to the front, down, to the right
++        const int foot = b == R_FOOT || b == L_FOOT, leg = b >= R_UPLEG && b < NEEDED;
++        if (foot) w->axes[b] = both(along, about('z', -asinf(lower(1, (w->floor - w->toes) / length(w->rest[b + 1].at))) * 180 / (float)M_PI));
++        else if (leg) w->axes[b] = b == R_TOE || b == L_TOE ? along : down;
++        else if (b < L_COLLAR || (b >= NEEDED && b < NEEDED + JOINTS)) w->axes[b] = out;
++        const int finger = b - NEEDED;
++        if (finger >= 0 && finger % JOINTS < INDEX) w->axes[b] = (Turn){0, 0, 0, 1};
++    }
++    return 1;
++}
++
++// The same as pose_at, from a motion of the same person on another skeleton.
++static void follow(const Work *w, const Work *from, float part, Turn *turn, Place *root) {
++    Stand first[BONES], there[BONES], here[BONES];
++    Turn world[BONES];
++    stands(from, 0, first), stands(from, part * from->motion.seconds, there);
++    for (int b = 0; b < BONES; b++) world[b] = both(there[b].turn, back(from->axes[b]));
++    for (int b = NEEDED; b < BONES; b++) { // the thumbs: each part along its own bone
++        const int joint = (b - NEEDED) % JOINTS, next = joint < 2 ? b + 1 : b;
++        if (joint >= INDEX || w->own[next] < 0) continue;
++        const Turn as_it_was = both(joint ? world[b - 1] : both(world[on(w, b)], w->axes[on(w, b)]), w->rest[b].turn);
++        const Place way = joint < 2 ? minus(there[next].at, there[b].at) : turned(there[b].turn, from->rest[b].at);
++        world[b] = both(onto(turned(as_it_was, w->rest[next].at), way), as_it_was);
++    }
++    locals(w, world, turn);
++    place(w, turn, (Place){0, 0, 0}, here);
++    const Place was = middle(first[R_UPLEG].at, first[L_UPLEG].at), now = middle(there[R_UPLEG].at, there[L_UPLEG].at), mine = middle(here[R_UPLEG].at, here[L_UPLEG].at);
++    const float lowest = lower(there[R_TOE].at.y, there[L_TOE].at.y) - from->toes;
++    *root = (Place){now.x - was.x - mine.x, lowest + w->toes - lower(here[R_TOE].at.y, here[L_TOE].at.y), now.z - was.z - mine.z};
++}
++
++int p3d_pose(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help) {
++    Work *w = calloc(2, sizeof *w);
++    if (!w || dancer >= P3D_POSED || p3d_poses[dancer][0].height <= 0 || !prepare(w, motion, size)) { free(w); return 0; }
++    const Work *from = help && help->own && prepare(w + 1, help->own, help->own_size) ? w + 1 : NULL;
++
++    const float rate = 30;
++    const int frames = (int)lower((float)lrintf(w->motion.seconds * rate) + 1, FRAMES);
++    const P3dPose *pose = &p3d_poses[dancer][choice % P3D_POSES];
++    Place most = {1, 1, 1};
++    for (int i = 0; i < frames; i++) {
++        const float part = (float)i / (float)(frames > 1 ? frames - 1 : 1);
++        if (from) { // as often as it fits
++            const float times_over = fmaxf(1, roundf(w->motion.seconds / from->motion.seconds)) * part;
++            follow(w, from, times_over - floorf(times_over), w->frame[i].turn, &w->frame[i].root);
++        } else pose_at(w, pose, part, w->frame[i].turn, &w->frame[i].root);
++        w->frame[i].turn[ROOT] = both(back(w->below), w->frame[i].turn[ROOT]);
++        w->frame[i].root = turned(back(w->below), w->frame[i].root);
++        const Place r = w->frame[i].root;
++        most = (Place){fmaxf(most.x, fabsf(r.x)), fmaxf(most.y, fabsf(r.y)), fmaxf(most.z, fabsf(r.z))};
++    }
++    for (int b = 0; b < BONES; b++) {
++        if (w->own[b] < 0) continue;
++        const Track *t = &w->motion.track[w->own[b]];
++        for (uint32_t k = 0; k < t->count; k++) {
++            int i = (int)lrintf(real(motion + t->times + 4 * k) * rate);
++            i = i < 0 ? 0 : i >= frames ? frames - 1 : i;
++            write_key(motion, t, k, w->frame[i].turn[b], b ? NULL : &w->frame[i].root, most);
++        }
++        size_t after;
++        const size_t each = key_size(t->kind, &after);
++        if (!b && after) put_real(motion + t->keys + t->count * each, most.x), put_real(motion + t->keys + t->count * each + 4, most.y), put_real(motion + t->keys + t->count * each + 8, most.z);
++    }
++    for (int i = 0; i < w->motion.count && w->other; i++) {
++        const Track *t = &w->motion.track[i];
++        for (int k = 0; k < SHARES && t->thing == BONE; k++) {
++            const Share *share = &kShares[k];
++            if (t->letters - 1 != strlen(share->name) || memcmp(t->name + 1, share->name, t->letters - 1)) continue;
++            for (uint32_t key = 0; key < t->count; key++) {
++                const int f = (int)fmaxf(0, lower((float)frames - 1, (float)lrintf(real(motion + t->times + 4 * key) * rate)));
++                const Turn joint = w->frame[f].turn[*t->name == 'R' ? share->right : share->left];
++                const float about_axis = share->axis == 'x' ? joint.x : share->axis == 'y' ? joint.y : joint.z;
++                const float degrees = atan2f(joint.w < 0 ? -about_axis : about_axis, fabsf(joint.w)) * 360 / (float)M_PI;
++                write_key(motion, t, key, about(share->axis, degrees * share->part), NULL, (Place){1, 1, 1});
++            }
++        }
++    }
++    calm(motion, &w->motion, help);
++    rest_face(motion, &w->motion);
++    free(w);
++    return 1;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_pose.h b/pkg/runtime/games/p3d/p3d_pose.h
+new file mode 100644
+index 0000000..6e7e041
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_pose.h
+@@ -0,0 +1,20 @@
++// Poses for Persona 4's dancers while they wait for a song to start.
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++// How the bones of a model are turned when nobody moves them. For hair and clothes that is how they hang.
++typedef struct { char name[32]; float turn[4]; } P3dRest;
++int p3d_pose_rest(const uint8_t *model, size_t size, P3dRest *to, int most); // from a .GMD file; returns how many
++
++// What a pose is made with; all may be missing. "own" is a motion of the same person in Persona 3 or 5, which they follow
++// instead of our pose.
++typedef struct { const uint8_t *own; size_t own_size; const P3dRest *rest; int rests; } P3dPoseHelp;
++
++// Changes a motion of a Persona 4 dancer (their step, a .GAP file as it was loaded) in place: they hold one of their poses
++// and breathe. The face is at rest and blinks, the hair and the clothes hang and sway a little. Returns 0 and changes
++// nothing for a dancer without poses and for files of another form.
++int p3d_pose(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help);
++
++// The same for the motion of an outfit, which is a file of its own: only the clothes and the face.
++int p3d_pose_clothes(uint8_t *motion, size_t size, const P3dPoseHelp *help);
+diff --git a/pkg/runtime/games/p3d/p3d_pose_data.c b/pkg/runtime/games/p3d/p3d_pose_data.c
+new file mode 100644
+index 0000000..1827467
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_pose_data.c
+@@ -0,0 +1,147 @@
++// The poses of Persona 4's dancers (p3d_pose_data.h). Arms: {hand, elbow, fingers, palm, grip, forward}.
++// Legs: {place, turn, knee, heel, up}.
++#include "p3d_pose_data.h"
++
++// What several share. R: the right arm or leg, L: the left one.
++#define R_HANGS {{-1.35f, .08f, .2f}, {-.6f, 0, -1}, {.05f, -1, .2f}, {.9f, 0, -.35f}, LOOSE, 0}
++#define L_HANGS {{1.35f, .08f, .2f}, {.6f, 0, -1}, {-.05f, -1, .2f}, {-.9f, 0, -.35f}, LOOSE, 0}
++#define R_ON_HIP {{-1.2f, .28f, -.1f}, {-1, 0, -.5f}, {.75f, -.45f, .5f}, {.5f, .1f, -.8f}, CUPPED, 0}
++#define L_ON_HIP {{1.2f, .28f, -.1f}, {1, 0, -.5f}, {-.75f, -.45f, .5f}, {-.5f, .1f, -.8f}, CUPPED, 0}
++#define R_POCKET {{-1.15f, .14f, .1f}, {-.8f, 0, -1}, {.35f, -.85f, .4f}, {.9f, .2f, -.2f}, CUPPED, 0}
++#define L_POCKET {{1.15f, .14f, .1f}, {.8f, 0, -1}, {-.35f, -.85f, .4f}, {-.9f, .2f, -.2f}, CUPPED, 0}
++#define R_CROSSED {{.35f, .62f, .75f}, {-1, -.5f, .3f}, {.85f, .1f, -.5f}, {-.4f, -.5f, -.75f}, LOOSE, 8}
++#define L_CROSSED {{-.35f, .55f, .55f}, {1, -.5f, .3f}, {-.9f, .3f, -.2f}, {.1f, -.7f, -.7f}, LOOSE, 8}
++// The weight on one leg, the other one loose beside it
++#define ON_RIGHT {{-.03f, -.09f}, -14, -8, 0, 0}, {{.17f, .0f}, 28, 18, 0, 0}
++#define ON_LEFT {{-.17f, .0f}, -28, -18, 0, 0}, {{.03f, -.09f}, 14, 8, 0, 0}
++#define WIDE {{-.24f, -.08f}, -24, -18, 0, 0}, {{.24f, -.08f}, 24, 18, 0, 0}
++#define TOGETHER {{-.07f, -.09f}, -4, 0, 0, 0}, {{.07f, -.09f}, 4, 0, 0, 0}
++#define KNEE_IN_R {{-.12f, .02f}, 2, 24, 34, 0}, {{.03f, -.09f}, 12, 6, 0, 0} // the right knee before the left one
++#define KNEE_IN_L {{-.03f, -.09f}, -12, -6, 0, 0}, {{.12f, .02f}, -2, -24, 34, 0}
++
++const P3dPose p3d_poses[P3D_POSED][P3D_POSES] = {
++    [1] = { // Yu
++        {"a hand in the pocket", {16, 0, -5}, {10, -2, 3}, {0, 6, -2}, 1, R_POCKET, L_HANGS, ON_RIGHT},
++        {"arms crossed", {-12, 0, 5}, {-8, -2, -3}, {-2, 4, 0}, 1, R_CROSSED, L_CROSSED, ON_LEFT},
++        {"reach out", {28, 0, -4}, {34, 2, 3}, {4, 5, 3}, .975f,
++         {{-.7f, .85f, 1.75f}, {-1, -.8f, 0}, {.0f, .15f, 1}, {.25f, 1, -.1f}, SPREAD, 14}, L_POCKET,
++         {{-.12f, .12f}, 4, 8, 0, 0}, {{.1f, -.2f}, 48, 36, 0, 0}},
++    },
++    [2] = { // Yosuke
++        {"a hand at the headphones", {-14, 0, 7}, {-10, 0, -5}, {4, 5, -8}, .985f,
++         {{-.75f, 1.12f, .45f}, {-1, -.6f, .3f}, {.45f, .85f, -.2f}, {.8f, -.2f, .3f}, LOOSE, 4}, L_ON_HIP, ON_LEFT},
++        {"it's me", {14, 0, -7}, {16, 1, 5}, {0, 5, 6}, .985f,
++         R_POCKET, {{.3f, .72f, .75f}, {1, -.6f, .1f}, {-.75f, .15f, -.4f}, {-.1f, -.9f, -.3f}, THUMB_UP, 6}, ON_RIGHT},
++        {"arms behind the head", {-8, -2, 6}, {-6, -6, -4}, {4, 3, 7}, .985f,
++         {{-.55f, 1.25f, -.55f}, {-1, .35f, .3f}, {.95f, .1f, -.1f}, {.1f, .1f, 1}, LOOSE, -8},
++         {{.55f, 1.22f, -.55f}, {1, .35f, .3f}, {-.95f, .1f, -.1f}, {-.1f, .1f, 1}, LOOSE, -8}, ON_LEFT},
++    },
++    [3] = { // Chie
++        {"ready to fight", {38, 2, 0}, {44, 6, 2}, {6, 8, 4}, .93f,
++         {{-.25f, .92f, .95f}, {-.7f, -1, 0}, {.25f, .9f, .35f}, {.9f, -.2f, -.2f}, FIST, 6},
++         {{.75f, .78f, 1.35f}, {.7f, -1, 0}, {-.2f, .75f, .6f}, {-.9f, -.1f, -.1f}, FIST, 12},
++         {{-.2f, -.24f}, -30, -14, 0, 0}, {{.1f, .24f}, 14, 14, 0, 0}},
++        {"yes!", {-10, -2, 5}, {-14, -5, -6}, {2, -2, -6}, .985f,
++         {{-1.35f, 1.35f, .35f}, {-1, -.4f, .3f}, {.12f, 1, .1f}, {.6f, 0, -.8f}, FIST, 0}, L_ON_HIP, ON_LEFT},
++        {"hands on the hips", {6, 0, 0}, {4, -5, 0}, {0, 2, 5}, .975f, R_ON_HIP, L_ON_HIP, WIDE},
++    },
++    [4] = { // Yukiko
++        {"hands folded", {-10, 0, 3}, {-8, -1, -2}, {2, 5, -5}, .99f,
++         {{-.15f, .1f, .62f}, {-1, 0, -.3f}, {.6f, -.8f, .1f}, {.2f, -.1f, -1}, FLAT, 6},
++         {{.2f, .08f, .72f}, {1, 0, -.3f}, {-.65f, -.75f, .1f}, {-.2f, -.1f, -1}, FLAT, 6}, TOGETHER},
++        {"laughing", {14, 0, -4}, {12, 2, 3}, {4, 8, 8}, .985f,
++         {{-.45f, .86f, .85f}, {-1, -1, .1f}, {.45f, .85f, -.1f}, {.35f, -.1f, -.95f}, LOOSE, 6},
++         {{-.2f, .5f, .55f}, {1, -.6f, 0}, {-1, .05f, -.1f}, {0, -.5f, -.9f}, LOOSE, 6}, ON_RIGHT},
++        {"a hand on the heart", {-16, 0, 4}, {-12, -2, -3}, {0, 3, -4}, .985f,
++         {{-.1f, .74f, .55f}, {-1, -.7f, .1f}, {.85f, .4f, -.2f}, {.15f, -.15f, -1}, FLAT, 4}, L_HANGS, ON_LEFT},
++    },
++    [5] = { // Rise
++        {"peace", {-18, 0, 7}, {-14, -1, -6}, {2, 3, -10}, .985f,
++         {{-.62f, 1.18f, .7f}, {-1, -.8f, .2f}, {.1f, 1, .1f}, {.2f, .1f, 1}, PEACE, 5}, L_ON_HIP, KNEE_IN_R},
++        {"hands behind the back", {22, 6, 3}, {24, 14, 5}, {2, -2, 10}, .97f,
++         {{-.35f, .2f, -.85f}, {-1, 0, -.4f}, {.75f, -.6f, 0}, {0, 0, -1}, LOOSE, -8},
++         {{.35f, .16f, -.85f}, {1, 0, -.4f}, {-.75f, -.6f, 0}, {0, 0, -1}, LOOSE, -8}, KNEE_IN_L},
++        {"you!", {24, 0, -5}, {30, 3, 4}, {4, 4, 7}, .98f,
++         {{-.5f, .98f, 1.7f}, {-1, -.8f, 0}, {.05f, .08f, 1}, {.5f, -.9f, 0}, POINT, 12}, L_ON_HIP,
++         {{-.05f, -.05f}, 4, 8, 0, 0}, {{.12f, -.14f}, 34, 10, 26, 0}},
++    },
++    [6] = { // Kanji
++        {"arms crossed", {-6, 0, 2}, {-6, -4, 0}, {0, 2, 0}, .995f, R_CROSSED, L_CROSSED, WIDE},
++        {"fist in the hand", {10, 0, -2}, {12, 4, 2}, {2, 10, 3}, .95f,
++         {{-.35f, .68f, 1.05f}, {-1, -.35f, .1f}, {.95f, .05f, .2f}, {.1f, -.2f, -1}, FIST, 8},
++         {{.5f, .66f, 1.0f}, {1, -.35f, .1f}, {-.45f, .75f, .45f}, {-.9f, -.3f, -.1f}, CUPPED, 8}, WIDE},
++        {"a hand on the neck", {16, 0, -6}, {12, 3, 4}, {22, 12, 8}, .985f,
++         {{-.55f, 1.12f, -.25f}, {-1, .2f, .5f}, {.85f, .1f, -.5f}, {.3f, -.2f, 1}, LOOSE, -4}, L_POCKET, ON_RIGHT},
++    },
++    [7] = { // Naoto
++        {"thinking", {-12, 0, 4}, {-8, 0, -3}, {2, 7, -3}, .985f,
++         {{-.12f, .9f, .75f}, {-.8f, -1, .3f}, {.15f, .95f, -.1f}, {.4f, 0, -.9f}, POINT, 5},
++         {{-.35f, .46f, .55f}, {1, -.5f, 0}, {-.95f, .15f, -.1f}, {0, -.4f, -.9f}, LOOSE, 6}, ON_LEFT},
++        {"the brim of the cap", {18, 0, -5}, {14, 0, 4}, {6, 10, 4}, .985f,
++         {{-1.05f, 1.26f, .75f}, {-1, -.6f, .3f}, {.75f, .6f, .05f}, {.3f, -.3f, -.9f}, LOOSE, 5}, L_POCKET, ON_RIGHT},
++        {"the culprit", {-26, 0, 4}, {-34, 2, -3}, {-6, 4, -2}, .975f,
++         R_ON_HIP, {{.9f, .8f, 1.75f}, {1, -.8f, 0}, {-.05f, .08f, 1}, {-.5f, -.9f, 0}, POINT, 12},
++         {{-.1f, -.2f}, -44, -30, 0, 0}, {{.1f, .1f}, -6, -6, 0, 0}},
++    },
++    [8] = { // Teddie
++        {"welcome", {-8, 0, 4}, {-8, -4, 0}, {-8, -4, 0}, .97f,
++         {{-1.55f, .9f, .8f}, {-1, -.6f, 0}, {-.75f, .55f, .4f}, {.3f, .3f, 1}, SPREAD, 0},
++         {{1.55f, .9f, .8f}, {1, -.6f, 0}, {.75f, .55f, .4f}, {-.3f, .3f, 1}, SPREAD, 0}, WIDE},
++        {"hello", {12, 0, -5}, {12, -2, -4}, {12, -2, -4}, .97f,
++         {{-1.35f, 1.35f, .4f}, {-1, -.3f, 0}, {-.3f, 1, .1f}, {0, 0, 1}, SPREAD, 0}, L_ON_HIP, WIDE},
++        {"proud", {0, 0, 0}, {0, -8, 0}, {0, -8, 0}, .995f, R_ON_HIP, L_ON_HIP, WIDE},
++    },
++    [9] = { // Kanami
++        {"both hands up", {12, 0, -5}, {10, -4, 5}, {0, -2, 8}, .985f,
++         {{-1.45f, 1.3f, .5f}, {-1, -.6f, .2f}, {-.15f, 1, 0}, {.2f, 0, 1}, SPREAD, 0},
++         {{1.45f, 1.3f, .5f}, {1, -.6f, .2f}, {.15f, 1, 0}, {-.2f, 0, 1}, SPREAD, 0}, KNEE_IN_L},
++        {"a secret", {-20, 0, 6}, {-16, 2, -5}, {0, 4, -9}, .985f,
++         {{-.85f, .9f, .9f}, {-1, -1, .1f}, {.15f, 1, .05f}, {.6f, 0, -.8f}, POINT, 5}, L_ON_HIP, KNEE_IN_R},
++        {"cheek in the hand", {18, 0, -4}, {16, 2, 4}, {4, 4, 12}, .985f,
++         {{-.95f, .92f, .6f}, {-1, -1, .1f}, {.12f, 1, -.05f}, {.85f, .1f, -.4f}, FLAT, 4},
++         {{-.25f, .5f, .55f}, {1, -.6f, 0}, {-.95f, .1f, -.1f}, {0, -.5f, -.9f}, LOOSE, 6}, ON_RIGHT},
++    },
++    [10] = { // Nanako
++        {"hands folded", {8, 0, -2}, {8, -2, 2}, {0, 0, 6}, .985f,
++         {{-.15f, .3f, .7f}, {-1, 0, -.2f}, {.65f, -.7f, .1f}, {.2f, -.1f, -1}, FLAT, 5},
++         {{.2f, .27f, .78f}, {1, 0, -.2f}, {-.7f, -.65f, .1f}, {-.2f, -.1f, -1}, FLAT, 5}, TOGETHER},
++        {"let's go", {-10, 0, 3}, {-8, 2, -2}, {2, -2, -6}, .98f,
++         {{-.55f, .82f, .85f}, {-1, -1, 0}, {.15f, 1, .1f}, {.85f, 0, -.5f}, FIST, 4},
++         {{.55f, .82f, .85f}, {1, -1, 0}, {-.15f, 1, .1f}, {-.85f, 0, -.5f}, FIST, 4}, KNEE_IN_R},
++        {"hello", {12, 0, -4}, {10, -2, 3}, {0, -2, 8}, .985f,
++         {{-2.2f, 1.3f, .5f}, {-1, -.8f, .1f}, {-.1f, 1, 0}, {.15f, 0, 1}, SPREAD, 0}, L_HANGS, KNEE_IN_L},
++    },
++    [11] = { // Margaret
++        {"a hand at the chin", {-20, 0, 6}, {-14, -2, -4}, {-4, 4, -4}, .985f,
++         {{-.6f, .9f, .72f}, {-.8f, -1, .2f}, {.35f, .85f, -.25f}, {.35f, 0, -.9f}, LOOSE, 4},
++         {{-.3f, .5f, .55f}, {1, -.5f, 0}, {-.95f, .1f, -.15f}, {0, -.5f, -.9f}, LOOSE, 6}, KNEE_IN_R},
++        {"a hand on the hip", {24, 0, -8}, {18, -3, 5}, {4, 3, -3}, 1, R_ON_HIP, L_HANGS, KNEE_IN_L},
++        {"at your service", {-14, 0, 5}, {-10, -2, -3}, {2, 4, 4}, .985f,
++         {{-1.45f, .72f, 1.1f}, {-.5f, -1, -.3f}, {-.45f, .15f, .9f}, {.1f, 1, .1f}, FLAT, 0},
++         {{.3f, .45f, .6f}, {1, -.4f, -.2f}, {-.95f, .1f, -.1f}, {0, -.4f, -.9f}, LOOSE, 5}, ON_LEFT},
++    },
++    [12] = { // Marie
++        {"arms crossed", {20, 0, -6}, {16, 0, 4}, {34, 6, 4}, 1, R_CROSSED, L_CROSSED, ON_RIGHT},
++        {"a hand on the hip", {-18, 0, 7}, {-14, 0, -5}, {2, 6, 5}, 1, R_HANGS, L_ON_HIP, ON_LEFT},
++        {"the brim of the cap", {14, 0, -4}, {10, 2, 3}, {-10, 12, 5}, .985f,
++         {{-.55f, 1.36f, .7f}, {-1, -.6f, .3f}, {.8f, .5f, .1f}, {.3f, -.3f, -.9f}, LOOSE, 5}, L_HANGS, KNEE_IN_L},
++    },
++    [13] = { // Adachi
++        {"well, you know", {12, 2, -5}, {10, 7, 4}, {-6, 8, 9}, .98f,
++         R_POCKET, {{.5f, 1.32f, -.1f}, {1, .1f, .4f}, {-.8f, .5f, -.2f}, {-.4f, -.3f, .8f}, LOOSE, -2}, ON_RIGHT},
++        {"hands in the pockets", {-18, -2, 6}, {-14, 8, -3}, {4, 0, -8}, .975f, R_POCKET, L_POCKET, ON_LEFT},
++        {"bang", {30, 0, -4}, {36, 2, 4}, {6, 2, 9}, .975f,
++         {{-.6f, 1.0f, 1.7f}, {-1, -.7f, 0}, {.05f, .1f, 1}, {1, -.1f, 0}, POINT, 12}, L_POCKET,
++         {{-.1f, .1f}, 4, 6, 0, 0}, {{.12f, -.18f}, 46, 34, 0, 0}},
++    },
++    [14] = { // Miku, as people know her
++        {"World is Mine", {16, 0, -8}, {8, -3, 7}, {-2, -5, -5}, 1,
++         {{-1.4f, .98f, .75f}, {-.6f, -1, 0}, {-.12f, .97f, .2f}, {.25f, -.2f, .95f}, POINT, 4}, L_ON_HIP, KNEE_IN_L},
++        {"the package: a hand at the headset", {-18, 0, 7}, {-20, -3, -6}, {-2, -2, 7}, .985f,
++         {{-1.5f, .62f, .95f}, {-.6f, -1, -.2f}, {-.6f, .15f, .8f}, {.1f, 1, .1f}, SPREAD, 0},
++         {{.75f, 1.3f, .15f}, {1, -.3f, .35f}, {-.25f, .95f, -.1f}, {-.9f, -.2f, -.1f}, FLAT, 3}, KNEE_IN_R},
++        {"the last song of a concert", {12, 0, -7}, {14, -6, 8}, {-10, -8, 6}, .985f,
++         {{-1.45f, 1.5f, .35f}, {-1, -.5f, .1f}, {-.3f, .95f, .1f}, {.3f, .1f, .95f}, POINT, 0},
++         {{.12f, .72f, .7f}, {1, -.7f, .1f}, {-.8f, .55f, -.1f}, {-.1f, -.1f, -1}, FLAT, 5}, KNEE_IN_L},
++    },
++};
+diff --git a/pkg/runtime/games/p3d/p3d_pose_data.h b/pkg/runtime/games/p3d/p3d_pose_data.h
+new file mode 100644
+index 0000000..de590c4
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_pose_data.h
+@@ -0,0 +1,31 @@
++// The poses of p3d_pose.c, made for this project: how each Persona 4 dancer stands.
++#pragma once
++
++enum { P3D_POSED = 15, P3D_POSES = 3 }; // the dancers, counted from 1, and the poses of each
++enum { LOOSE, FIST, FLAT, SPREAD, POINT, PEACE, THUMB_UP, CUPPED };
++
++// Directions and places of the arms are {to the dancer's left, up, to the front} of the upper body, however it is turned.
++typedef struct {
++    float hand[3];    // the wrist, from the middle of the hips: in halves of the shoulders, up to the neck, in forearms
++    float elbow[3];   // to which side the elbow is
++    float fingers[3]; // where the hand points
++    float palm[3];    // where the palm looks
++    int grip;
++    float forward;    // the shoulder pulled forward, degrees
++} P3dArm;
++typedef struct {
++    float place[2]; // of the ankle: to the left and to the front of the middle of the hips, in lengths of a leg
++    float turn;     // the foot to the left, degrees
++    float knee;     // the knee to the left, degrees
++    float heel;     // raised, degrees
++    float up;       // the whole foot, in lengths of a leg
++} P3dLeg;
++typedef struct {
++    const char *name;
++    float hips[3], chest[3], head[3]; // turned to the left, bent forward, leaning to the right; degrees, from the camera's view
++    float height;                     // of the hips, in lengths of a leg; no more than the feet allow
++    P3dArm right_arm, left_arm;
++    P3dLeg right, left;
++} P3dPose;
++
++extern const P3dPose p3d_poses[P3D_POSED][P3D_POSES];
 diff --git a/pkg/runtime/games/p3d/p3d_progress.c b/pkg/runtime/games/p3d/p3d_progress.c
 new file mode 100644
 index 0000000..53b3147
