@@ -3045,7 +3045,7 @@ index b8f5f9f..e9d1b2b 100644
  concept VulkanHandleType = vk::isVulkanHandleType<T>::value;
  
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 133e45f..ed3c693 100644
+index 133e45f..9293a02 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -1,6 +1,7 @@
@@ -3429,7 +3429,19 @@ index 133e45f..ed3c693 100644
      const vk::ClearValue clear = {
          .color = {.float32 = std::array<float, 4>{values[0], values[1], values[2], values[3]}},
      };
-@@ -1201,7 +1475,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
+@@ -1086,6 +1360,11 @@ RenderState Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) {
+     if (auto image_id = db_desc.image_id; image_id) {
+         auto& desc = db_desc.desc;
+         const auto htile_address = regs.depth_htile_data_base.GetAddress();
++        // ps4gpu: a draw that only tests depth keeps the writable layout and view, unless it also samples
++        // the image. Each change of either ends the render pass, a tile store and load on Apple GPUs.
++        if (!texture_cache.GetImage(image_id).binding.is_bound) {
++            desc.view_info.is_storage = true;
++        }
+         const auto& image_view = texture_cache.FindDepthTarget(image_id, desc);
+         auto& image = texture_cache.GetImage(image_id);
+ 
+@@ -1201,7 +1480,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
      if (!is_gds) {
          texture_cache.ClearMeta(address);
          if (!buffer_cache.IsRegionGpuModified(address, num_bytes)) {
@@ -3438,7 +3450,7 @@ index 133e45f..ed3c693 100644
              std::fill(buffer, buffer + (num_bytes / sizeof(u32)), value);
              return;
          }
-@@ -1220,7 +1494,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
+@@ -1220,7 +1499,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
          if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
              !texture_cache.FindImageFromRange(src, num_bytes)) {
              // Both buffers were not transferred to GPU yet. Can safely copy in host memory.
@@ -3448,7 +3460,7 @@ index 133e45f..ed3c693 100644
              return;
          }
      }
-@@ -1551,8 +1826,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
+@@ -1551,8 +1831,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
                 type == AmdGpu::PrimitiveType::QuadList || type == AmdGpu::PrimitiveType::RectList;
      };
  

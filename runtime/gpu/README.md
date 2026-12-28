@@ -107,7 +107,7 @@ image. The macOS host does not set it.
 ## Render passes on Apple GPUs
 
 Ending a render pass costs a tile store, a tile load and an idle gap, so a frame of many short passes
-keeps the GPU "busy" without much work in it. Three local changes in the patch keep passes whole:
+keeps the GPU "busy" without much work in it. Four local changes in the patch keep passes whole:
 
 - **Fans, 16-bit strips and quad lists** become 32-bit index lists written by the CPU
   (`Rasterizer::IndexRewrite`). KosmicKrisp would unroll or tessellate them in compute.
@@ -119,9 +119,12 @@ keeps the GPU "busy" without much work in it. Three local changes in the patch k
   character mesh. An upload of guest memory, or a dispatch that uses only buffers, runs in a command
   buffer ahead of the primary one if the primary one has not used the same bytes in a conflicting way
   since the last submit. `PS4GPU_NO_EARLY=1` disables this.
+- **Depth that is only tested** keeps the writable layout and view (`Rasterizer::BeginRendering`). shadPS4 changed both
+  for each draw with depth writes off, which ended the pass twice; only a draw that also samples the image needs that.
 
 Measured on an M1 Pro at 1440p with a 60 fps cap (2026-12-26), in the scenes with all dancers: P3D's
-song 118 35 to 60 fps, P5D's song 218 45 to 60 fps; about 180 passes a frame became 80.
+song 118 35 to 60 fps, P5D's song 218 45 to 60 fps; about 180 passes a frame became 80. The rule for depth
+(2026-12-28, P4D's song 22 at 1080p): about 98 passes became 48, the GPU's load in FEVER 82% became 65%.
 
 ## Performance displays
 
