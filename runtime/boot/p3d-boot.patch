@@ -13519,10 +13519,10 @@ index 0000000..ff2fec2
 +#endif // PS4_GAME_MOUSE_H
 diff --git a/pkg/runtime/core/ps4_host_pause.c b/pkg/runtime/core/ps4_host_pause.c
 new file mode 100644
-index 0000000..e03d1bb
+index 0000000..6a3938e
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_host_pause.c
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,205 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host pause state and the game clock (see ps4_host_pause.h).
 +#include "ps4_host_pause.h"
@@ -13661,9 +13661,17 @@ index 0000000..e03d1bb
 +    pthread_mutex_unlock(&g_transition);
 +}
 +
++void ps4_host_pause_notice(const char *why) {
++    pthread_mutex_lock(&g_clock_mutex);
++    g_pause_game_ns = ps4_vblank_game_ns(&g_clock, host_now_ns());
++    const uint64_t ordinal = ++g_pause_count;
++    pthread_mutex_unlock(&g_clock_mutex);
++    fprintf(stderr, "[host-pause] notice %llu (%s)\n", (unsigned long long)ordinal, why);
++}
++
 +// Development: PS4_HOST_PAUSE_SCRIPT="<at ms>+<length ms>[,...]" pauses the host at the given
 +// times after the first client registered (reason "script"), for probes without a real
-+// application life cycle. Malformed scripts stop the process.
++// application life cycle. A length of 0 is a notice without a pause. Malformed scripts stop the process.
 +static void *script_thread(void *opaque) {
 +    char *script = opaque;
 +    const uint64_t start = host_now_ns();
@@ -13683,6 +13691,10 @@ index 0000000..e03d1bb
 +        const uint64_t due = start + at * 1000000ULL;
 +        const uint64_t now = host_now_ns();
 +        if (due > now) usleep((useconds_t)((due - now) / 1000));
++        if (!length) {
++            ps4_host_pause_notice("script");
++            continue;
++        }
 +        ps4_host_pause_set(PS4_HOST_PAUSE_SCRIPT, 1);
 +        usleep((useconds_t)(length * 1000ULL));
 +        ps4_host_pause_set(PS4_HOST_PAUSE_SCRIPT, 0);
@@ -13718,10 +13730,10 @@ index 0000000..e03d1bb
 +}
 diff --git a/pkg/runtime/core/ps4_host_pause.h b/pkg/runtime/core/ps4_host_pause.h
 new file mode 100644
-index 0000000..b43de6e
+index 0000000..bda6881
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_host_pause.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,73 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#ifndef PS4_HOST_PAUSE_H
 +#define PS4_HOST_PAUSE_H
@@ -13760,6 +13772,9 @@ index 0000000..b43de6e
 +// Sets or clears one reason. The first reason pauses, clearing the last one resumes; both
 +// complete before the call returns. Any thread; calls are serialized.
 +void ps4_host_pause_set(unsigned reason, int on);
++// Tells the guest of an interruption as after a pause, without one: nothing stops, a song opens its pause menu.
++// For a controller that disconnects.
++void ps4_host_pause_notice(const char *why);
 +// The reasons currently set (0 = running).
 +unsigned ps4_host_pause_reasons(void);
 +// Blocks while paused. Returns the number of pauses begun so far.
@@ -45798,7 +45813,7 @@ index d619e49..cfa0cd6 100644
  // Guest ABI shims
  void shim_scePadInit(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_pad.m b/pkg/runtime/modules/libScePad/ps4_pad.m
-index 77d7fa9..d2610b3 100644
+index 77d7fa9..cdfa89f 100644
 --- a/pkg/runtime/modules/libScePad/ps4_pad.m
 +++ b/pkg/runtime/modules/libScePad/ps4_pad.m
 @@ -1,5 +1,12 @@
@@ -45814,11 +45829,12 @@ index 77d7fa9..d2610b3 100644
  #include <errno.h>
  #include <mach/mach_time.h>
  #include <pthread.h>
-@@ -7,7 +14,17 @@
+@@ -7,7 +14,18 @@
  #include <stdlib.h>
  #include <string.h>
  
 +#include "ps4_config.h"
++#include "ps4_host_pause.h"
 +#include "ps4_input_map.h"
  #include "ps4_pad.h"
 +#include "ps4_settings_menu.h"
@@ -45832,7 +45848,7 @@ index 77d7fa9..d2610b3 100644
  
  #define MAX_PAD_HANDLES 4
  
-@@ -22,13 +39,18 @@ static pthread_mutex_t g_pad_mutex = PTHREAD_MUTEX_INITIALIZER;
+@@ -22,13 +40,18 @@ static pthread_mutex_t g_pad_mutex = PTHREAD_MUTEX_INITIALIZER;
  static int32_t g_next_pad_handle = 1;
  static int g_pad_inited = 0;
  
@@ -45858,7 +45874,7 @@ index 77d7fa9..d2610b3 100644
  
  static uint64_t get_time_micros(void) {
    static mach_timebase_info_data_t timebase;
-@@ -39,6 +61,136 @@ static uint64_t get_time_micros(void) {
+@@ -39,6 +62,136 @@ static uint64_t get_time_micros(void) {
    return (t * timebase.numer) / (timebase.denom * 1000ULL);
  }
  
@@ -45995,7 +46011,7 @@ index 77d7fa9..d2610b3 100644
  int32_t scePadInit(void) {
    pthread_mutex_lock(&g_pad_mutex);
    if (!g_pad_inited) {
-@@ -101,199 +253,344 @@ int32_t scePadClose(int32_t handle) {
+@@ -101,199 +254,344 @@ int32_t scePadClose(int32_t handle) {
    return -EINVAL;
  }
  
@@ -46505,7 +46521,7 @@ index 77d7fa9..d2610b3 100644
  int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    if (!data)
      return -EINVAL;
-@@ -314,89 +611,95 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
+@@ -314,89 +612,101 @@ int32_t scePadReadState(int32_t handle, OrbisPadData *data) {
    }
  
    memset(data, 0, sizeof(OrbisPadData));
@@ -46617,6 +46633,12 @@ index 77d7fa9..d2610b3 100644
 -      rx = (uint8_t)((rstickX + 1.0f) * 127.5f);
 -      ry = (uint8_t)((-rstickY + 1.0f) * 127.5f);
 +    g_cap.playstation_labels = pad_playstation_labels(controller);
++    // The game asks only for its own pad, which the keyboard and touch keep connected. A song opens its pause menu.
++    static int had_controller;
++    const int has_controller = pad_controllers().count > 0;
++    if (had_controller && !has_controller && g_input.controller_mode != PS4_CONTROLLER_KEYBOARD)
++      ps4_host_pause_notice("controller disconnected");
++    had_controller = has_controller;
 +    if (strcmp(choice, last_choice) != 0) {
 +      fprintf(stderr, "[pad] game input: %s\n", choice);
 +      snprintf(last_choice, sizeof(last_choice), "%s", choice);
@@ -46677,7 +46699,7 @@ index 77d7fa9..d2610b3 100644
    data->leftStick.x = lx;
    data->leftStick.y = ly;
    data->rightStick.x = rx;
-@@ -420,6 +723,151 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
+@@ -420,6 +730,151 @@ int32_t scePadRead(int32_t handle, OrbisPadData *data, int32_t count) {
    return 1;
  }
  

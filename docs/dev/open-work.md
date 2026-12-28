@@ -74,7 +74,8 @@ All lists were measured there and tapped once with P3D as the base game. What is
   stutter where a new effect appears.
 - The pinned LibAtrac9 reads outside its memory for damaged input
   ([first item of the handoff](agent-handoff.md#recommended-work-in-order)).
-- A controller that disconnects during a song does not pause the game on iPhone and iPad.
+- When the last controller disconnects, a song opens its pause menu (`ps4_host_pause_notice`). Tried with a timed
+  notice on the Mac (`PS4_HOST_PAUSE_SCRIPT=30000+0`), not with a real controller.
 
 ## Build, tests and release
 
@@ -89,5 +90,4 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - The overlay is one patch of 50,000 lines. Branches that both change it cannot be merged by hand:
   merge one, apply the other's change to the checkout and write the patch again.
 - The launcher is not notarized, so macOS asks before the first start.
-- `set-folders` of the builder accepts an add-on folder that does not exist.
 - An app on a phone runs until its provisioning profile expires. The port does not warn before that.
