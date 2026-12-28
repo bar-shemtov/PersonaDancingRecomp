@@ -1,0 +1,18 @@
+services:
+  cross-save:
+    build: https://github.com/bar-shemtov/PersonaDancingRecomp.git#main:server/cross-save
+    image: persona-dancing-cross-save
+    container_name: persona-dancing-cross-save
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      # On Unraid. Create it first and give it to nobody:users, see README.md.
+      - /mnt/user/appdata/persona-dancing-cross-save:/data
+    environment:
+      # How many link codes there may be. Set 0 once yours is made: nobody can add another one then.
+      CROSS_SAVE_MAX_CODES: 5
+      CROSS_SAVE_VERSIONS: 10
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
