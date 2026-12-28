@@ -72,6 +72,8 @@ and ask before one replaces the other. It never happens by itself, so save on on
   To go back, close the game and put the copy's `SYSTEM` folder in place of the one in `user_…/savedata`.
 - The code is the key to your saves. Whoever has it can read and replace them, and without any linked device or the code they cannot be read again. Write it down.
 - "Failed to access save data" means that the server did not answer or refused. The Cross-save page tells why.
+- On iPhone and iPad a server at home needs a permission. Choose **Allow** when iOS asks about devices on your local network, or turn the app on
+  in Settings → Privacy & Security → Local Network. A server with an `https` address on the internet does not need it.
 
 ## Settings file
 
