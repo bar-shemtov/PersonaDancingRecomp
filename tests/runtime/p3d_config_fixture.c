@@ -4,6 +4,9 @@
 #include "p3d_config_menu.c"
 #include "ps4_game.c"
 
+static int look = 3;
+int p3d_title_look(void) { return look; }
+
 static Ps4Config config;
 static Ps4GpuMenuSettings host;
 static int page = -1, saved, forwarded;
@@ -124,6 +127,15 @@ int main(void) {
     p3d_flag_clear(ctx);
     p3d_flag_set(ctx);
     assert(saved == 2 && host.skip_intro && config.file.skip_intro && !config.launch.skip_intro);
+    for (look = 3; look <= 5; look += 2) { // Persona 5's drawing has no picture for the port's tab
+        float y = 100;
+        memcpy(ctx->mem_base + ctx->rbp - 0x84, &y, sizeof y);
+        ctx->rax = g_row_id[1] - 3;
+        p3d_config_switch_row(ctx);
+        assert(ctx->rax == (look == 5 ? 0x15 : 0x14) - 3);
+        memcpy(&y, ctx->mem_base + ctx->rbp - 0x84, sizeof y);
+        assert(y == (look == 5 ? 110 : 100));
+    }
     free(ctx->mem_base);
     puts("CONFIG page routing, legend, help suppression, state synchronization and commit passed");
 }
