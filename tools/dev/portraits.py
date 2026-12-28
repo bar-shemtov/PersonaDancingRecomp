@@ -4,10 +4,10 @@
     python3 tools/dev/portraits.py --renders local/portrait/renders --preview local/portrait/preview \\
         --output local/ps4recomp-full/pkg/runtime/games/p3d/p3d_portrait_data.c
 
-The renders are pictures of the game's window (1792 x 1008, <dancer>.png): COLLECTION > CHARACTER in Persona 3's
-menus, View Mode, zoomed in (L1) until head and arms fill the height, at a moment of the dance that suits the
-dancer. Drawn from smaller figures the lines get coarse and the eyes are lost. The button legend at the bottom is
-cut off. Each gets the black and white look of the game's own portraits and a drawn pattern
+The renders are square pictures of the game's window at 4K, 1008 x 1008, <dancer>.png: COLLECTION > CHARACTER in
+Persona 3's menus, View Mode, zoomed in (L1) until head and arms fill the height. The dancer stands in one of their
+own three poses from before a song (dance/player/p3/pose), not in a moment of the dance. The button legend at the
+bottom is cut off. Each gets the black and white look of the game's own portraits and a drawn pattern
 (tools/dev/portrait_ink.c). Needs clang and ffmpeg.
 """
 
@@ -26,15 +26,15 @@ LEGEND = 70  # points at the bottom of a render with the buttons; the menu does 
 # dancer: left, top and size of the part to use, then settings of the ink (portrait_ink.c says what they are).
 # The menu's frame cuts off about a tenth at the top.
 PORTRAITS = {
-    101: "400 103 960 hr=45 hg=60 hb=100 skin=9",
-    102: "335 37 1040 hr=150 hg=80 hb=45 line=12 r=.5 g=.45 b=.05",
-    103: "470 134 940 skin=9 T=70",
-    104: "280 46 1080 skin=8 T=90",
-    105: "400 56 1040 hr=130 hg=30 hb=40 skin=11",
-    106: "440 201 860 hr=80 hg=120 hb=130 line=12",
-    107: "400 72 980 r=.65 g=.3 b=.05 T=140 skin=6",
-    108: "370 130 1000 skin=10 T=100",
-    111: "230 171 960 bm=250 T=120 skin=9 line=7 hole=30000",
+    101: "-40 -38 975 hr=45 hg=60 hb=100",
+    102: "30 125 812 hr=130 hg=60 hb=40 neck=.3 T=112 sk=.53",
+    103: "-5 -10 945 bm=235 T=140",
+    104: "-30 -50 985",
+    105: "30 0 938 hr=130 hg=30 hb=40",
+    106: "195 125 812 hr=80 hg=120 hb=130",
+    107: "-45 10 928 T=140",
+    108: "145 170 768 hr=92 hg=86 hb=62 near=.05 hl=3 T=150",
+    111: "-30 -60 1000 bm=250 T=152 hole=32000",
 }
 
 

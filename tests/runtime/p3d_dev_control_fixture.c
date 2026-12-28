@@ -181,6 +181,20 @@ int main(int argc, char **argv) {
     command(path, "menus p4");
     run(30);
     assert(g_config.effective.menu_look == PS4_MENU_LOOK_P3);
+    // A stick is held for so many updates, then where the pad has it.
+    command(path, "stick right -100 50 20");
+    int held = 0;
+    for (int i = 0; i < 60; i++) {
+        uint8_t x = 1, y = 2; // -100 is 1 as well
+        run(1);
+        p3d_dev_stick(0, &x, &y);
+        assert(x == 1 && y == 2);
+        p3d_dev_stick(1, &x, &y);
+        if (y != 2) assert(x == 1 && y == 65), held++;
+    }
+    assert(held == 20 || held == 21);
+    command(path, "stick up 0 0");
+    run(20);
     // A failure drops what follows.
     command(path, "wait song list 200");
     command(path, "press cross");

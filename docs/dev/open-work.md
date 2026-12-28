@@ -24,8 +24,6 @@ All lists were measured there and tapped once with P3D as the base game. What is
 
 ## Pictures and poses
 
-- The portraits of Persona 3's cast in Persona 5's main menu still look bad to the owner (2026-12-28). They are shipped for now.
-  `tools/dev/portraits.py` and `portrait_ink.c` draw them from pictures of the models; start with a better pose for each.
 - The poses of Persona 4's dancers before a song were looked at in their usual outfits. Other outfits, above all long skirts
   and wide sleeves, were not.
 

@@ -114,6 +114,7 @@ so they need no timing, and a failure drops the commands after it.
 | `open main menu`, `open song list`, `open config menu` | Goes to that screen |
 | `wait <screen> [ms]`, `gone <screen> [ms]` | Until the screen is there or gone |
 | `select <n>`, `press <button> [updates]` | Moves a menu's cursor; one press |
+| `stick <left \| right> <x> <y> [updates]` | Holds a stick there, -100 to 100 to the right and up |
 | `mash on`, `mash off` | Presses the note buttons during songs |
 | `progress songs \| allnight \| partners \| outfits \| social \| seen \| reset` | The actions of [the Progress page](../user/settings-and-controls.md#unlocking-songs-outfits-and-social); needs the main menu first |
 | `settings games \| display \| system \| progress \| cross-save \| controls \| dlc \| close` | Opens a page of the settings menu |
