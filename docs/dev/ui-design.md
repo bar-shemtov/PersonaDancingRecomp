@@ -128,7 +128,7 @@ One menu for macOS, Linux, iPhone and iPad, drawn with Dear ImGui draw lists by 
 navigation: rows, values, focus and input are the menu's own, so every platform gets the same look and
 rules. It follows the game's CONFIG and song list screens, drawn from scratch.
 
-**Look.** The menu and its dialogs have the look of the game's menus of this run (`[display] menuLook`): the
+**Look.** The menu and its dialogs have the look of the chosen menus (`[display] menuLook`) and change with it at once: the
 description below is Persona 3's. `ps4gpu_draw::Tone` gives Persona 5's colour for each token. In its look the
 backdrop is red with shards, black cracks and stars; SETTINGS is in cut-out letters; the disc is a black
 panel with a slanted edge on torn white paper; the focused row is a red band with white text; ON is cyan;
@@ -171,7 +171,7 @@ The Games page shows the three games as bands, one below the other. `PS4_MENU_FA
 **Games page.** The menu's first page is torn in two like the launcher: Persona 3 on blue at the left, Persona 5 on red
 at the right, and Persona 4 on a yellow strip below. Each part says if the game is playing now, added or not, how many
 songs its disc has and how many add-ons were found, and whose menus are used. Its buttons open its list on the DLC
-page and switch to its menus, which asks for the restart. A game that is not there is dark and says what to do.
+page and switch to its menus. A game that is not there is dark and says what to do.
 The arrows go to the nearest button that way. The game fills the view (`ps4gpu_menu_set_games`, `p3d_games_menu.c`);
 without it the page has one row with the running game.
 

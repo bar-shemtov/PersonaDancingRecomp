@@ -30,7 +30,7 @@ song's display and the message windows. A build that is given both games
 | Titles and captions | `p3d_hook_init_resources`, `p3d_song_title_part`, `p3d_sprite_record`, `p3d_hook_telop_*` | Song titles are pictures: loads the other game's sheet next to the own one |
 | Outfits | `p3d_hook_outfits_*`, `p3d_saved_costume`, `p3d_saved_hair` | Lets the other game's dancers wear what they own, not only their default |
 | Add-ons | `add_addon_slots`, `modules/libSceAppContent` | Fills the other title's empty add-on slots and scans the second add-on folder. A number the base game has is skipped |
-| Menus | `games/p3d/p3d_title.c`, `[display] menuLook` | Shows either title's menus in either game; the main menu's dancers come from both casts. See [Menus of either game](#menus-of-either-game) |
+| Menus | `games/p3d/p3d_title.c`, `p3d_style.c`, `[display] menuLook` | Shows either title's menus in either game; the main menu's dancers come from both casts. See [Menus of either game](#menus-of-either-game) |
 | Song display and message windows | `pkg/graft`, `runtime/boot/graft-*.json`, `games/p3d/p3d_graft.c` | Each song and event keeps the look of its own game. See [below](#the-display-of-each-song-and-event) |
 | Folder choice | macOS and Linux launchers (Extras), `ps4_ios_setup.m` | The user picks the folders; the same game twice is refused |
 
@@ -59,8 +59,8 @@ functions differ.
   one is shown as its own title screen does, since it covers the stage until the camera is in place. P3D's title
   screen expects its background to exist when you return, so there it is set idle instead of closed.
 - `init_P3.bin` or `init_P5.bin`, the pictures all menus share, is requested for both. Each game's menus open the
-  song title sheet by its own name, but the picture numbers come from the running game. With the other look the
-  running game's sheet is therefore loaded a second time under the other's name, and the other sheet gets a
+  song title sheet by its own name, but the picture numbers come from the running game. The
+  running game's sheet is therefore always loaded a second time under the other's name, and the other sheet gets a
   name of ours. All songs of the other title, DLC included, show their title from that sheet (`p3d_song_title_part`):
   their display looks for the sheet of its own title only.
 - SOCIAL (`1160e0`, P5D `119220`) follows the look as a whole: both executables have both versions, both event
@@ -71,6 +71,12 @@ functions differ.
   portraits and pictures for its own eight characters only, so the screen closes as with Circle, the button legend,
   the help line and the wipe are exchanged behind the closed wipe, and the screen starts again with the other look.
   `p3d_title_look` answers the other title until SOCIAL is left, `p3d_title_menu_look` stays the menus' own.
+- Another choice in the settings applies without a restart (`p3d_style.c`), in the main menu only: no song or screen is
+  taken from the player. An open menu leaves as if an item had been confirmed, but opens no screen; a menu about to open
+  waits. Behind the closed wipe the game stops the menu music, exchanges the same pieces as SOCIAL does, loads the
+  other clicks and opens the other main menu on the same item. It leaves with item 0's camera move, since CONFIG and SYSTEM have
+  none and would never end. The menu's code for "which screen opens" is `20fd50` (P5D `212840`). `menus p3` and `menus p5` of the
+  [dev control](testing.md) do it in a test.
 - COLLECTION lists its own cast from the running game. The other eight dancers are added after it
   (`p3d_hook_collection_characters`, `da77a`), and [Persona 4's](persona4.md) after them. A dancer is known, and not `???`, once one of their songs was cleared.
 - The 3D stage behind the main menu is only on its own disc, so the other look needs the other game's folder.
@@ -160,7 +166,7 @@ events' conditions and rewards. Most of the records belong to a song, dancer or 
 3. Get the P5D addresses with `tools/dev/port_hooks.py` and read them in the P5D listing: matching
    instructions are a proposal, not proof. The menus of the two games differ, so test both.
 4. Refresh the patch and index ([overlay workflow](translator-overlay.md)) and run the fixtures
-   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_social_test.py`, `p3d_graft_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
+   `p3d_other_game_test.py`, `p3d_title_test.py`, `p3d_title_media_test.py`, `p3d_records_test.py`, `p3d_social_test.py`, `p3d_style_test.py`, `p3d_graft_test.py`, `p3d_dev_control_test.py`, `appcontent_test.py` and `config_test.py`.
 5. Look at it in both games with [`drive_game.py`](testing.md#controlling-the-game):
 
    ```sh

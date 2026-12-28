@@ -22,8 +22,9 @@ Mobile groups save imports and DLC under **Saves & DLC**.
 ## Menus of either game
 
 **CONFIG → PORT → System and saves → Menus** chooses whose menus you see, in either game: this game's, Persona 3's
-or Persona 5's. It applies when the game restarts. The main menu, song list, outfits, CONFIG, COLLECTION, TUTORIAL,
-and SOCIAL follow it, and so do the menus' music and clicks. The title screen stays that of the game you started.
+or Persona 5's. It needs no restart: with the main menu open, it changes as soon as you close the settings.
+Anywhere else it changes the next time the main menu opens, so a song is never interrupted. The main menu, song
+list, outfits, CONFIG, COLLECTION, TUTORIAL, and SOCIAL follow it, and so do the menus' music and clicks. The title screen stays that of the game you started.
 Songs and SOCIAL events look like their own game with either choice: a Persona 5 song has Persona 5's display, pause
 menu and results, a Persona 5 event its text box. The QUIT row of the main menu is only in P3D with Persona 3's menus.
 
@@ -64,7 +65,7 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | Section | Keys |
 | --- | --- |
 | `[system]` | `isPS4Pro` (Neo mode), `skipIntro` (both next launch) |
-| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs, 240 has not been tested on a 240 Hz screen), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox), `menuLook` ([whose menus](#menus-of-either-game): auto, p3, p5; next launch) |
+| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs, 240 has not been tested on a 240 Hz screen), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox), `menuLook` ([whose menus](#menus-of-either-game): auto, p3, p5; from the next main menu) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
 | `[otherGame]` | `folder`: your folder of the other game, `dlcFolder`: its DLC; [both are added to this game](#songs-of-the-other-game) (next launch) |
 | `[persona4]` | `folder`: your folder of Persona 4: Dancing All Night, `dlcFolder`: its DLC, `japaneseFolder`: a copy with Japanese voices; [more](#persona-4s-songs) (next launch) |
