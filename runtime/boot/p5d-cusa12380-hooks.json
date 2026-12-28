@@ -1453,6 +1453,12 @@
       "reason": "Persona 4: the place of its songs in the list (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
+      "address": "0x1c5ad5",
+      "function": "p3d_hook_ground_size",
+      "expect": "cmp bx, 0x0",
+      "reason": "Persona 4: the size of the picture before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
       "address": "0x1b4d90",
       "function": "p3d_hook_song_row",
       "expect": "cmp dword ptr [rcx-0x4], edi",

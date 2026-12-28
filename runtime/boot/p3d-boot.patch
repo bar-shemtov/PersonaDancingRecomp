@@ -15046,10 +15046,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..fd409e8
+index 0000000..e26d23d
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,2972 @@
+@@ -0,0 +1,3031 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -15064,6 +15064,7 @@ index 0000000..fd409e8
 +#include "p3d_accessory_places.h"
 +#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
++#include "p3d_still_pose.h"
 +#include "p3d_title.h"
 +#include "p3d_persona4.h"
 +
@@ -15812,6 +15813,8 @@ index 0000000..fd409e8
 +#define GROUND_MARK "ground:"
 +#define FACES_MARK "faces:"
 +#define OWN_MARK "p4:"
++#define STILL_MARK "still" // and the hundredths of a second in five digits, then ":"
++enum { STILL_LENGTH = sizeof STILL_MARK - 1 + 5 + 1 };
 +
 +// Its other sounds (sound/bgm/p4d_bgm), numbered from 70000 as Persona 4 does for its player "EVENT".
 +#define EVENT_FIRST 70000
@@ -16134,7 +16137,11 @@ index 0000000..fd409e8
 +}
 +
 +void p3d_stage_format(GuestContext *ctx) {
++    enum { GROUND = 0x38 }; // P3D's number of the picture before the song; Persona 4 keeps the kind of its stage there
++    uint32_t song;
++    const int own = own_index(ctx, &song);
 +    stage_records(ctx, STAGE_FORMAT, orig_p3d_stage_format);
++    if (own && ctx->rax) MEM_U16(ctx->rax + GROUND) = (uint16_t)song;
 +}
 +void p3d_stage_adjust(GuestContext *ctx) {
 +    stage_records(ctx, MOTION_ADJUST, orig_p3d_stage_adjust);
@@ -17161,6 +17168,42 @@ index 0000000..fd409e8
 +
 +static int g_own_picture; // the last picture for the results is of a Persona 4 dancer
 +
++// The stage of a song: its picture on P4D's disc, for the screen before the song. The songs with a movie have none and get the
++// Midnight Stage. 5 to 25 dance on two kinds of stage: before the gate and inside.
++static const uint8_t kGrounds[SONGS + 1] = {
++    [1] = 2, 3, 7, 8, 8, 10, 11, 11, 13, 14, 14, 16, 17, 17, 2, 2, 2, 22, 24, 24, 2, 25, 29, 30, 31, 35,
++    [33] = 27, 35, 28, 6};
++static int g_own_ground; // the screen before a song has a picture of Persona 4
++static unsigned g_grounds; // how often one was asked for, always before the poses
++
++// Before 0x1c2fe5 `cmp bx, 0`, which draws that picture: ebx = how many dancers wait. With any, the game doubles its own small
++// pictures; Persona 4's are as large as those the game has for songs with a movie or with everybody.
++void p3d_hook_ground_size(GuestContext *ctx) {
++    if (g_own_ground) ctx->rbx = 0;
++}
++
++// The poses of those who wait before a song. Persona 4 has none, so they are moments of their motions, three for each dancer
++// as in P3D: the call of their persona or their step in the menus. Chosen by eye: the face in view, nobody crouching or too near.
++typedef struct { uint8_t motion; uint16_t at; } Still; // motion: as in g_poses, 0 the step; at: hundredths of a second
++static Still still_of(uint32_t id, unsigned pose) {
++    static const Still kStill[][3] = {
++        [1] = {{0, 425}, {0, 155}, {CALLS_PERSONA, 280}},                 // Yu
++        [2] = {{0, 155}, {0, 425}, {0, 605}},                             // Yosuke
++        [3] = {{0, 110}, {CALLS_PERSONA, 40}, {CALLS_PERSONA, 310}},      // Chie
++        [4] = {{0, 290}, {CALLS_PERSONA, 70}, {CALLS_PERSONA, 310}},      // Yukiko
++        [5] = {{0, 200}, {CALLS_PERSONA, 160}, {CALLS_PERSONA, 250}},     // Rise
++        [6] = {{0, 290}, {0, 245}, {0, 20}},                              // Kanji
++        [7] = {{0, 110}, {0, 245}, {CALLS_PERSONA, 190}},                 // Naoto
++        [8] = {{0, 590}, {0, 290}, {0, 390}},                             // Teddie
++        [9] = {{0, 310}, {0, 520}, {0, 170}},                             // Kanami
++        [10] = {{0, 30}, {0, 380}, {0, 450}},                             // Nanako
++        [11] = {{0, 170}, {0, 310}, {0, 660}},                            // Margaret
++        [12] = {{0, 30}, {0, 100}, {0, 310}},                             // Marie
++        [13] = {{0, 240}, {0, 380}, {0, 520}},                            // Adachi
++        [14] = {{0, 30}, {0, 330}, {0, 660}}};                            // Miku
++    return id < sizeof kStill / sizeof kStill[0] ? kStill[id][pose % 3] : (Still){0};
++}
++
 +// dance/player/p4/... as P3D would name P4D's files -> their names on P4D's disc. Returns 0 for all others.
 +static int persona4_path(const char *path, char *to, size_t size) {
 +    unsigned number;
@@ -17175,9 +17218,11 @@ index 0000000..fd409e8
 +        snprintf(to, size, BADGE_MARK "dance/ui/chara/c000_%02u.tga", g_movie_picture[number]);
 +        return 1;
 +    }
-+    // The background before a movie. Persona 4 has none for it: the stage its songs are on.
-+    if (sscanf(path, "mainmenu/music_select/bg/bg_%3u", &number) == 1 && number <= SONGS && g_movie_picture[number]) {
-+        snprintf(to, size, GROUND_MARK "bg/bg006_00.tga");
++    if (sscanf(path, "mainmenu/music_select/bg/bg_%3u", &number) == 1) {
++        g_own_ground = p3d_persona4_song(number);
++        if (!g_own_ground) return 0;
++        g_grounds++;
++        snprintf(to, size, GROUND_MARK "bg/bg%03u_00.tga", kGrounds[number] ? kGrounds[number] : 6);
 +        return 1;
 +    }
 +    unsigned wearer;
@@ -17191,10 +17236,16 @@ index 0000000..fd409e8
 +    const char *rest = path + sizeof root - 1;
 +    unsigned folder, id, song;
 +    int end = 0;
-+    if (sscanf(rest, "pose/pcp%3u_%*u%n", &id, &end) == 1 && end) { // of those lined up before the song. They have none:
++    if (sscanf(rest, "pose/pcp%3u_%*u%n", &id, &end) == 1 && end) { // of COLLECTION or those who wait before the song
 +        unsigned pose = 0;
 +        sscanf(rest, "pose/pcp%*3u_%u", &pose);
-+        const uint32_t song = id && id == g_posing ? pose_of(id, pose) : 0;
++        uint32_t song = 0;
++        if (id && id == g_posing) song = pose_of(id, pose);
++        else {
++            const Still still = still_of(id, pose + g_grounds); // the game's own choice is the same each time for some
++            const int mark = still.at ? snprintf(to, size, STILL_MARK "%05u:", still.at) : 0;
++            song = still.motion, to += mark, size -= (size_t)mark;
++        }
 +        if (!song) snprintf(to, size, "dance/player/step/pcs%03u%s", id, rest + end); // their step instead
 +        else if (song == CALLS_PERSONA) snprintf(to, size, "dance/player/%03u/pc%03u_ps%s", id, id, rest + end);
 +        else snprintf(to, size, "dance/player/%s%.*u/pc%03u_%02u%s", rest[end] == '.' ? "view" : "", rest[end] == '.' ? 0 : 3, rest[end] == '.' ? 0 : id, id, song, rest + end);
@@ -17235,10 +17286,12 @@ index 0000000..fd409e8
 +// The file worker looks for a file in the game's binder. "p4:..." is a file whose name the game's own disc has too.
 +// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
 +// "ground:..." is one of Persona 4's backgrounds, whose picture has to be moved.
++// "still...:..." is a motion that becomes the pose at that moment.
 +// "faces:..." is any sheet of the game's disc that is large enough: p3d_hook_file_read puts the faces in its place.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
 +    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
 +    if (!strncmp((const char *)ctx->mem_base + *path, GROUND_MARK, sizeof GROUND_MARK - 1)) *path += sizeof GROUND_MARK - 1;
++    if (!strncmp((const char *)ctx->mem_base + *path, STILL_MARK, sizeof STILL_MARK - 1)) *path += STILL_LENGTH;
 +    if (!strncmp((const char *)ctx->mem_base + *path, FACES_MARK, sizeof FACES_MARK - 1)) *path += sizeof FACES_MARK - 1;
 +    if (strncmp((const char *)ctx->mem_base + *path, OWN_MARK, sizeof OWN_MARK - 1)) return;
 +    *path += sizeof OWN_MARK - 1;
@@ -17256,6 +17309,12 @@ index 0000000..fd409e8
 +    if (!strncmp(path, FACES_MARK, sizeof FACES_MARK - 1)) {
 +        if (g_faces.size <= MEM_U32(request + SIZE)) memcpy(ctx->mem_base + data, g_faces.data, g_faces.size);
 +        else g_has_face = 0, fprintf(stderr, "[persona4] %s is too small for the faces\n", path);
++        return;
++    }
++    unsigned at;
++    if (sscanf(path, STILL_MARK "%5u:", &at) == 1) {
++        if (!p3d_still_pose(ctx->mem_base + data, MEM_U32(request + SIZE), (float)at / 100))
++            fprintf(stderr, "[persona4] %s has another format; it moves\n", path);
 +        return;
 +    }
 +    const int ground = !strncmp(path, GROUND_MARK, sizeof GROUND_MARK - 1);
@@ -22012,6 +22071,115 @@ index 0000000..04a4c79
 +
 +// Hook. The address is P3D's; P5D has the same function elsewhere.
 +void p3d_social_task(GuestContext *ctx); // 0x116190, every frame -> -1 when SOCIAL is done
++
++#endif
+diff --git a/pkg/runtime/games/p3d/p3d_still_pose.c b/pkg/runtime/games/p3d/p3d_still_pose.c
+new file mode 100644
+index 0000000..5301ecf
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_still_pose.c
+@@ -0,0 +1,86 @@
++// A still pose out of a motion (p3d_still_pose.h).
++//
++// The file, all numbers with the high byte first: a head of 16 bytes, "GFS0" at its start; a part of {version, 0x100fd, size,
++// 0} with {flags, count of motions}; for each motion {flags, seconds, count of things that move}; for each of those
++// {u16 kind, u32 number, u16 length, name, u32 hash, count of tracks}; and for each track {kind of its keys, count, the
++// time of each key, the keys}. Keys of half floats are followed by the two scales they are meant in.
++#include "p3d_still_pose.h"
++
++#include <string.h>
++
++enum { HEAD = 16, MOTIONS = 0x100fd };
++
++static size_t key_size(uint32_t kind, size_t *after) {
++    *after = kind >= 26 && kind <= 28 ? 24 : 0;
++    switch (kind) {
++    case 1: return 28;           // place and turn
++    case 2: return 40;           // and size
++    case 27: return 20;          // the same in half floats
++    case 26: case 28: return 14; // place and turn in half floats
++    case 21: return 20;          // of a picture on a face
++    case 5: case 16: case 23: case 24: return 4; // a shape of the face, seen or not, of a camera
++    default: return 0;
++    }
++}
++
++typedef struct { uint8_t *data; size_t at, size; int bad; } Reader;
++
++static const uint8_t *take(Reader *r, size_t bytes) {
++    if (r->bad || bytes > r->size - r->at) { r->bad = 1; return NULL; }
++    r->at += bytes;
++    return r->data + r->at - bytes;
++}
++static uint32_t be(const uint8_t *p, int bytes) {
++    uint32_t value = 0;
++    for (int i = 0; i < bytes; i++) value = value << 8 | p[i];
++    return value;
++}
++static uint32_t number(Reader *r, int bytes) {
++    const uint8_t *p = take(r, (size_t)bytes);
++    return p ? be(p, bytes) : 0;
++}
++static float seconds_at(const uint8_t *p) {
++    const uint32_t bits = be(p, 4);
++    float value;
++    memcpy(&value, &bits, sizeof value);
++    return value;
++}
++
++static int walk(uint8_t *file, size_t size, float seconds, int change) {
++    Reader r = {file, HEAD, size, 0};
++    if (size < HEAD || memcmp(file, "GFS0", 4)) return 0;
++    number(&r, 4);
++    if (number(&r, 4) != MOTIONS) return 0;
++    take(&r, 12);
++    const uint32_t motions = number(&r, 4);
++    for (uint32_t m = 0; m < motions && !r.bad; m++) {
++        take(&r, 8);
++        const uint32_t things = number(&r, 4);
++        for (uint32_t t = 0; t < things && !r.bad; t++) {
++            take(&r, 6);
++            take(&r, number(&r, 2) + 4u);
++            const uint32_t tracks = number(&r, 4);
++            for (uint32_t k = 0; k < tracks && !r.bad; k++) {
++                size_t after;
++                const size_t each = key_size(number(&r, 4), &after);
++                const uint32_t count = number(&r, 4);
++                if (!each || count > size / each) return 0;
++                const uint8_t *times = take(&r, (size_t)count * 4);
++                uint8_t *keys = (uint8_t *)take(&r, count * each);
++                take(&r, after);
++                if (r.bad || !change || !count) continue;
++                uint32_t chosen = 0;
++                while (chosen + 1 < count && seconds_at(times + 4 * (chosen + 1)) <= seconds) chosen++;
++                uint8_t value[40];
++                memcpy(value, keys + chosen * each, each);
++                for (uint32_t i = 0; i < count; i++) memcpy(keys + i * each, value, each);
++            }
++        }
++        if (motions > 1) return 0; // what follows a motion was not needed so far
++    }
++    return !r.bad && motions;
++}
++
++int p3d_still_pose(uint8_t *file, size_t size, float seconds) {
++    return walk(file, size, seconds, 0) && walk(file, size, seconds, 1);
++}
+diff --git a/pkg/runtime/games/p3d/p3d_still_pose.h b/pkg/runtime/games/p3d/p3d_still_pose.h
+new file mode 100644
+index 0000000..0bc70f7
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_still_pose.h
+@@ -0,0 +1,11 @@
++// A still pose out of a motion, for the dancers who wait before a song.
++#ifndef P3D_STILL_POSE_H
++#define P3D_STILL_POSE_H
++#include <stddef.h>
++#include <stdint.h>
++
++// file = a .GAP, the engine's file of one motion, `size` bytes. Every key of each part gets the value it has at `seconds`: the
++// motion plays on and nothing moves. Returns 0 and leaves the file alone when it is something else or damaged.
++int p3d_still_pose(uint8_t *file, size_t size, float seconds);
 +
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_title.c b/pkg/runtime/games/p3d/p3d_title.c
