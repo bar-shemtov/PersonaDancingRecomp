@@ -142,6 +142,10 @@ Headings are Barlow Condensed Black and text is Barlow Semi Condensed SemiBold (
 on touch screens a unit is never smaller than 0.85 points, so rows stay at least 44 points high). The
 canvas keeps clear of the side insets the host reports.
 
+A screen that is higher than wide, up to 1100 units (a phone held upright, an unfolded one), has its own arrangement: the pages
+are a line of tabs below the header, the list takes the full width and a value goes below its label when both do not fit.
+The Games page shows the three games as bands, one below the other. `PS4_MENU_FAKE_DEVICE` shows it on a Mac.
+
 - Backdrop over the whole drawable: `NIGHT` to `DEEP` from top to bottom, a few still four-point sparkles
   and a scatter of confetti triangles (cyan, pink, yellow, lime) along the leading edge.
 - Header: SETTINGS in heavy white capitals with an `INK` shadow. At the other end the marks of the three games:

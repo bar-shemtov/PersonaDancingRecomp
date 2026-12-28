@@ -408,7 +408,7 @@ For development. Settings that users can also change are in
 | `PS4GPU_VK_VALIDATION`, `PS4GPU_LOG_LEVEL` | Vulkan validation; log level of the GPU library |
 | **Captures** | |
 | `PS4_SCANOUT_DUMP_DIR`, `PS4_SCANOUT_DUMP_EVERY` | Pictures of the game's output |
-| `PS4GPU_PRESENT_DUMP_DIR`, `PS4GPU_PRESENT_DUMP_EVERY`, `PS4GPU_RAW_DUMP_DIR` | Pictures from the GPU library |
+| `PS4GPU_PRESENT_DUMP_DIR`, `PS4GPU_PRESENT_DUMP_EVERY`, `PS4GPU_PRESENT_DUMP_MENU`, `PS4GPU_RAW_DUMP_DIR` | Pictures from the GPU library |
 | `PS4_AUDIO_CAPTURE_DIR` | Sound |
 | **iOS** | |
 | `PS4_IOS_LOG_FILE=0` | Log to the console, not to a file |

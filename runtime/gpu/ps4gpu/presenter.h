@@ -84,7 +84,8 @@ private:
     void CreatePresentTiming();
     void BeginPresentTiming(vk::CommandBuffer cmdbuf, u32 slot);
     void EndPresentTiming(vk::CommandBuffer cmdbuf, u32 slot);
-    void DumpPresented(vk::CommandBuffer cmdbuf, vk::Image target, vk::Extent2D extent, u32 index);
+    void DumpPresented(vk::CommandBuffer cmdbuf, vk::Image target, vk::Extent2D extent, u32 index,
+                       vk::ImageLayout layout = vk::ImageLayout::eTransferDstOptimal);
     void WritePresentedDump();
 
     Vulkan::Instance& instance;

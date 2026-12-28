@@ -40,7 +40,7 @@ The complete list of third-party components, revisions and licenses is `THIRD_PA
 | `ps4gpu/ps4gpu.cpp` | init, submit, submit-and-flip, compute queues, VideoOut, fault hook |
 | `ps4gpu/presenter.*` | VideoOut frames to a CAMetalLayer swapchain (VK_EXT_metal_surface; the layer comes from the AppKit or UIKit host) or headless |
 | host pause | `ps4gpu_pause` / `ps4gpu_resume` in `ps4gpu.cpp`: the command processor finishes its work and parks inside a command, then the present thread parks between two frames; no Vulkan work runs until the resume (iOS allows none in the background). The resume passes the paused time, so the present ticks continue on the runtime's game clock |
-| `ps4gpu/display_passes.*`, `ps4gpu/shaders/` | optional graphics passes of decision 0007: FXAA, FSR 1 (shadPS4's `FsrPass`) or an area downscale into the letterbox rectangle; unused at the default options (the presenter keeps its blit). Development: `PS4GPU_PRESENT_TIMING=1` (GPU time of the scaling step), `PS4GPU_PRESENT_DUMP_DIR` / `PS4GPU_PRESENT_DUMP_EVERY` (drawable dumps, plus the default blit of the same frame as `...-blit.bgra`) |
+| `ps4gpu/display_passes.*`, `ps4gpu/shaders/` | optional graphics passes of decision 0007: FXAA, FSR 1 (shadPS4's `FsrPass`) or an area downscale into the letterbox rectangle; unused at the default options (the presenter keeps its blit). Development: `PS4GPU_PRESENT_TIMING=1` (GPU time of the scaling step), `PS4GPU_PRESENT_DUMP_DIR` / `PS4GPU_PRESENT_DUMP_EVERY` (drawable dumps, plus the default blit of the same frame as `...-blit.bgra`; with `PS4GPU_PRESENT_DUMP_MENU=1` the settings menu is on them, which also works while the Mac's screen is locked) |
 | `ps4gpu/perf_overlay.h` | performance panel (`ps4gpu_set_perf_overlay`): present rate, frame time mean/max (CPU-drawn, copied into the swapchain image) |
 | `ps4gpu/menu.*`, `menu_font.cpp` | in-game settings menu (Dear ImGui over the blit, dynamic rendering, only while open) |
 | `ps4gpu/guest_memory.*` | bounds-checked guest window, backing view, fatal context |
@@ -408,7 +408,7 @@ label 12 x 830.5..889.5] ...`: button, id, label id and layout x extent, the coo
 the current screen, which is how a new menu's input code is found. Test: `python3 tests/runtime/game_mouse_test.py`
 (mapping, script, hooks on synthetic guest memory).
 
-`PS4_MENU_FAKE_DEVICE=phone|tablet` (development only) makes the settings menu on macOS or Linux use the iOS phone or tablet touch layout (a 390 or 820 point tall screen filling the drawable) with touch prompts; unset, the menu is unchanged.
+`PS4_MENU_FAKE_DEVICE=phone|tablet|portrait` (development only) makes the settings menu on macOS or Linux use the iOS phone or tablet touch layout (a 390 or 820 point tall screen filling the drawable) with touch prompts. `portrait` is a phone held upright (467 x 680 points) in the left part of the window, and `787x1092` a screen of that many points. Unset, the menu is unchanged.
 
 `PS4_MENU_SCRIPT` (development only) replays menu input through the host entry points (`ps4gpu_menu_mouse`, `_wheel`,
 `_key`, `_escape`), for probes on a window system that takes no synthetic input. Steps are separated by `;`, times
