@@ -3381,7 +3381,7 @@ void BuildUi(vk::Extent2D extent) {
         prompts = DialogPrompts("Select", "Cancel");
     } else if (g_ui.editing >= 0) {
         prompts = {{PConfirm, "Save"}, {PBack, "Cancel"}};
-        help = "Type the folder. Leave it empty for the default.";
+        help = (g_ui.editing == 2 ? "Type the address. Leave it empty to turn cross-save off." : g_ui.editing == 3 ? "Type the 16 letters and digits." : "Type the folder. Leave it empty for the default.");
     } else {
         if (fr) {
             binding = fr->kind == RowKind::Binding;
