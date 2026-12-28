@@ -56,6 +56,13 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - The combined add-ons have a fixture and no recorded check in the game.
 - More on this in [Towards one game](combined-games.md#towards-one-game).
 
+## Cross-save
+
+- Not tested: a phone or tablet with a server (the dialog for the address and the code, the question for the local network), a Cloudflare
+  Tunnel, and the game on Linux. The Linux client passes `cross_save_test.py`.
+- The server keeps 10 versions, but the game can only load the newest one. An older one needs `?version=<n>` by hand.
+- A code cannot be changed: make a new one, link the devices again and delete the old code's folder on the server.
+
 ## Performance and stability
 
 - **GPU resets on the iPhone Duo.** Five timeouts on iOS 27.3 have no known cause ([the record](../decisions/0009-iphone-gpu-lockup.md)).
