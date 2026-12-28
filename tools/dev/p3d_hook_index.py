@@ -72,7 +72,7 @@ GROUPS = (
      lambda f, r: r.startswith("Persona 5's main menu:")),
     ("Persona 4's songs",
      "Persona 3's engine plays Persona 4: Dancing All Night's files as a third title "
-     "(pkg/runtime/games/p3d/p3d_persona4.c).",
+     "(pkg/runtime/games/p3d/p3d_persona4*.c).",
      lambda f, r: r.startswith("Persona 4:")),
     ("Main menu QUIT item",
      "A seventh main menu row drawn from crops of the game's own pictures and letters.",

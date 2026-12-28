@@ -21,7 +21,8 @@ story song; they are not listed.
 
 ## How it is put together
 
-All of it is in `pkg/runtime/games/p3d/p3d_persona4.c` of the [translator overlay](translator-overlay.md). The hooks are listed
+It is in `pkg/runtime/games/p3d/p3d_persona4*.c` of the [translator overlay](translator-overlay.md); the top of `p3d_persona4.c` says
+what is in which file, and `p3d_persona4_parts.h` has what they share. The hooks are listed
 under "Persona 4's songs" in the [hook index](p3d-hook-index.md); those in P4D's own functions are in
 `runtime/boot/p4d-cusa12112-hooks.json`.
 
