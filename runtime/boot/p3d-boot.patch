@@ -19230,10 +19230,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..668705e
+index 0000000..daec46d
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,3054 @@
+@@ -0,0 +1,3064 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -21120,10 +21120,10 @@ index 0000000..668705e
 +enum { DISPLAY_SETTINGS = 0x210, DISPLAY_NOTES = 0x2d4 }; // in the task's data
 +
 +// P3D's modifiers up to 0x1000 mean the same in Persona 4 and those from invisible to slow are one bit higher; wave has
-+// its own bit. From 0x4000000 on they are the same again. The others are new in P3D: apply_modifiers does those that
-+// change the gauge or end the song, the p4d_hook_ functions do smallboost, scratches, waver and speedchange.
-+enum { GOODCOMBO = 0x40, AUTOSCRATCH = 0x100, AUTOGAUGE = 0x200, SMALLBOOST = 0x400, SPEEDCHANGE = 0x800, SCRATCHMISS = 0x2000,
-+       NOIMMUNITY = 0x4000, WAVE = 0x400000, WAVER = 0x800000, COMBOFAIL = 0x10000000, MAXGAUGE = 0x20000000 };
++// its own bit. From 0x4000000 on they are the same again. The others are new in P3D: apply_modifiers does combofail,
++// autogauge and the start of maxgauge, the p4d_hook_ functions the rest.
++enum { LOWPENALTY = 8, GOODCOMBO = 0x40, AUTOSCRATCH = 0x100, AUTOGAUGE = 0x200, SMALLBOOST = 0x400, SPEEDCHANGE = 0x800,
++       SCRATCHMISS = 0x2000, NOIMMUNITY = 0x4000, WAVE = 0x400000, WAVER = 0x800000, COMBOFAIL = 0x10000000, MAXGAUGE = 0x20000000 };
 +static uint32_t persona4_modifiers(uint32_t bits) {
 +    return (bits & 0x187f) | (bits & 0x3f8000) << 1 | (bits & WAVE ? 0x1000000 : 0) | (bits & 0xcc000000);
 +}
@@ -21135,30 +21135,24 @@ index 0000000..668705e
 +
 +// The modifiers Persona 4 has not, by what a frame's judgements changed: as in P3D at 0x18fcc2-0x1900df.
 +static void apply_modifiers(GuestContext *ctx, uint64_t data) {
-+    enum { STATE = 4, FAILED = 0x20, IN_FEVER = 0x80, DIFFICULTY = 0x224, SCORES = 0x2a4, GAUGE = 0x2a8, COMBO = 0x2b0,
-+           GOODS = DISPLAY_NOTES + 4, MISSES = DISPLAY_NOTES + 6, CALLBACK = 0x3a8, LOSS = 0x130b20, ENDED = 2 };
-+    enum { FEVER_LOSSES = 0x447d60, TIME = 0x1d8 }; // P3D's: a float for each difficulty
++    enum { STATE = 4, FAILED = 0x20, IN_FEVER = 0x80, SCORES = 0x2a4, GAUGE = 0x2a8, COMBO = 0x2b0,
++           GOODS = DISPLAY_NOTES + 4, MISSES = DISPLAY_NOTES + 6, CALLBACK = 0x3a8, ENDED = 2, TIME = 0x1d8 };
 +    uint32_t wanted;
 +    memcpy(&wanted, g_settings, 4);
-+    const uint32_t level = MEM_U32(data + DIFFICULTY) & 3, flags = MEM_U32(data + STATE);
++    const uint32_t flags = MEM_U32(data + STATE);
 +    const uint16_t good = MEM_U16(data + GOODS), miss = MEM_U16(data + MISSES);
-+    if (!(wanted & (NOIMMUNITY | COMBOFAIL | MAXGAUGE | AUTOGAUGE)) || flags & FAILED) return;
++    if (!(wanted & (COMBOFAIL | MAXGAUGE | AUTOGAUGE)) || flags & FAILED) return;
 +    const float time = guest_float(ctx, data + TIME), passed = time - g_judged.time;
 +    float gauge = guest_float(ctx, data + GAUGE);
 +    if (!g_judged.known) {
 +        if (wanted & MAXGAUGE) gauge = 1;
 +    } else {
-+        const uint32_t missed = (uint16_t)(miss - g_judged.miss);
-+        if (wanted & NOIMMUNITY && flags & IN_FEVER && missed) {
-+            call(ctx, recomp_persona4_base + LOSS, level, 0, 0, 0);
-+            gauge -= (float)missed * ctx->xmm[0].f32[0] * (1 - guest_float(ctx, AT(FEVER_LOSSES) + 4 * level));
-+        }
 +        if (gauge > g_judged.gauge && wanted & MAXGAUGE) gauge = g_judged.gauge;
 +        if ((wanted & (AUTOGAUGE | MAXGAUGE)) == AUTOGAUGE && passed > 0 && passed < 1) gauge += passed / 36; // 0x18fae8
 +    }
 +    const int broken = g_judged.known && (miss != g_judged.miss || (good != g_judged.good && !(wanted & GOODCOMBO) &&
 +                                                                    !(flags & IN_FEVER) && !MEM_U32(data + COMBO)));
-+    gauge = gauge < 0 ? 0 : gauge > 1 ? 1 : gauge;
++    gauge = gauge < -1 ? -1 : gauge > 1 ? 1 : gauge;
 +    memcpy(ctx->mem_base + data + GAUGE, &gauge, 4);
 +    g_judged.gauge = gauge, g_judged.good = good, g_judged.miss = miss, g_judged.time = time, g_judged.known = 1;
 +    if (!(wanted & COMBOFAIL) || !broken) return;
@@ -21180,18 +21174,34 @@ index 0000000..668705e
 +    MEM_U32(ctx->r14) = (MEM_U32(ctx->r14) & ~(uint32_t)SCRATCHES_MISS) | (wants(SCRATCHMISS) ? SCRATCHES_MISS : 0);
 +}
 +
-+// Before 0x1211f1: a note was judged, r12d = how (1 the best), rbx = the display's data, xmm1 = what the gauge gets. With
-+// smallboost it is less, as in P3D at 0x18fcee. P3D's numbers count on its 3% for every 20 notes in a row (0x18fbd7), which
-+// Persona 4 gives on EASY and NORMAL only: without it a full combo would not clear a song on HARD and ALL NIGHT.
++// Before 0x1211f1: a note was judged, r12d = how (1 the best, 4 missed), rbx = the display's data, xmm1 = what the gauge
++// gets, [rbp-0x60] = the song's notes. The gauge goes from -1, where the song ends, to 1. As in P3D at 0x18fc90-0x18fd7a:
++// noimmunity takes FEVER's smaller loss away, with maxgauge a GOOD costs a little and nothing is gained, and smallboost
++// makes the gains smaller. P3D's numbers count on its 3% for every 20 notes in a row (0x18fbd7), which Persona 4 gives on
++// EASY and NORMAL only, and on more notes than most of its songs have. So each PERFECT and GREAT gets at least its part of
++// what clears the song: a full combo clears every song.
 +void p4d_hook_gauge_gain(GuestContext *ctx) {
-+    enum { STATE = 4, IN_FEVER = 0x80, DIFFICULTY = 0x224, COMBO = 0x2b0, IN_A_ROW = 20 };
-+    enum { ROW_BOOSTS = 0x447d30, SMALL_BOOSTS = 0x447d40, OWN_ROW_BOOSTS = 0x3d27e0 }; // a float for each difficulty
++    enum { STATE = 4, IN_FEVER = 0x80, DIFFICULTY = 0x224, COMBO = 0x2b0, IN_A_ROW = 20, NOTES = 0x60 };
++    enum { PERFECT = 1, GREAT, GOOD, MISS };
++    enum { ROW_BOOSTS = 0x447d30, SMALL_BOOSTS = 0x447d40, OWN_ROW_BOOSTS = 0x3d27e0, OWN_CLEARED = 0x3d35b4,
++           OWN_LOSSES = 0x3d35d4 }; // a float for each difficulty
 +    const uint32_t how = (uint32_t)ctx->r12, level = MEM_U32(ctx->rbx + DIFFICULTY) & 3;
++    const int fever = (MEM_U32(ctx->rbx + STATE) & IN_FEVER) != 0;
++    const float notes = guest_float(ctx, ctx->rbp - NOTES);
 +    float gain = ctx->xmm[1].f32[0];
-+    if (!wants(SMALLBOOST) || gain <= 0) return;
-+    if ((how == 2 || (how == 1 && !(MEM_U32(ctx->rbx + STATE) & IN_FEVER))) && (MEM_U32(ctx->rbx + COMBO) + 1) % IN_A_ROW == 0)
-+        gain += guest_float(ctx, AT(ROW_BOOSTS) + 4 * level) - guest_float(ctx, recomp_persona4_base + OWN_ROW_BOOSTS + 4 * level);
-+    ctx->xmm[1].f32[0] = gain * guest_float(ctx, AT(SMALL_BOOSTS) + 4 * level);
++    if (how == MISS) {
++        if (wants(NOIMMUNITY) && fever)
++            gain = -guest_float(ctx, recomp_persona4_base + OWN_LOSSES + 4 * level) * (wants(LOWPENALTY) ? 0.5f : 1);
++    } else if (wants(MAXGAUGE)) {
++        gain = how == GOOD && notes > 0 ? -0.5f / notes : 0;
++    } else if (wants(SMALLBOOST) && gain > 0) {
++        if ((how == GREAT || (how == PERFECT && !fever)) && (MEM_U32(ctx->rbx + COMBO) + 1) % IN_A_ROW == 0)
++            gain += guest_float(ctx, AT(ROW_BOOSTS) + 4 * level) - guest_float(ctx, recomp_persona4_base + OWN_ROW_BOOSTS + 4 * level);
++        gain *= guest_float(ctx, AT(SMALL_BOOSTS) + 4 * level);
++        const float least = notes > 0 ? 1.02f * guest_float(ctx, recomp_persona4_base + OWN_CLEARED + 4 * level) / notes : 0;
++        if (how <= GREAT && gain < least) gain = least;
++    }
++    ctx->xmm[1].f32[0] = gain;
 +}
 +
 +// Before 0x121af7: FEVER starts, with the partner if the gauge has reached xmm0, what clears the song. P3D asks for no
