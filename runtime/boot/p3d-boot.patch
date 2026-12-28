@@ -14722,10 +14722,10 @@ index 0000000..9eba0ad
 +#endif
 diff --git a/pkg/runtime/core/ps4_web_apple.m b/pkg/runtime/core/ps4_web_apple.m
 new file mode 100644
-index 0000000..f85e106
+index 0000000..b3ea4fe
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_web_apple.m
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,71 @@
 +// ps4_web on macOS and iOS (ps4_web.h).
 +#import <Foundation/Foundation.h>
 +
@@ -14776,7 +14776,10 @@ index 0000000..f85e106
 +        const size_t most = r->most;
 +        [[session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
 +            if (error || ![response isKindOfClass:NSHTTPURLResponse.class]) {
-+                snprintf(reply->error, sizeof reply->error, "%s", error ? error.localizedDescription.UTF8String : "no answer");
++                // iOS says "offline" when the player has not allowed the local network. Only the path in the details tells.
++                const BOOL refused = [error.userInfo.description rangeOfString:@"Local network prohibited" options:NSCaseInsensitiveSearch].length > 0;
++                snprintf(reply->error, sizeof reply->error, "%s", refused ? "allow this app in Settings, Privacy & Security, Local Network."
++                                                                  : error ? error.localizedDescription.UTF8String : "no answer");
 +            } else if (data.length > most) {
 +                snprintf(reply->error, sizeof reply->error, "the answer is too long");
 +            } else {
