@@ -71,6 +71,15 @@ jobs:
           go vet ./...
           go test ./...
 
+      - name: Cross-save server (vet and test)
+        working-directory: server/cross-save
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          go vet ./...
+          go test ./...
+
       - name: Foundation documents and links
         run: python3 tools/check_foundation.py
 
