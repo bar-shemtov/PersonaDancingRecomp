@@ -53,15 +53,22 @@ Differences between the two programs that have caused faults:
   number 78000 and the second number in all three games). The stage tables hold the second one too; it is replaced when they are read.
 - **Voices.** P4D's are in three files that go on from 22000 and 24000, by who speaks. P3D's results only know the first.
 - **Settings of a song.** Modifiers from `0x8000` on are one bit higher in P4D (`persona4_modifiers`). Nine of P3D's do not exist
-  there. `apply_modifiers` does those about the gauge and the end of the song from what a frame's judgements changed:
-  `noimmunity`, `autogauge`, `maxgauge` and `combofail`. Hooks in P4D's copied functions do `smallboost`, `autoscratch`,
-  `scratchmiss`, `speedchange` and `waver`; they are in `runtime/boot/p4d-cusa12112-hooks.json` and named in `graft-p4d-into-p3d.json`, or the
-  copy leaves them out without a word.
-- **The gauge.** The tables are the same but for two rules. P3D adds 3% for every 20 notes in a row on HARD and ALL NIGHT too, P4D
-  only on EASY and NORMAL. And P4D's FEVER brings the partner only when the gauge would clear the song (`0x121af7`), P3D's always
-  (`0x18dc5f`). With P3D's `smallboost`, 30% of each gain, song 16 on ALL NIGHT ended at 72% of the gauge with only the best
-  judgements, 80% clears: no partner, no persona, NOT CLEARED. With that modifier P4D's songs now have P3D's two rules
-  (`p4d_hook_gauge_gain`, `p4d_hook_fever_partner`) and the same song ends at 87%.
+  there. `apply_modifiers` does `combofail`, `autogauge` and the full gauge at the start of `maxgauge` after each frame. Hooks in
+  P4D's copied functions do `smallboost`, `noimmunity`, the rest of `maxgauge`, `autoscratch`, `scratchmiss`, `speedchange` and
+  `waver`; they are in `runtime/boot/p4d-cusa12112-hooks.json` and named in `graft-p4d-into-p3d.json`, or the copy leaves them out
+  without a word.
+- **The gauge** goes from -1, where a song ends, over 0, where it starts, to 1; 0.5 clears EASY and NORMAL, 0.8 HARD and ALL
+  NIGHT. A note's part is a number for the judgement (PERFECT 2, GREAT 1, GOOD 0.1) divided by the song's notes, so a full combo of
+  GREATs reaches 1 in any song. The tables of the two games are the same but for two rules. P3D adds 3% for every 20 notes in a
+  row on HARD and ALL NIGHT too, P4D only on EASY and NORMAL. And P4D's FEVER brings the partner only when the gauge would clear
+  the song (`0x121af7`), P3D's always (`0x18dc5f`).
+- **`smallboost`** leaves 30% of each gain. A song of few notes cannot be cleared then: 254 PERFECT and 64 GREAT of 318 on ALL
+  NIGHT make about 0.70 even with P3D's 3% (NOT CLEARED with a full combo, seen on a phone 2026-12-28). So with it
+  `p4d_hook_gauge_gain` gives each PERFECT and GREAT at least 1.02 times its part of what clears the song. This is more than P3D
+  gives. A miss still costs 20% on ALL NIGHT.
+- **The camera of a summoning.** The cameras of a song have four places: the song's, a partner's, a second partner's, which P4D does
+  not have, and one that only song 230 needs. The summoning's is in the last. In the third, a second partner's took its place: the
+  summoning was seen from anywhere and lasted as long as that partner's dance. `P4_PARTNER=3,6` starts a song with two partners.
 - **Partners at FEVER.** The game notes that a partner was seen in a song and stops (`datGame.c:318`) if the song is not one of its
   own. `p3d_song_record` gives those callers no record.
 - **Costume of others on the stage.** They get costume 23. In song 25 Teddie is a person, dancer 32, who has no models for costume 0:
