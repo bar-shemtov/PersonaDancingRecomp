@@ -34,6 +34,7 @@ the game with a diagnostic.
 | Apps | `apps/macos-launcher/`, `apps/ios/` | the game-free Mac app and the iOS bundle metadata; decisions [0005](../decisions/0005-ios-port.md), [0010](../decisions/0010-distribution-without-game-code.md) |
 | Packaging | `tools/package_macos_app.py` | [release process](release-process.md) |
 | Development-only oracles | `tools/oracle/` | independent execution oracles; never part of a shipped target |
+| Cross-save | `server/cross-save/` | [cross-save](cross-save.md) |
 | Tests | `tests/runtime/`, `tests/tools/` | [testing](testing.md) |
 
 ## Other design records

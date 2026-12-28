@@ -8,6 +8,7 @@ Skip intro skips the logos and opening movie on the next launch.
 | --- | --- |
 | Display | Resolution, scaling, frame rate and display options for this device |
 | System and saves | Menus (Persona 3 or Persona 5), PS4 Pro mode, Skip intro and save settings |
+| Cross-save | [Your own server](#cross-save) and the code that links your devices |
 | Progress | Unlock songs, ALL NIGHT, partners, outfits and SOCIAL events in the current save |
 | DLC | Add-on folder and list of detected add-ons |
 | Custom controls | Active controller, button and keyboard bindings |
@@ -51,6 +52,26 @@ you care about its progress.
 
 The switches change at once. Press one of the other rows twice to run it. The page opens once the main menu has been shown. The game writes the changes at its next save, for example
 when you go from the song list back to the main menu.
+
+## Cross-save
+
+**SYSTEM → CROSS-SAVE** in the main menu carries your save between your devices: Mac, iPhone, iPad and Linux. The original used
+PlayStation Network. Here it uses a small server that you run yourself, for example on a home server;
+[how to set it up](../../server/cross-save/README.md). Without one nothing is sent anywhere.
+
+Link your devices once:
+
+1. On the first device choose **CROSS-SAVE**. The settings open. Enter your **server**, then choose **Create a link code**.
+2. On each other device enter the same server and, under **Enter a link code**, the code that the first one shows.
+
+After that **Save** sends this device's save to the server and **Load** gets the one that is there. Both show the two saves with date and time played
+and ask before one replaces the other. It never happens by itself, so save on one device before you go on with the other.
+
+- The progress in the songs of all games is in it, Persona 4's too. DLC, settings and controls are not. P3D and P5D have separate saves.
+- **Load copies your current save first**, to `cross-save-backups` in the game's folder of saves. The last five copies are kept.
+  To go back, close the game and put the copy's `SYSTEM` folder in place of the one in `user_…/savedata`.
+- The code is the key to your saves. Whoever has it can read and replace them, and without any linked device or the code they cannot be read again. Write it down.
+- "Failed to access save data" means that the server did not answer or refused. The Cross-save page tells why.
 
 ## Settings file
 
