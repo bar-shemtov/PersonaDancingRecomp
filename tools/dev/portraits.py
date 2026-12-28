@@ -4,9 +4,11 @@
     python3 tools/dev/portraits.py --renders local/portrait/renders --preview local/portrait/preview \\
         --output local/ps4recomp-full/pkg/runtime/games/p3d/p3d_portrait_data.c
 
-The renders are pictures of the game's window (2304 x 1328, <dancer>.png): COLLECTION > CHARACTER in Persona 3's
-menus, View Mode, at a moment of the dance that suits the dancer. Each gets the black and white look of the game's
-own portraits and a drawn pattern (tools/dev/portrait_ink.c). Needs clang and ffmpeg.
+The renders are pictures of the game's window (1792 x 1008, <dancer>.png): COLLECTION > CHARACTER in Persona 3's
+menus, View Mode, zoomed in (L1) until head and arms fill the height, at a moment of the dance that suits the
+dancer. Drawn from smaller figures the lines get coarse and the eyes are lost. The button legend at the bottom is
+cut off. Each gets the black and white look of the game's own portraits and a drawn pattern
+(tools/dev/portrait_ink.c). Needs clang and ffmpeg.
 """
 
 from __future__ import annotations
@@ -20,18 +22,19 @@ import tempfile
 
 INK = Path(__file__).with_name("portrait_ink.c")
 POINTS = 1024
-# dancer: left, top and size of the part to use, then settings of the ink; hr, hg, hb = the hair's (or a shirt's)
-# color that is drawn by its own brightness, hl = how much brighter than around it white is.
+LEGEND = 70  # points at the bottom of a render with the buttons; the menu does not show that part of a portrait
+# dancer: left, top and size of the part to use, then settings of the ink (portrait_ink.c says what they are).
+# The menu's frame cuts off about a tenth at the top.
 PORTRAITS = {
-    101: "980 40 430 hr=45 hg=60 hb=100 passes=1",
-    102: "960 85 440 hr=150 hg=80 hb=45 hl=6",
-    103: "930 40 530 hr=48 hg=61 hb=105 hl=-9",
-    104: "950 75 440 hr=165 hg=175 hb=185 hl=-5",
-    105: "935 130 430 hr=130 hg=30 hb=40 hl=4",
-    106: "920 190 450 hr=80 hg=120 hb=130 hl=-4",
-    107: "905 135 440",
-    108: "945 395 365 fd=5",
-    111: "865 60 520 bm=236 T=140 fd=4 dk=22",
+    101: "400 103 960 hr=45 hg=60 hb=100 skin=9",
+    102: "335 37 1040 hr=150 hg=80 hb=45 line=12 r=.5 g=.45 b=.05",
+    103: "470 134 940 skin=9 T=70",
+    104: "280 46 1080 skin=8 T=90",
+    105: "400 56 1040 hr=130 hg=30 hb=40 skin=11",
+    106: "440 201 860 hr=80 hg=120 hb=130 line=12",
+    107: "400 72 980 r=.65 g=.3 b=.05 T=140 skin=6",
+    108: "370 130 1000 skin=10 T=100",
+    111: "230 171 960 bm=250 T=120 skin=9 line=7 hole=30000",
 }
 
 
@@ -66,7 +69,8 @@ def draw(dancer: int, renders: Path, ink: Path, work: Path) -> bytes:
     size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", source],
                           check=True, capture_output=True, text=True).stdout.strip().split(",")
     raw, out = work / f"{dancer}.rgb", work / f"{dancer}.points"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, "-f", "rawvideo", "-pix_fmt", "rgb24", raw], check=True)
+    size[1] = str(int(size[1]) - LEGEND)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, "-vf", f"crop={size[0]}:{size[1]}:0:0", "-f", "rawvideo", "-pix_fmt", "rgb24", raw], check=True)
     subprocess.run([ink, raw, *size, out, str(dancer), *PORTRAITS[dancer].split()], check=True)
     return out.read_bytes()
 

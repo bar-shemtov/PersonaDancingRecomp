@@ -38,6 +38,29 @@ class GameProfilesTest(unittest.TestCase):
         self.assertEqual(len(p5d), len({h["address"] for h in p5d}))
         self.assertLessEqual({h["function"] for h in p5d}, {h["function"] for h in hooks("p3d")})
 
+    def test_every_hook_in_persona4_is_copied(self):
+        # A hook that a graft does not name is left out without a word: its modifier would do nothing in a song.
+        wanted = {hook["function"] for hook in json.loads(game_profiles.PERSONA4.hooks.read_text())["hooks"]}
+        for target in game_profiles.PROFILES:
+            path = game_profiles.graft(game_profiles.PERSONA4, target)
+            with self.subTest(graft=path.name):
+                self.assertEqual(wanted, set(json.loads(path.read_text())["hooks"]))
+
+    def test_persona4s_addresses_are_known_in_persona5(self):
+        # One that is missing stops Persona 5 when a song of Persona 4 gets there.
+        patch = (Path(__file__).resolve().parents[2] / "runtime/boot/p3d-boot.patch").read_text()
+
+        def added(name):
+            body = patch.split(f"+++ b/pkg/runtime/games/p3d/{name}\n", 1)[1].split("\n--- ", 1)[0]
+            return "\n".join(line[1:] for line in body.splitlines() if line.startswith("+"))
+
+        code = added("p3d_persona4.c")
+        known = set(re.findall(r"\{(0x[0-9a-f]+), 0x[0-9a-f]+\}", added("p3d_persona4_places.h")))
+        constants = dict(re.findall(r"\b([A-Z][A-Z0-9_]+)(?: =)? (0x[0-9a-f]+)", code))
+        used = {constants.get(at, at) for at in re.findall(r"\bAT\(([A-Z][A-Z0-9_]+|0x[0-9a-f]+)\)", code)}
+        self.assertGreater(len(used), 40)
+        self.assertEqual(set(), used - known)
+
     def test_unknown_titles_are_refused(self):
         for title in ("CUSA00001", "", None):
             with self.subTest(title=title), self.assertRaisesRegex(ValueError, "not supported"):

@@ -39,6 +39,7 @@ SHOTS = {
     "display-pad": (PAD, "p3d", 0, "345", "display", ""),
     "cross-save-linked-p3": (MAC, "p3d", 0, "345L", "cross-save", "down down"),
     "cross-save-linked-p5": (MAC, "p3d", 2, "345L", "cross-save", "down down"),
+    "cross-save-code": (MAC, "p3d", 0, "345L", "cross-save", "down enter"),
     "cross-save-typing": (MAC, "p3d", 0, "345", "cross-save", "down down enter text:abcd-efgh"),
     "cross-save-phone": (PHONE, "p3d", 0, "345", "cross-save", ""),
     "cross-save-phone-p5": (PHONE, "p3d", 2, "345L", "cross-save", ""),

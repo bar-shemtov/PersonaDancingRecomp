@@ -22,6 +22,13 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - `PS4_MOUSE_DEBUG=1` logs each list with its caller, `touch <x> <y>` ([dev control](testing.md)) taps. Extend
   `tests/runtime/game_mouse_test.py` with each new place.
 
+## Pictures and poses
+
+- The portraits of Persona 3's cast in Persona 5's main menu still look bad to the owner (2026-12-28). They are shipped for now.
+  `tools/dev/portraits.py` and `portrait_ink.c` draw them from pictures of the models; start with a better pose for each.
+- Before a song of Persona 4 the stage is empty. Plan: take the poses Persona 3 and 5 have there, carry them over to the
+  skeletons of Persona 4 and adjust each by eye in the game.
+
 ## Persona 4's songs
 
 - **Not tested:** two dancers with accessories at once; RANDOM and its ban for accessories; the preview of accessories on Kanji,
@@ -35,8 +42,8 @@ All lists were measured there and tapped once with P3D as the base game. What is
   the mouth can stay shut in the menus.
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
 - The hit sounds that P4D takes from its common sounds were not compared with the original by ear.
-- Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code; their strength was not
-  compared with a song of Persona 3 by numbers. In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
+- Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code. Only the strength of
+  `smallboost` was compared with P3D by numbers ([the gauge](persona4.md#how-it-is-put-together)). In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
 - Every song was started once and song 25 was played almost to its end. Most of the others were not played to their end.
 - With P5D as the base every song but 30 was started once, and 13 and 16 were played to their results. COLLECTION, the change of
   the voices, FEVER with a partner, Persona 3's look, an outfit after a restart, the preview of glasses, contact lenses and wigs, a
@@ -58,7 +65,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 
 ## Cross-save
 
-- Not tested: a phone or tablet with a server (the dialog for the address and the code, the question for the local network), a Cloudflare
+- A phone saved to a server at home and another phone loaded that save. Not tested: the other direction between them, typing on the second one, a Cloudflare
   Tunnel, and the game on Linux. The Linux client passes `cross_save_test.py`.
 - The server keeps 10 versions, but the game can only load the newest one. An older one needs `?version=<n>` by hand.
 - A code cannot be changed: make a new one, link the devices again and delete the old code's folder on the server.

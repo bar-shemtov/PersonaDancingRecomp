@@ -37,7 +37,8 @@ under "Persona 4's songs" in the [hook index](p3d-hook-index.md); those in P4D's
 | Ending | The persona at the end of a song, with its music |
 | Menus | Songs, titles, outfits, partners, results and replays in P3D's menus. `menu_place` says where a dancer stands beside them |
 | Pictures of movies | P4D's are a small television off the middle. `p3d_movie_badge.c` makes round ones like P3D's when the file is read, or a framed square in Persona 5's menus, which show no transparency. The background before the song is P4D's Midnight Stage, moved from the middle of its file to the corner |
-| Before a song | The "Let's dance" screen shows P4D's picture of the song's stage (`kGrounds`, from `bg/`); `p3d_hook_ground_number` gives the game the song as its number. `p3d_hook_ground_size` keeps the game from drawing it twice as large, as it does its own small ones. P4D has no poses for the dancers there: `p3d_still_pose.c` holds one moment of a motion on their disc still while the file is read. `kStill` lists three moments for each dancer, chosen by eye. `line_place` lifts Nanako above the song's name |
+| Before a song | The "Let's dance" screen shows P4D's picture of the song's stage (`kGrounds`, from `bg/`); `p3d_hook_ground_number` gives the game the song as its number. `p3d_hook_ground_size` keeps the game from drawing it twice as large, as it does its own small ones. P4D has no poses for the dancers there. Moments of its dances were tried in their place and looked bad, so `p3d_hook_line` leaves the stage empty |
+| Movies on the stage | In parts of songs 1 to 24 and 26 a movie covers the stage behind the dancer: `movie/dm016/dm016_01.usm`, asked for by kind 6 of the stage's events. P3D's program can still play them. `p3d_hook_scene_movie` gives it P4D's number for the name; a file that is not found is left out without a word |
 | Faces | P4D has no round faces for the settings of a song. `p3d_face_badge.c` draws them at the start from the portraits on the user's disc, in the ink and white of P3D's. The sheet replaces `mainmenu/commonP3.spr6` as it is read: the game never loads that file itself. A file it does load must not be used, as both requests would get the faces |
 | Accessories | Glasses, masks, headphones, contact lenses and wigs come after P3D's own items in its lists, with P4D's names, help texts and rules for what goes together. `p3d_accessory_places.c` turns P4D's files of where a dancer wears them into the lists P3D reads |
 | Save | `persona4.bin` next to the game's own save: records, crowns, outfits, accessories, favorites and replays. The game's save has no room for them. A favorite is found by the place in the cast, 4 bytes each: `p3d_cast_place` gives a place that is in a block of the port |
@@ -52,10 +53,15 @@ Differences between the two programs that have caused faults:
   number 78000 and the second number in all three games). The stage tables hold the second one too; it is replaced when they are read.
 - **Voices.** P4D's are in three files that go on from 22000 and 24000, by who speaks. P3D's results only know the first.
 - **Settings of a song.** Modifiers from `0x8000` on are one bit higher in P4D (`persona4_modifiers`). Nine of P3D's do not exist
-  there. `apply_modifiers` does those about the gauge and the end of the song from what a frame's judgements changed: `smallboost`,
-  `noimmunity`, `autogauge`, `maxgauge` and `combofail`. Hooks in P4D's copied functions do `autoscratch`, `scratchmiss`,
-  `speedchange` and `waver`; they are in `runtime/boot/p4d-cusa12112-hooks.json` and named in `graft-p4d-into-p3d.json`, or the
+  there. `apply_modifiers` does those about the gauge and the end of the song from what a frame's judgements changed:
+  `noimmunity`, `autogauge`, `maxgauge` and `combofail`. Hooks in P4D's copied functions do `smallboost`, `autoscratch`,
+  `scratchmiss`, `speedchange` and `waver`; they are in `runtime/boot/p4d-cusa12112-hooks.json` and named in `graft-p4d-into-p3d.json`, or the
   copy leaves them out without a word.
+- **The gauge.** The tables are the same but for two rules. P3D adds 3% for every 20 notes in a row on HARD and ALL NIGHT too, P4D
+  only on EASY and NORMAL. And P4D's FEVER brings the partner only when the gauge would clear the song (`0x121af7`), P3D's always
+  (`0x18dc5f`). With P3D's `smallboost`, 30% of each gain, song 16 on ALL NIGHT ended at 72% of the gauge with only the best
+  judgements, 80% clears: no partner, no persona, NOT CLEARED. With that modifier P4D's songs now have P3D's two rules
+  (`p4d_hook_gauge_gain`, `p4d_hook_fever_partner`) and the same song ends at 87%.
 - **Partners at FEVER.** The game notes that a partner was seen in a song and stops (`datGame.c:318`) if the song is not one of its
   own. `p3d_song_record` gives those callers no record.
 - **Costume of others on the stage.** They get costume 23. In song 25 Teddie is a person, dancer 32, who has no models for costume 0:

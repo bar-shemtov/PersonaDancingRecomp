@@ -1644,6 +1644,18 @@
       "reason": "Persona 4: the picture before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
+      "address": "0x1b0210",
+      "function": "p3d_hook_line",
+      "expect": "mov esi, dword ptr [rax+0x10]",
+      "reason": "Persona 4: nobody waits before its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x59a65",
+      "function": "p3d_hook_scene_movie",
+      "expect": "test r15d, r15d",
+      "reason": "Persona 4: the movies that cover the stage in parts of its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
       "address": "0x1c2fe5",
       "function": "p3d_hook_ground_size",
       "expect": "cmp bx, 0x0",

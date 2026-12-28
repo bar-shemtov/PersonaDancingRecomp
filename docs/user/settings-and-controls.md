@@ -1,6 +1,6 @@
 # Settings and controls
 
-Open **CONFIG → PORT** in the main menu. The quick settings are **FPS counter**,
+Open **CONFIG → PORT** in the main menu. The quick settings are **Persona 5 menus**, **FPS counter**,
 **Mouse and touch** and **Skip intro**. Choose **OK** in CONFIG to save them.
 Skip intro skips the logos and opening movie on the next launch.
 
@@ -23,7 +23,7 @@ Mobile groups save imports and DLC under **Saves & DLC**.
 ## Menus of either game
 
 **CONFIG → PORT → System and saves → Menus** chooses whose menus you see, in either game: this game's, Persona 3's
-or Persona 5's. It needs no restart: with the main menu open, it changes as soon as you close the settings.
+or Persona 5's. **Persona 5 menus** among the quick settings switches between the two. It needs no restart: with the main menu open, it changes as soon as you close the settings.
 Anywhere else it changes the next time the main menu opens, so a song is never interrupted. The main menu, song
 list, outfits, CONFIG, COLLECTION, TUTORIAL, and SOCIAL follow it, and so do the menus' music and clicks. The title screen stays that of the game you started.
 Songs and SOCIAL events look like their own game with either choice: a Persona 5 song has Persona 5's display, pause
@@ -62,7 +62,7 @@ PlayStation Network. Here it uses a small server that you run yourself, for exam
 Link your devices once:
 
 1. On the first device choose **CROSS-SAVE**. The settings open. Enter your **server**, then choose **Create a link code**.
-2. On each other device enter the same server and, under **Enter a link code**, the code that the first one shows.
+2. On each other device enter the same server and, under **Enter a link code**, the code of the first one. It is hidden there: choose **Link code** to see it, again to hide it.
 
 After that **Save** sends this device's save to the server and **Load** gets the one that is there. Both show the two saves with date and time played
 and ask before one replaces the other. It never happens by itself, so save on one device before you go on with the other.
