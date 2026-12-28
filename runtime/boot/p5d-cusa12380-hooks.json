@@ -1533,12 +1533,6 @@
       "reason": "Persona 4: the picture before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
-      "address": "0x1b2d00",
-      "function": "p3d_hook_line",
-      "expect": "mov esi, dword ptr [rax+0x10]",
-      "reason": "Persona 4: nobody waits before its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
-    },
-    {
       "address": "0x5cba5",
       "function": "p3d_hook_scene_movie",
       "expect": "test r15d, r15d",
@@ -1549,6 +1543,18 @@
       "function": "p3d_hook_ground_size",
       "expect": "cmp bx, 0x0",
       "reason": "Persona 4: the size of the picture before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1abf32",
+      "function": "p3d_hook_line_place",
+      "expect": "vmovss xmm0, dword ptr [r15]",
+      "reason": "Persona 4: where its dancers stand before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x1abfba",
+      "function": "p3d_hook_line_height",
+      "expect": "vmovss dword ptr [rbp-0x44], xmm0",
+      "reason": "Persona 4: how high its dancers stand before a song (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
       "address": "0x1b4d90",
