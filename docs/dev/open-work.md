@@ -22,6 +22,13 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - `PS4_MOUSE_DEBUG=1` logs each list with its caller, `touch <x> <y>` ([dev control](testing.md)) taps. Extend
   `tests/runtime/game_mouse_test.py` with each new place.
 
+## Pictures and poses
+
+- The portraits of Persona 3's cast in Persona 5's main menu still look bad to the owner (2026-12-28). They are shipped for now.
+  `tools/dev/portraits.py` and `portrait_ink.c` draw them from pictures of the models; start with a better pose for each.
+- Before a song of Persona 4 the stage is empty. Plan: take the poses Persona 3 and 5 have there, carry them over to the
+  skeletons of Persona 4 and adjust each by eye in the game.
+
 ## Persona 4's songs
 
 - **Not tested:** two dancers with accessories at once; RANDOM and its ban for accessories; the preview of accessories on Kanji,
