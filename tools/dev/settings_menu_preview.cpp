@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
     ps4gpu_menu_set_restart_handler([] {});
     ps4gpu_menu_set_progress(Progress, [](int) {});
     g_linked = std::strchr(argv[7], 'L') != nullptr; // beside the games: this device is linked
-    ps4gpu_menu_set_cross_save(CrossSave, [](int, const char*) {});
+    ps4gpu_menu_set_cross_save(CrossSave, [](int command, const char* text) { std::printf("cross-save %d '%s'\n", command, text); });
     if (g_there != "none") {
         ps4gpu_menu_set_games(Games);
     }
@@ -248,6 +248,11 @@ int main(int argc, char** argv) {
     for (int i = 9; i < argc; ++i) {
         static constexpr struct { const char* name; int key; } keys[] = {
             {"up", PS4GPU_KEY_UP}, {"down", PS4GPU_KEY_DOWN}, {"left", PS4GPU_KEY_LEFT}, {"right", PS4GPU_KEY_RIGHT}, {"enter", PS4GPU_KEY_ENTER}};
+        if (!std::strncmp(argv[i], "text:", 5)) {
+            for (const char* c = argv[i] + 5; *c; ++c) {
+                ps4gpu_menu_text(static_cast<unsigned char>(*c));
+            }
+        }
         if (!std::strncmp(argv[i], "wheel", 5)) {
             ps4gpu_menu_wheel(std::strtof(argv[i] + 5, nullptr));
         }
