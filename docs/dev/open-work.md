@@ -40,6 +40,9 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code; their strength was not
   compared with a song of Persona 3 by numbers. In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
 - Every song was started once and song 25 was played almost to its end. Most of the others were not played to their end.
+- With P5D as the base every song but 30 was started once, and 13 and 16 were played to their results. COLLECTION, the change of
+  the voices and FEVER with a partner work there. Not tested there: replays, the preview of accessories, Persona 3's
+  look, reading `persona4.bin` after a restart, the challenge modifiers, and any iPhone.
 - Song 30's add-on (`ADDCONTDLCD0000E`) was not in the dump, so that song was never played.
 - `p3d_persona4.c` does everything from tables to save files in more than 2,700 lines. Split it by the parts in
   [its guide](persona4.md#how-it-is-put-together).
