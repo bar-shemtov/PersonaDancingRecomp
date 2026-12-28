@@ -49,7 +49,6 @@ All lists were measured there and tapped once with P3D as the base game. What is
 ## Menus and progress of both games
 
 - The title screen always looks like the running game.
-- Another menu style needs a restart of the game.
 - Pictures beside SOCIAL's choices are drawn by the running game's window in a build without the other game's code.
 - The saves of P3D and P5D are separate. An outfit or record won in one is not in the other.
 - P5D as the base has been tested less than P3D: no song of Persona 3 was played to its results there, and there are no recorded

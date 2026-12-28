@@ -14,6 +14,9 @@ static int own, ready, twins;
 static uint64_t called[8];
 static int calls, closed;
 static uint64_t started_with[2], legend_name;
+static int waits; // the main menu changes its style first
+int p3d_style_menu_return(GuestContext *ctx) { (void)ctx; return waits; }
+static void choose(int look) { config.effective.menu_look = look, p3d_title_set_menu_look(0); }
 
 Ps4Config *ps4_config_get(void) { return &config; }
 // The other executable's functions, copied to this address.
@@ -72,7 +75,7 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     const uint64_t own_answer = number == 5;
 
     // This game's menus: its own answer everywhere, its own functions.
-    config.launch.menu_look = PS4_MENU_LOOK_AUTO;
+    choose(PS4_MENU_LOOK_AUTO);
     own = calls = 0;
     assert(p3d_title_look() == number);
     assert(ask(ctx, menus) == own_answer && ask(ctx, select) == own_answer && ask(ctx, rules) == own_answer);
@@ -84,7 +87,7 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     p3d_title_as(before);
 
     // The other game's: the menus follow it, the rules do not. Its files are needed.
-    config.launch.menu_look = number == 5 ? PS4_MENU_LOOK_P3 : PS4_MENU_LOOK_P5;
+    choose(number == 5 ? PS4_MENU_LOOK_P3 : PS4_MENU_LOOK_P5);
     ready = 0;
     assert(p3d_title_look() == number && ask(ctx, menus) == own_answer);
     ready = 1;
@@ -168,7 +171,7 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
 
     // Dancers: the casts take turns with the other game's files; the twins only in Persona 5's menu.
     ctx->rsp = 0x8008, ctx->rdi = 103, ctx->rsi = 2, ready = 0;
-    config.launch.menu_look = PS4_MENU_LOOK_P3;
+    choose(PS4_MENU_LOOK_P3);
     // Without them the game picks from its own cast.
     const uint64_t third = number == 3 ? 103 : 203;
     ctx->rdi = third, p3d_menu_next_dancer(ctx);
@@ -183,12 +186,22 @@ static void check_game(const char *title, int number, uint64_t menus, uint64_t s
     assert(ctx->rax == PROTAGONIST_P5);
     ctx->rdi = 204, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
     assert(ctx->rax == 111);
-    config.launch.menu_look = PS4_MENU_LOOK_P5;
+    choose(PS4_MENU_LOOK_P5);
     ctx->rdi = 105, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
     assert(ctx->rax == TWINS && !t_title);
     ctx->rdi = 204, ctx->rsi = 2, p3d_menu_next_dancer(ctx);
     assert(ctx->rax == 111);
     twins = 0;
+
+    // Another choice in the settings changes nothing until the main menu takes it over.
+    p3d_title_set_look(8 - number), p3d_title_set_menu_look(3);
+    assert(p3d_title_chosen_look() == 5 && p3d_title_menu_look() == 3 && p3d_title_look() == 3);
+    p3d_title_set_menu_look(5);
+    assert(p3d_title_menu_look() == 5 && p3d_title_look() == 5);
+    own = calls = 0, waits = 1, p3d_title_main_menu_return(ctx), waits = 0;
+    assert(!own && !calls);
+    ready = 0;
+    assert(p3d_title_chosen_look() == number && p3d_title_menu_look() == number);
     free(ctx->mem_base);
 }
 

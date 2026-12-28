@@ -6,6 +6,7 @@
 #undef recomp_call_guest
 #define recomp_call_guest fixture_call_guest
 static void fixture_call_guest(GuestContext *ctx, uint64_t address);
+#include "p3d_style.c"
 #include "p3d_social.c"
 #include "ps4_game.c"
 
@@ -26,14 +27,20 @@ void p3d_graft_event(GuestContext *ctx, int title) { assert(ctx && !title); }
 int p3d_title_menu_look(void) { return menu; }
 int p3d_title_look(void) { return look ? look : menu; }
 void p3d_title_set_look(int title) { look = title; }
+// The main menu's own change is in p3d_style_fixture.c.
+int p3d_title_chosen_look(void) { return menu; }
+void p3d_title_set_menu_look(int title) { assert(!title); }
+int ps4_settings_menu_is_open(void) { return 0; }
+void orig_p3d_style_screen_task(GuestContext *ctx) { assert(!ctx); }
 
 static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
     const Game *g = game();
+    const StyleGame *style = style_game();
     const uint64_t a = ctx->rdi;
     assert(!(ctx->rsp & 15));
     ctx->rax = 0;
     if (address == g->task_data) ctx->rax = a == TASK ? DATA : a;
-    else if (address == g->task_find) ctx->rax = alive[a == g->pieces[1].name] ? PIECE + 0x100 * (a == g->pieces[1].name) : 0;
+    else if (address == style->task_find) ctx->rax = alive[a == style->pieces[1].name] ? PIECE + 0x100 * (a == style->pieces[1].name) : 0;
     else if (address == g->pads_off) ctx->rax = 0;
     else if (address == g->pad_first) ctx->rax = PAD - 0x80; // another pad comes first
     else if (address == g->pad_next) ctx->rax = a == PAD - 0x80 ? PAD : 0;
@@ -43,10 +50,10 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
     else if (address == g->main_menu) assert(!p3d_social_closing(ctx) && !look), menu_opened = (int)a;
     else {
         for (int i = 0; i < 2; i++) {
-            if (address == g->pieces[i].create) assert(!alive[i]), alive[i] = p3d_title_look(), MEM_U32(PIECE + 0x100 * (uint64_t)i) = 0;
-            else if (address == g->pieces[i].ready) ctx->rax = alive[i] != 0;
-            else if (address == g->wipes[i].find) ctx->rax = WIPE + 0x100 * (uint64_t)i;
-            else if (address == g->wipes[i].close) {
+            if (address == style->pieces[i].create) assert(!alive[i]), alive[i] = p3d_title_look(), MEM_U32(PIECE + 0x100 * (uint64_t)i) = 0;
+            else if (address == style->pieces[i].ready) ctx->rax = alive[i] != 0;
+            else if (address == style->wipes[i].find) ctx->rax = WIPE + 0x100 * (uint64_t)i;
+            else if (address == style->wipes[i].close) {
                 assert(a == WIPE_FRAMES && p3d_title_look() == (i ? 5 : 3));
                 ctx->rax = ++wipe_frames == 3;
             } else continue;
@@ -132,7 +139,7 @@ static void check_game(const char *title) {
         assert(legend && seen_pressed == PRESSED_CANCEL && g_switch.step == STEP_CLOSING);
         MEM_U32(DATA + 0x100) = 7;
         frame(ctx, 0);
-        assert(g_switch.step == STEP_REMOVE && !menu_opened);
+        assert(g_switch.step == STEP_EXCHANGE && !menu_opened);
         exchanged(ctx, menu, other);
         assert(drawn == other && !MEM_U32(DATA + 0x100) && !MEM_U32(DATA + DATA_STATE));
         // And back.

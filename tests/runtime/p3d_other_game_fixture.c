@@ -53,7 +53,7 @@ static void fixture_call_guest(GuestContext *ctx, uint64_t address) {
         assert(!strcmp(memory + ctx->rcx, init_path) && ctx->rdi == 0x5000);
         requests++;
     } else if (!strcmp(memory + ctx->rcx, own_archive)) {
-        // Last, with the other look: the own title sheet under the name the other menus ask for.
+        // Last: the own title sheet under the name the other menus ask for.
         const char *own = g_other->group == 2 ? "MUSIC_TITLE_P3" : "MUSIC_TITLE_P5";
         assert(address == g_other->resource_member && !strcmp(memory + ctx->rdx, g_other->title_sheet));
         assert(!strcmp((g_other->group == 2 ? kPackP3 : kPackP5)[ctx->r8].name, own) && ctx->rsi == GROUP_PICTURES);
@@ -130,15 +130,12 @@ static void check_game(const char *title, uint32_t first, uint32_t flag, const c
     p3d_hook_init_resources(ctx);
     int files = 0;
     while (g_other->pack[files].name) files++;
-    assert(files == (first == 200 ? 17 : 5) && requests == 1 + files && !own_sheets);
-    // The other title's menus also need the own title sheet; without the other game nothing is requested.
+    assert(files == (first == 200 ? 17 : 5) && requests == 1 + files && own_sheets == 1);
+    // Without the other game nothing is requested.
     g_songs_enabled = requests = 0;
     p3d_hook_init_resources(ctx);
     assert(!requests);
-    look = 8 - look, g_songs_enabled = 1;
-    p3d_hook_init_resources(ctx);
-    assert(requests == 1 + files && own_sheets == 1);
-    look = 8 - look;
+    g_songs_enabled = 1;
     found = 0; // the sheet is still loading: the game's own answer, asked again next time
     assert(call(ctx, p3d_song_title_part, first + 3, 0) == 77 && forwarded == 8);
     found = 1;
