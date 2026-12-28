@@ -8,10 +8,13 @@
 
 #include "p3d_dev_control.h"
 #include "p3d_progress.h"
+#include "ps4_config.h"
 #include "ps4_game_mouse.h"
 
 static uint64_t g_clock = 1000000;
 uint64_t ps4_game_mouse_now_us(void) { return g_clock; }
+static Ps4Config g_config;
+Ps4Config *ps4_config_get(void) { return &g_config; }
 static int g_fingers, g_taps;
 static float g_finger_x, g_finger_y;
 void ps4_game_mouse_host_touch(int phase, float x, float y, float w, float h) {
@@ -169,6 +172,15 @@ int main(int argc, char **argv) {
     command(path, "touch 240");
     run(30);
     assert(g_taps == 1);
+    command(path, "menus p5");
+    run(30);
+    assert(g_config.effective.menu_look == PS4_MENU_LOOK_P5);
+    command(path, "menus p3");
+    run(30);
+    assert(g_config.effective.menu_look == PS4_MENU_LOOK_P3);
+    command(path, "menus p4");
+    run(30);
+    assert(g_config.effective.menu_look == PS4_MENU_LOOK_P3);
     // A failure drops what follows.
     command(path, "wait song list 200");
     command(path, "press cross");
