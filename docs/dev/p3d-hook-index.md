@@ -15,7 +15,7 @@ This index connects the [profile](../../runtime/boot/p3d-cusa12636-hooks.json) t
 | --- | --- |
 | Executable SHA-256 (profile) | `b3946a655dee4f8584c7621e038f667d85545bede4b1a825923ab4e5e4a684b4` |
 | Profile SHA-256 | `c63c37b4d9ff798c84198c5a0afeeff80903cb7c21cb68e1a9747ad15f84931c` |
-| Overlay patch SHA-256 | `6e04bd0349d8cae19af33702acfd66c2aaa4fec4f63a204d6018f9b7bf84f62a` |
+| Overlay patch SHA-256 | `b191cd80cf2425c8e3f0058f5406059bab2a4245543b73f1d7e0b97bf1b52384` |
 | Hooks | 324 (4 entry, 173 instruction, 147 replace) |
 
 ## Contents
