@@ -567,6 +567,9 @@ func checkOtherGame(dir, titleID, resources string) error {
 
 // checkDLC refuses a folder of packages that were not extracted: the game would list no add-ons.
 func checkDLC(dir string) error {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return &userError{"no-folder", "The DLC folder " + dir + " does not exist."}
+	}
 	packages, _ := filepath.Glob(filepath.Join(dir, "*.pkg"))
 	extracted, _ := filepath.Glob(filepath.Join(dir, "*", "sce_sys", "param.sfo"))
 	if len(packages) > 0 && len(extracted) == 0 {

@@ -54,7 +54,8 @@ class GameProfilesTest(unittest.TestCase):
             body = patch.split(f"+++ b/pkg/runtime/games/p3d/{name}\n", 1)[1].split("\n--- ", 1)[0]
             return "\n".join(line[1:] for line in body.splitlines() if line.startswith("+"))
 
-        code = added("p3d_persona4.c")
+        parts = ("", "_disc", "_files", "_menus", "_outfits", "_save", "_song")
+        code = "\n".join([added("p3d_persona4_parts.h"), *(added(f"p3d_persona4{part}.c") for part in parts)])
         known = set(re.findall(r"\{(0x[0-9a-f]+), 0x[0-9a-f]+\}", added("p3d_persona4_places.h")))
         constants = dict(re.findall(r"\b([A-Z][A-Z0-9_]+)(?: =)? (0x[0-9a-f]+)", code))
         used = {constants.get(at, at) for at in re.findall(r"\bAT\(([A-Z][A-Z0-9_]+|0x[0-9a-f]+)\)", code)}

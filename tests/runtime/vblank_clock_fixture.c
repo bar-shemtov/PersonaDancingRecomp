@@ -141,6 +141,13 @@ static void host_pause_checks(double period) {
   EXPECT_RT(paused_ms < 400.0, "paused time %.1f ms (a 300 ms sleep overslept)", paused_ms);
   pthread_join(th, NULL);
   EXPECT(!ps4_host_pause_recent(150000000ULL, NULL), "recently paused ended");
+  // A notice looks like a pause to the guest and stops nothing.
+  const int stops = g_client_resumes;
+  const uint64_t offset = ps4_host_pause_offset_ns();
+  ps4_host_pause_notice("test");
+  EXPECT(ps4_host_pause_recent(150000000ULL, &ordinal) && ordinal == 2 && ps4_host_pause_count() == 2, "a notice is recent");
+  EXPECT(ps4_host_pause_reasons() == 0 && g_client_resumes == stops && ps4_host_pause_offset_ns() == offset,
+         "a notice stops nothing");
 
   // Classify ticks by game time, not by wake time: a tick due just before the pause whose wake-up
   // ran late (scheduler latency on a loaded host) is held until the resume and delivered then. That

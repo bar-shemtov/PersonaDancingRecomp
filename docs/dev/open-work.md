@@ -47,8 +47,6 @@ All lists were measured there and tapped once with P3D as the base game. What is
   the voices, FEVER with a partner, Persona 3's look, an outfit after a restart, the preview of glasses, contact lenses and wigs, a
   replay and every modifier ran there; the modifiers' strength was not measured. Not tested there: any iPhone.
 - Song 30's add-on (`ADDCONTDLCD0000E`) was not in the dump, so that song was never played.
-- `p3d_persona4.c` does everything from tables to save files in more than 2,700 lines. Split it by the parts in
-  [its guide](persona4.md#how-it-is-put-together).
 - `P4_END`, `P4_WIPE` and `P4_PARTNER` are switches for tests that are read in every build.
 
 ## Menus and progress of both games
@@ -76,7 +74,8 @@ All lists were measured there and tapped once with P3D as the base game. What is
   stutter where a new effect appears.
 - The pinned LibAtrac9 reads outside its memory for damaged input
   ([first item of the handoff](agent-handoff.md#recommended-work-in-order)).
-- A controller that disconnects during a song does not pause the game on iPhone and iPad.
+- When the last controller disconnects, a song opens its pause menu (`ps4_host_pause_notice`). Tried with a timed
+  notice in a song on the Mac (`PS4_HOST_PAUSE_SCRIPT=45000+0`), not with a real controller.
 
 ## Build, tests and release
 
@@ -91,5 +90,4 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - The overlay is one patch of 50,000 lines. Branches that both change it cannot be merged by hand:
   merge one, apply the other's change to the checkout and write the patch again.
 - The launcher is not notarized, so macOS asks before the first start.
-- `set-folders` of the builder accepts an add-on folder that does not exist.
 - An app on a phone runs until its provisioning profile expires. The port does not warn before that.
