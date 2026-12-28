@@ -35,7 +35,7 @@ class KitConfigureTest(unittest.TestCase):
         (kit / "codecs/minimp3").mkdir(parents=True)
         (kit / "codecs/minimp3/minimp3.h").write_text("")
         (self.root / "runtime/linux").mkdir(parents=True)
-        for name in ("linux_host.h", "linux_host.c", "pad.c", "dialogs.c", "audio.c", "settings_menu.c"):
+        for name in ("linux_host.h", "linux_host.c", "pad.c", "dialogs.c", "audio.c", "settings_menu.c", "web.c"):
             (self.root / "runtime/linux" / name).write_text("")
         (self.root / "runtime/gpu/ps4gpu").mkdir(parents=True)
         self.out = Path(temporary.name) / "translated"

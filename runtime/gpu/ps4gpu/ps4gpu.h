@@ -239,6 +239,7 @@ enum {
     PS4GPU_MENU_PAGE_DISPLAY,
     PS4GPU_MENU_PAGE_SYSTEM,
     PS4GPU_MENU_PAGE_PROGRESS,
+    PS4GPU_MENU_PAGE_CROSS_SAVE,
     PS4GPU_MENU_PAGE_CONTROLS,
     PS4GPU_MENU_PAGE_DLC,
     PS4GPU_MENU_PAGE_COUNT
@@ -358,6 +359,19 @@ typedef struct Ps4GpuProgressView {
 /* Game, any thread, once a save is loaded; before it the page says there is none. */
 void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView *view), void (*run)(int item));
 
+/* Cross-save page: the server and the code that joins devices. The view is asked for every frame while the page is
+ * shown; a command starts its work and returns. */
+typedef struct Ps4GpuCrossSaveView {
+    int linked, busy;
+    char server[256];  /* "" = none */
+    char code[24];     /* "" = none */
+    char note[200];    /* what happened last ("" = nothing) */
+    int error;         /* the note is about something that failed */
+} Ps4GpuCrossSaveView;
+enum { PS4GPU_CROSS_SAVE_SERVER, PS4GPU_CROSS_SAVE_ENTER, PS4GPU_CROSS_SAVE_CREATE, PS4GPU_CROSS_SAVE_UNLINK };
+/* text: the address or the code that was typed, "" for the others. */
+void ps4gpu_menu_set_cross_save(void (*view)(Ps4GpuCrossSaveView *view), void (*run)(int command, const char *text));
+
 /* Games and DLC pages: the games this run has and the add-ons it found. The game fills the view (present
  * thread, when the menu opens). Without it the menu knows the running game only. */
 enum { PS4GPU_GAME_PERSONA3, PS4GPU_GAME_PERSONA5, PS4GPU_GAME_PERSONA4, PS4GPU_GAMES };
@@ -419,6 +433,9 @@ typedef struct Ps4GpuMenuHost {
     void (*action)(int index, void *user);
     void *actions_user;
     int no_typed_folders; /* 1: hide the typed save and DLC folder fields */
+    /* Asks for a text in a dialog of the system and calls done with it, on any thread, or not at all. NULL: the
+     * Cross-save page's fields are typed in the menu. */
+    void (*ask_text)(const char *title, const char *text, void (*done)(const char *text));
     /* Called when the menu or the quit prompt starts (active = 1) or stops (0) taking the input, from the
      * thread that opened or closed it, with the menu's lock held: the host must not call ps4gpu_menu_*
      * from it (the iOS host hides its on-screen controls on the main queue). May be NULL; gets user. */

@@ -83,6 +83,7 @@ struct HostCopy {
     void (*action)(int, void*) = nullptr;
     void* actions_user = nullptr;
     int no_typed_folders = 0;
+    void (*ask_text)(const char*, const char*, void (*)(const char*)) = nullptr;
     void (*input_changed)(int, void*) = nullptr;
 };
 
@@ -446,6 +447,11 @@ void (*g_progress_run)(int) = nullptr;
 Ps4GpuProgressView g_progress;
 int g_progress_armed = -1;       // the action that waits for its second press
 double g_progress_armed_at = 0.0;
+void (*g_cross_view)(Ps4GpuCrossSaveView*) = nullptr; // the game's (set under g_mutex)
+void (*g_cross_run)(int, const char*) = nullptr;
+char g_server_edit[256] = "";
+char g_code_edit[32] = "";
+double g_unlink_armed_at = -100.0;
 constexpr double kProgressConfirm = 4.0; // s
 
 // ---- Over the game image while the menu is closed: the pause button and hold progress ----
@@ -586,7 +592,7 @@ namespace ui {
 using namespace ps4gpu_draw;
 
 constexpr int PageCount = PS4GPU_MENU_PAGE_COUNT;
-constexpr const char* PageNames[PageCount] = {"GAMES", "DISPLAY", "SYSTEM", "PROGRESS", "CONTROLS", "DLC"};
+constexpr const char* PageNames[PageCount] = {"GAMES", "DISPLAY", "SYSTEM", "PROGRESS", "CROSS-SAVE", "CONTROLS", "DLC"};
 
 // Layout units (docs/dev/ui-design.md): the drawable is a canvas at least 1280 units wide or 720 high.
 constexpr float kHeaderH = 76.f, kBarH = 56.f, kRowH = 54.f, kSectionH = 44.f, kBindHeaderH = 40.f, kNavW = 208.f;
@@ -613,7 +619,7 @@ struct Row {
     int default_value = -1;     // Toggle, Choice, Slider: Square restores it (-1: none)
     std::function<void(int)> set;       // Toggle (0/1), Choice (option), Slider (value)
     std::function<void()> activate;     // Action
-    int field = -1;             // Field: 0 save folder, 1 DLC folder
+    int field = -1;             // Field: 0 save folder, 1 DLC folder, 2 cross-save server, 3 link code
     int bind = -1;              // Binding: the Controls view row
     int game = -1;              // Action: a button of this game on the Games page, or its add-ons on the DLC page
     int open = -1;              // Action: its rows are listed below it (1) or not (0)
@@ -658,7 +664,7 @@ struct State {
     int page_dir = 0;
     Dialog dialog = Dialog::None;
     int dialog_focus = 0;
-    int editing = -1;               // the folder field being typed (0 saves, 1 DLC), -1 none
+    int editing = -1;               // the field being typed (Row::field), -1 none
     std::string edit_backup;
     bool question_up = false;       // the Controls conflict question was shown last frame
     bool capture_up = false;
@@ -1324,6 +1330,94 @@ void BuildProgress(std::vector<Row>& rows) {
     rows.push_back(Info("Changes are kept when the game saves", "", "SYSTEM, then Save in the game, or the next autosave."));
 }
 
+void CrossSaveCommand(int command, const char* text) {
+    void (*run)(int, const char*);
+    {
+        std::scoped_lock lk{g_mutex};
+        run = g_cross_run;
+    }
+    if (run) {
+        run(command, text);
+    }
+}
+
+void BuildCrossSave(const HostCopy& host, std::vector<Row>& rows) {
+    void (*view)(Ps4GpuCrossSaveView*);
+    {
+        std::scoped_lock lk{g_mutex};
+        view = g_cross_view;
+    }
+    Ps4GpuCrossSaveView now{};
+    if (!view) {
+        rows.push_back(Info("Cross-save", "Not available"));
+        return;
+    }
+    view(&now);
+    if (g_ui.editing != 2) {
+        std::snprintf(g_server_edit, sizeof(g_server_edit), "%s", now.server);
+    }
+    const auto text_row = [&host, &now](const char* label, int field, const char* none, const char* value, const char* note) {
+        Row r;
+        if (host.ask_text) {
+            r = Action(label, [&host, label, field, text = std::string(value)] {
+                host.ask_text(label, text.c_str(), field == 2 ? +[](const char* t) { CrossSaveCommand(PS4GPU_CROSS_SAVE_SERVER, t); }
+                                                              : +[](const char* t) { CrossSaveCommand(PS4GPU_CROSS_SAVE_ENTER, t); });
+            });
+            r.value = value[0] ? value : none;
+        } else {
+            r.kind = RowKind::Field;
+            r.label = label;
+            r.value = none;
+            r.field = field;
+        }
+        r.note = note;
+        r.dim = r.locked = now.busy != 0;
+        return r;
+    };
+    rows.push_back(Section("Your server"));
+    if (now.linked) {
+        Row server = Info("Server", now.server);
+        server.path = true;
+        server.note = "Unlink this device to change it.";
+        rows.push_back(std::move(server));
+    } else {
+        rows.push_back(text_row("Server", 2, "e.g. saves.example.com", now.server,
+                                "The address of your cross-save server. The project's server folder has one to run at home."));
+    }
+    if (now.linked) {
+        rows.push_back(Section("This device"));
+        rows.push_back(Info("Link code", now.code, "Enter it on your other devices. Whoever has it has your saves."));
+        const bool armed = g_ui_time - g_unlink_armed_at < kProgressConfirm;
+        Row unlink = Action("Unlink this device", [armed] {
+            g_unlink_armed_at = armed ? -100.0 : g_ui_time;
+            if (armed) {
+                CrossSaveCommand(PS4GPU_CROSS_SAVE_UNLINK, "");
+            }
+        });
+        unlink.value = armed ? "Press again" : "";
+        unlink.warning = armed;
+        unlink.dim = now.busy != 0;
+        unlink.note = "Your save here and those on the server stay. Without another linked device, write the code down first.";
+        rows.push_back(std::move(unlink));
+        rows.push_back(Section("Saving"));
+        rows.push_back(Info("Save and load in the game", "SYSTEM, CROSS-SAVE", "It shows both saves and asks before one replaces the other."));
+    } else if (now.server[0]) {
+        rows.push_back(Section("This device"));
+        Row create = Action("Create a link code", [] { CrossSaveCommand(PS4GPU_CROSS_SAVE_CREATE, ""); });
+        create.note = "For your first device.";
+        create.dim = now.busy != 0;
+        rows.push_back(std::move(create));
+        rows.push_back(text_row("Enter a link code", 3, "From your other device", "", "Your other device shows it on this page."));
+    }
+    if (now.busy) {
+        rows.push_back(Info("Asking the server...", ""));
+    } else if (now.note[0]) {
+        Row note = Info(now.note, "", now.note);
+        note.warning = now.error != 0;
+        rows.push_back(std::move(note));
+    }
+}
+
 void BuildRows(HostCopy& host, Ps4GpuMenuSettings& next, int page, std::vector<Row>& rows) {
     switch (page) {
     case PS4GPU_MENU_PAGE_GAMES:
@@ -1340,6 +1434,9 @@ void BuildRows(HostCopy& host, Ps4GpuMenuSettings& next, int page, std::vector<R
         break;
     case PS4GPU_MENU_PAGE_PROGRESS:
         BuildProgress(rows);
+        break;
+    case PS4GPU_MENU_PAGE_CROSS_SAVE:
+        BuildCrossSave(host, rows);
         break;
     default:
         BuildDlc(host, rows);
@@ -1419,22 +1516,42 @@ void SetSlider(Row& r, int value) {
     r.index = value;
 }
 
+std::pair<char*, size_t> EditBuffer(int field) {
+    switch (field) {
+    case 0:
+        return {g_save_edit, sizeof(g_save_edit)};
+    case 1:
+        return {g_dlc_edit, sizeof(g_dlc_edit)};
+    case 2:
+        return {g_server_edit, sizeof(g_server_edit)};
+    default:
+        return {g_code_edit, sizeof(g_code_edit)};
+    }
+}
+
 void BeginEdit(const Row& r) {
     if (r.locked || r.field < 0) {
         return;
     }
     g_ui.editing = r.field;
-    g_ui.edit_backup = r.field == 0 ? g_save_edit : g_dlc_edit;
-    std::fprintf(stderr, "[ps4gpu] settings: editing the %s folder\n", r.field == 0 ? "save" : "DLC");
+    if (r.field == 3) {
+        g_code_edit[0] = '\0';
+    }
+    g_ui.edit_backup = EditBuffer(r.field).first;
+    std::fprintf(stderr, "[ps4gpu] settings: editing %s\n", r.label.c_str());
 }
 
 void EndEdit(HostCopy& host, bool save) {
     const int field = g_ui.editing;
     g_ui.editing = -1;
-    char* buffer = field == 0 ? g_save_edit : g_dlc_edit;
-    const size_t size = field == 0 ? sizeof(g_save_edit) : sizeof(g_dlc_edit);
+    const auto [buffer, size] = EditBuffer(field);
     if (!save) {
         std::snprintf(buffer, size, "%s", g_ui.edit_backup.c_str());
+        return;
+    }
+    if (field >= 2) {
+        CrossSaveCommand(field == 2 ? PS4GPU_CROSS_SAVE_SERVER : PS4GPU_CROSS_SAVE_ENTER, buffer);
+        g_code_edit[0] = '\0';
         return;
     }
     char error[256] = "";
@@ -1715,8 +1832,7 @@ void PointerInput(HostCopy& host, const Frame& f, std::vector<Row>& rows, Input&
 
 // Typing into a folder field (desktop hosts): characters, Backspace, Return saves, Escape or Circle cancels.
 void TypeInput(HostCopy& host, Input& in) {
-    char* buffer = g_ui.editing == 0 ? g_save_edit : g_dlc_edit;
-    const size_t size = g_ui.editing == 0 ? sizeof(g_save_edit) : sizeof(g_dlc_edit);
+    const auto [buffer, size] = EditBuffer(g_ui.editing);
     ImGuiIO& io = ImGui::GetIO();
     for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
         const unsigned c = io.InputQueueCharacters[i];
@@ -2203,7 +2319,7 @@ void DrawList(const Frame& f, HostCopy& host, std::vector<Row>& rows, const std:
         }
         case RowKind::Field: {
             const bool editing = g_ui.editing == r.field;
-            const char* buffer = r.field == 0 ? g_save_edit : g_dlc_edit;
+            const char* buffer = EditBuffer(r.field).first;
             const float x0 = r.stacked ? lx : std::max(lx + f.TextW(size, r.label.c_str()) + (r.locked ? 58.f : 30.f), xr - 600.f);
             const ImVec2 a = f.P(x0, vy - 19.f), b = f.P(xr, vy + 19.f);
             dl->AddRectFilled(a, b, editing ? Col(PS4_UI_WHITE, alpha) : Col(focused ? BandFill() : g_p5 ? PS4_UI_P5_SMOKE : PS4_UI_INK, (focused ? 0.12f : g_p5 ? 1.f : 0.35f) * alpha),
@@ -3766,12 +3882,19 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.action = host->action;
     g_host.actions_user = host->actions_user;
     g_host.no_typed_folders = host->no_typed_folders;
+    g_host.ask_text = host->ask_text;
     g_host.input_changed = host->input_changed;
 }
 
 extern "C" void ps4gpu_menu_set_games(void (*view)(Ps4GpuGamesView*)) {
     std::scoped_lock lk{g_mutex};
     g_games_view = view;
+}
+
+extern "C" void ps4gpu_menu_set_cross_save(void (*view)(Ps4GpuCrossSaveView*), void (*run)(int, const char*)) {
+    std::scoped_lock lk{g_mutex};
+    g_cross_view = view;
+    g_cross_run = run;
 }
 
 extern "C" void ps4gpu_menu_set_progress(void (*view)(Ps4GpuProgressView*), void (*run)(int)) {

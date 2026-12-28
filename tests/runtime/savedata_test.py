@@ -32,7 +32,7 @@ def main():
                                     env=dict(environment, HOME=saves, PS4_SAVEDATA_DIR=saves))
             assert result.returncode == 0 and "PASS" in result.stdout, (result.returncode, result.stderr)
             assert "runtime error:" not in result.stderr, result.stderr
-            created = list(Path(saves).rglob("recomp_param.bin"))
+            created = [path for path in Path(saves).rglob("recomp_param.bin") if "cross-save-backups" not in path.parts]
             assert len(created) == 3, created
             assert not list(Path(saves).rglob("escape")), "dirName traversal created a directory"
         print(f"PASS {optimization} savedata fixture (PS4_SAVEDATA_DIR)")
@@ -49,7 +49,7 @@ def main():
             assert result.returncode == 0 and "PASS" in result.stdout, (result.returncode, result.stderr)
             assert "runtime error:" not in result.stderr, result.stderr
             expected_root = config.parent / "roots" / "mine"
-            created = list(Path(tmp).rglob("recomp_param.bin"))
+            created = [path for path in Path(tmp).rglob("recomp_param.bin") if "cross-save-backups" not in path.parts]
             assert len(created) == 3, created
             assert all(expected_root in path.parents for path in created), (created, expected_root)
             assert not (home / "Library").exists(), "the default save root was used"
