@@ -31,8 +31,6 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - The height of the shoes was compared by eye with one outfit of Rise; P4D's code for it was not read.
 - COLLECTION offers no more than two of each dancer's dances as poses. Not tested: VR Mode with
   Persona 4's dancers, and SCORE's HARD, ALL NIGHT and online ranking of its songs.
-- The "Let's dance" screen shows Persona 3's mall (`bg_101`) behind Persona 4's dancers. P4D has pictures of its stages, but this
-  screen wants 1024 x 1024 points for songs with dancers and P4D's are 2048 x 2048 in BC7. For songs with a movie one is used.
 - Teddie's face has 7 shapes for the mouth and P3D's poses ask for up to 15. `p3d_hook_face_shape` leaves the others out, so
   the mouth can stay shut in the menus.
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
