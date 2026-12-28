@@ -247,6 +247,8 @@
     "p4d_hook_input_flags",
     "p4d_hook_note_pressed",
     "p4d_hook_note_judged",
+    "p4d_hook_gauge_gain",
+    "p4d_hook_fever_partner",
     "p4d_hook_note_speed",
     "p4d_hook_note_place",
     "p4d_hook_note_pair"

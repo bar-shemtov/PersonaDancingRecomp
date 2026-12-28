@@ -20,6 +20,18 @@
       "reason": "Persona 4's song display, autoscratch: the note is done, r15d = what was pressed (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
+      "address": "0x1211f1",
+      "function": "p4d_hook_gauge_gain",
+      "expect": "vaddss xmm0, xmm1, dword ptr [rbx+0x2a8]",
+      "reason": "Persona 4's song display, smallboost: a note was judged, r12d = how, xmm1 = what the gauge gets, rbx = the display's data (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x121af7",
+      "function": "p4d_hook_fever_partner",
+      "expect": "vucomiss xmm0, dword ptr [r12+0x2a8]",
+      "reason": "Persona 4's song display, smallboost and maxgauge: FEVER brings the partner from a gauge of xmm0 on (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
       "address": "0x12ac99",
       "function": "p4d_hook_note_speed",
       "expect": "vmovss dword ptr [rsp+0x40], xmm0",

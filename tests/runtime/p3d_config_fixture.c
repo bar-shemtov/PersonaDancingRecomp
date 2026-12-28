@@ -66,11 +66,12 @@ int main(void) {
     int actions = 0;
     const int want[] = {PS4GPU_MENU_PAGE_GAMES, PS4GPU_MENU_PAGE_DISPLAY, PS4GPU_MENU_PAGE_SYSTEM, PS4GPU_MENU_PAGE_PROGRESS, PS4GPU_MENU_PAGE_DLC,
                         PS4GPU_MENU_PAGE_CONTROLS};
-    P3dConfigRow *skip = NULL;
+    P3dConfigRow *skip = NULL, *menus = NULL;
     for (int i = P3D_CONFIG_ROWS; i < TOTAL_ROWS; i++) {
         const P3dConfigRow *r = &table[i];
         assert(STATE_BASE + (r->id + 1) * STATE_SIZE <= size);
         if (r->kind == P3D_ROW_FLAG && !strcmp((char *)ctx->mem_base + r->label, "Skip intro")) skip = table + i;
+        if (r->kind == P3D_ROW_FLAG && !strcmp((char *)ctx->mem_base + r->label, "Persona 5 menus")) menus = table + i;
         if (r->kind != P3D_ROW_ACTION) continue;
         assert(!r->variable && actions < 6);
         ctx->r14 = g_page + i * sizeof(*r);
@@ -87,7 +88,7 @@ int main(void) {
         p3d_config_confirm(ctx);
         assert(page == want[actions++]);
     }
-    assert(actions == 6 && skip);
+    assert(actions == 6 && skip && menus);
     ctx->rdi = 1;
     p3d_flag_get(ctx);
     assert(forwarded == 2);
@@ -127,6 +128,18 @@ int main(void) {
     p3d_flag_clear(ctx);
     p3d_flag_set(ctx);
     assert(saved == 2 && host.skip_intro && config.file.skip_intro && !config.launch.skip_intro);
+    // Whose menus: the setting has three values, the row two. The running game's (P3D) is OFF, which is no change.
+    ctx->rsp = stack, ctx->rdi = menus->variable, p3d_flag_clear(ctx);
+    assert(saved == 2 && config.file.menu_look == PS4_MENU_LOOK_AUTO);
+    ctx->rsp = stack, ctx->rdi = menus->variable, p3d_flag_set(ctx);
+    assert(saved == 3 && config.file.menu_look == PS4_MENU_LOOK_P5 && host.menu_look == PS4_MENU_LOOK_P5);
+    ctx->rsp = stack, ctx->rdi = menus->variable, p3d_flag_get(ctx);
+    assert(ctx->rax == 1);
+    ctx->rsp = stack, ctx->rdi = menus->variable, p3d_flag_clear(ctx);
+    assert(saved == 4 && config.file.menu_look == PS4_MENU_LOOK_P3);
+    ctx->rsp = stack, ctx->rsi = menus->variable, p3d_config_default(ctx);
+    assert(ctx->rax == 0);
+    ctx->rsp = stack;
     for (look = 3; look <= 5; look += 2) { // Persona 5's drawing has no picture for the port's tab
         float y = 100;
         memcpy(ctx->mem_base + ctx->rbp - 0x84, &y, sizeof y);

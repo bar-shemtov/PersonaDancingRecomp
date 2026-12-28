@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-enum { S = 2048, N = 1024 };
+enum { N = 1024 };
 static float *plane(void) { return calloc(N * N, sizeof(float)); }
 static float *blur(const float *a, int r) {
     double *s = calloc((N + 1) * (N + 1), sizeof *s);
@@ -29,10 +29,9 @@ static float *blur(const float *a, int r) {
     free(s);
     return o;
 }
-static int g_passes = 2;
 static float *soften(const float *a, int r) {
     float *o = blur(a, r);
-    for (int i = 1; i < g_passes; i++) o = blur(o, r);
+    for (int i = 1; i < 3; i++) o = blur(o, r);
     return o;
 }
 #define PI 3.14159265f
@@ -81,11 +80,17 @@ static int pattern(int id, float u, float v) { // u,v 0..1
         return 0;
     }
     case 103: {
-        t = fmodf(atan2f(x, -y) * 180 / PI + 360, 360);
-        int i = (int)(t / 15);
-        float q = fabsf(t - 15 * i - 7.5f) / 7.5f;
-        float r = .40f + .16f * hash(i + 40);
-        return d > .12f && d < r * (1.12f - q * .45f) && q < .62f * (.35f + d / .5f);
+        static const float b[][4] = {
+            {-.03f, .02f, .50f, -10}, {-.40f, -.28f, .17f, 14}, {.36f, -.32f, .15f, 22}, {.40f, .20f, .13f, -16}, {-.42f, .30f, .12f, 30}};
+        for (int i = 0; i < 5; i++) {
+            float a = x - b[i][0], c = y - b[i][1];
+            turn(&a, &c, b[i][3]);
+            // how far out a point is, 1 = on the edge of a star with five points
+            t = fabsf(wrap(atan2f(a, -c), 2 * PI / 5));
+            const float r = len(a, c) / b[i][2], k = r * (cosf(t) + sinf(t) * 1.55f);
+            if (k < 1) return k > .87f || (k < .76f && k > .62f) || k < .50f;
+        }
+        return 0;
     }
     case 104: {
         static const float z[][2] = {{.10f, -.5f},  {-.16f, .05f}, {-.01f, .05f}, {-.12f, .5f},
@@ -182,29 +187,7 @@ static int pattern(int id, float u, float v) { // u,v 0..1
     return 0;
 }
 
-static uint8_t *mark(const uint8_t *in, uint8_t want) { // what is connected to the edge
-    uint8_t *o = calloc(N, N);
-    int *st = malloc(sizeof(int) * N * N * 5), n = 0;
-    for (int x = 0; x < N; x++) {
-        st[n++] = x;
-        st[n++] = x * N;
-        st[n++] = x * N + N - 1;
-        st[n++] = N * N - N + x;
-    }
-    while (n) {
-        int i = st[--n];
-        if (o[i] || in[i] != want) continue;
-        o[i] = 1;
-        int x = i % N;
-        if (x) st[n++] = i - 1;
-        if (x < N - 1) st[n++] = i + 1;
-        if (i >= N) st[n++] = i - N;
-        if (i < N * N - N) st[n++] = i + N;
-    }
-    free(st);
-    return o;
-}
-static void specks(uint8_t *o) { // areas of a few points disappear in the one around them
+static void specks(uint8_t *o, int least) { // areas of a few points disappear in the one around them
     int *st = malloc(sizeof(int) * N * N);
     uint8_t *seen = calloc(N, N);
     for (int i = 0; i < N * N; i++) {
@@ -222,29 +205,36 @@ static void specks(uint8_t *o) { // areas of a few points disappear in the one a
                     seen[v[k]] = 1, st[e++] = v[k];
             }
         }
-        if (e < 14 && around >= 0)
+        if (e < least && around >= 0)
             for (int j = 0; j < e; j++) o[st[j]] = around;
     }
     free(st);
     free(seen);
 }
+static float smooth(float v, float lo, float hi) {
+    v = fmaxf(0, fminf(1, (v - lo) / (hi - lo)));
+    return v * v * (3 - 2 * v);
+}
 int main(int n, char **arg) {
     int w = atoi(arg[2]), h = atoi(arg[3]), id = atoi(arg[5]);
     float cx = atof(arg[6]), cy = atof(arg[7]), size = atof(arg[8]);
-    float hl = 4, fd = 7, T = 118, hr0 = 0, hr1 = 0, hr2 = 0, light = 0, passes = 2, dk = 16, lt = 11, lo = 40,
-          skinlo = 92, tilt = 0, bm = 195;
+    // r, g, b: how much each color counts for the brightness; T: below it black; line, thick: how strong and wide a dark
+    // line has to be; skin: the same for faces and hands; hr, hg, hb: a color (hair, a shirt) that is black but for
+    // its lights, hl times as bright as it is around them; bm: how blue the background is; least: smallest shape;
+    // hole: a smaller area of the background that is enclosed belongs to the figure.
+    float wr = .35f, wg = .5f, wb = .15f, T = 105, line = 9, thick = 3, skin = 13, hr0 = 0, hr1 = 0, hr2 = 0, hl = 1.12f,
+          near_color = .06f, bm = 215, least = 90, rim = 5, tilt = 0, hole = 2600;
     struct {
         const char *k;
         float *v;
-    } o_[] = {{"hl", &hl},  {"fd", &fd},         {"T", &T},           {"hr", &hr0}, {"hg", &hr1},
-              {"hb", &hr2}, {"light", &light},   {"passes", &passes}, {"dk", &dk},  {"lt", &lt},
-              {"lo", &lo},  {"skinlo", &skinlo}, {"tilt", &tilt},     {"bm", &bm}};
+    } o_[] = {{"r", &wr},     {"g", &wg},     {"b", &wb},   {"T", &T},   {"line", &line}, {"thick", &thick},
+              {"skin", &skin}, {"hr", &hr0},  {"hg", &hr1}, {"hb", &hr2}, {"hl", &hl},    {"near", &near_color},
+              {"bm", &bm},    {"least", &least}, {"rim", &rim}, {"tilt", &tilt}, {"hole", &hole}};
     for (int i = 9; i < n; i++)
         for (unsigned k = 0; k < sizeof o_ / sizeof *o_; k++) {
             size_t l = strlen(o_[k].k);
             if (!strncmp(arg[i], o_[k].k, l) && arg[i][l] == '=') *o_[k].v = atof(arg[i] + l + 1);
         }
-    g_passes = (int)passes;
     uint8_t *in = malloc(w * h * 3);
     FILE *f = fopen(arg[1], "rb");
     if (!f || fread(in, 1, w * h * 3, f) != (size_t)w * h * 3) return 1;
@@ -252,9 +242,9 @@ int main(int n, char **arg) {
     float *L = plane(), *F = plane(), *Sk = plane(), *Hr = plane();
     for (int y = 0; y < N; y++)
         for (int x = 0; x < N; x++) {
-            float u = (x + .5f) / N - .5f, v = (y + .5f) / N - .5f;
+            float u = (x + .5f) / N - .5f, v = (y + .5f) / N - .5f, c[3];
             turn(&u, &v, tilt);
-            float X = cx + (u + .5f) * size - .5f, Y = cy + (v + .5f) * size - .5f, c[3] = {0};
+            float X = cx + (u + .5f) * size - .5f, Y = cy + (v + .5f) * size - .5f;
             X = fmaxf(0, fminf(w - 1.01f, X));
             Y = fmaxf(0, fminf(h - 1.01f, Y));
             int x0 = X, y0 = Y;
@@ -262,76 +252,56 @@ int main(int n, char **arg) {
             const uint8_t *p = in + (y0 * w + x0) * 3;
             for (int i = 0; i < 3; i++)
                 c[i] = (p[i] * (1 - e) + p[i + 3] * e) * (1 - g) + (p[w * 3 + i] * (1 - e) + p[w * 3 + i + 3] * e) * g;
-            float r = c[0], G = c[1], b = c[2];
+            float r = c[0], G = c[1], b = c[2], s = r + G + b + 1, S = hr0 + hr1 + hr2 + 1;
             int i = y * N + x;
-            L[i] = .35f * r + .5f * G + .15f * b;
-            F[i] = !(b > bm && b - r > 75 && b - G > 60);
-            Sk[i] = r > 120 && r - b > 30 && G > .55f * r;
-            float s = r + G + b + 1, S = hr0 + hr1 + hr2 + 1;
-            Hr[i] = hr0 > 0 && len(r / s - hr0 / S, len(G / s - hr1 / S, b / s - hr2 / S)) < .055f && s < S * 1.9f;
+            L[i] = wr * r + wg * G + wb * b;
+            F[i] = !(b > bm && b - r > 38 && b - G > 18);
+            Sk[i] = r > 170 && r - b > 45 && r - G < 90 && G > .6f * r;
+            Hr[i] = hr0 > 0 && len(r / s - hr0 / S, len(G / s - hr1 / S, b / s - hr2 / S)) < near_color;
         }
-    float *q = soften(F, 3);
-    uint8_t *mask = malloc(N * N), *ho = malloc(N * N);
-    for (int i = 0; i < N * N; i++) mask[i] = q[i] > .84f;
-    uint8_t *out = mark(mask, 0);
-    for (int i = 0; i < N * N; i++) {
-        ho[i] = !mask[i] && !out[i];
-    }
+    // The figure, with the small holes in it (eyes, a badge as blue as the background)
+    float *q = soften(F, 2);
+    uint8_t *mask = malloc(N * N);
+    for (int i = 0; i < N * N; i++) mask[i] = q[i] > .6f;
     int *st = malloc(sizeof(int) * N * N * 5);
-    uint8_t *seen = calloc(N, N); // small holes belong to the figure, large ones are gaps
-    for (int i = 0; i < N * N; i++) {
-        if (!ho[i] || seen[i]) continue;
-        int m = 0, e = 0;
-        st[e++] = i;
-        seen[i] = 1;
-        while (m < e) {
-            int j = st[m++], v[4] = {j - 1, j + 1, j - N, j + N};
-            for (int k = 0; k < 4; k++)
-                if (v[k] >= 0 && v[k] < N * N && ho[v[k]] && !seen[v[k]]) {
-                    seen[v[k]] = 1;
-                    st[e++] = v[k];
-                }
-        }
-        for (int j = 0; j < e; j++) {
-            if (e < 1500)
-                mask[st[j]] = 1;
-            else
-                ho[st[j]] = 0;
+    uint8_t *seen = calloc(N, N);
+    for (int pass = 0; pass < 2; pass++) { // holes, then loose spots outside
+        memset(seen, 0, N * N);
+        for (int i = 0; i < N * N; i++) {
+            if (mask[i] != pass || seen[i]) continue;
+            int m = 0, e = 0;
+            st[e++] = i;
+            seen[i] = 1;
+            while (m < e) {
+                int j = st[m++], x = j % N, v[4] = {x ? j - 1 : -1, x < N - 1 ? j + 1 : -1, j - N, j + N};
+                for (int k = 0; k < 4; k++)
+                    if (v[k] >= 0 && v[k] < N * N && mask[v[k]] == pass && !seen[v[k]]) seen[v[k]] = 1, st[e++] = v[k];
+            }
+            if (e < (pass ? 2600 : hole))
+                for (int j = 0; j < e; j++) mask[st[j]] = !pass;
         }
     }
-    float *lum = plane(), *M = plane();
-    for (int i = 0; i < N * N; i++) {
-        lum[i] = mask[i] ? L[i] : light ? light : 25;
-        M[i] = mask[i];
-        Sk[i] *= mask[i];
-        Hr[i] *= mask[i];
-    }
-    float *near_ = soften(lum, 14), *fine = soften(lum, 2), *small = soften(lum, 9), *sharp = soften(lum, 1);
-    float *sk = soften(Sk, 8), *hr = soften(Hr, 8), *ink = plane();
+    float *M = plane(), *lum = plane();
+    for (int i = 0; i < N * N; i++) M[i] = mask[i], lum[i] = mask[i] ? L[i] : 0, Sk[i] *= mask[i], Hr[i] *= mask[i];
+    // Averages of the figure alone, so that its edge is no line
+    const int t = (int)thick;
+    float *fine = soften(lum, 1), *wide = soften(lum, 3 * t), *far_ = soften(lum, 40), *mf = soften(M, 1), *mw = soften(M, 3 * t),
+          *mr = soften(M, 40), *sk = soften(Sk, 5), *hr = soften(Hr, 5), *ink = plane();
     for (int i = 0; i < N * N; i++) {
         if (!mask[i]) continue;
-        float l = fine[i], m = near_[i];
-        if (hr[i] > .6f && hr[i] > sk[i])
-            ink[i] = hl < 0 ? l > m + hl : l > m + hl;
-        else if (sk[i] > .25f)
-            ink[i] = !(sharp[i] < small[i] - fd || sharp[i] < skinlo);
-        else if (m > T - 14 && l > T - 30)
-            ink[i] = !(l < m - dk);
-        else
-            ink[i] = l > T || (l > m + lt && l > lo);
+        const float l = fine[i] / fmaxf(mf[i], .1f), around = wide[i] / fmaxf(mw[i], .1f), region = far_[i] / fmaxf(mr[i], .1f);
+        const float drawn = smooth(around - l, line * .7f, line * 1.3f); // a dark line
+        if (hr[i] > .5f && hr[i] > sk[i]) ink[i] = smooth(l, region * hl - 3, region * hl + 3);
+        else if (sk[i] > .5f) ink[i] = 1 - smooth(around - l, skin * .7f, skin * 1.3f);
+        else ink[i] = smooth(l, T - 6, T + 6) * (1 - drawn);
     }
-    float *grow = soften(M, 4), *soft = soften(ink, 4);
+    float *round_ = soften(ink, 2), *grow = soften(M, (int)rim), *edge = soften(M, 2);
     uint8_t *o = malloc(N * N); // 0 = clear, 1 = black, 2 = white
     for (int i = 0; i < N * N; i++) {
-        int p = pattern(id, (i % N + .5f) / N, (i / N + .5f) / N);
-        if (mask[i])
-            o[i] = !ho[i] && ink[i] ? 2 : 1;
-        else if (grow[i] > .16f)
-            o[i] = p ? 2 : soft[i] > .5f * grow[i] && grow[i] > .3f ? 1 : 0;
-        else
-            o[i] = p;
+        const int p = pattern(id, (i % N + .5f) / N, (i / N + .5f) / N);
+        o[i] = edge[i] > .5f ? (round_[i] > .5f && edge[i] > .93f ? 2 : 1) : grow[i] > .02f ? (p ? 2 : 0) : p;
     }
-    specks(o);
+    specks(o, (int)least);
     f = fopen(arg[4], "wb");
     fwrite(o, 1, N * N, f);
     fclose(f);

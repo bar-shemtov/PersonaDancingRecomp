@@ -35,8 +35,8 @@ All lists were measured there and tapped once with P3D as the base game. What is
   the mouth can stay shut in the menus.
 - Yukiko's wigs change one of the two textures of her hair with costumes 0 and 28.
 - The hit sounds that P4D takes from its common sounds were not compared with the original by ear.
-- Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code; their strength was not
-  compared with a song of Persona 3 by numbers. In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
+- Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code. Only the strength of
+  `smallboost` was compared with P3D by numbers ([the gauge](persona4.md#how-it-is-put-together)). In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
 - Every song was started once and song 25 was played almost to its end. Most of the others were not played to their end.
 - With P5D as the base every song but 30 was started once, and 13 and 16 were played to their results. COLLECTION, the change of
   the voices, FEVER with a partner, Persona 3's look, an outfit after a restart, the preview of glasses, contact lenses and wigs, a
@@ -58,7 +58,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 
 ## Cross-save
 
-- Not tested: a phone or tablet with a server (the dialog for the address and the code, the question for the local network), a Cloudflare
+- A phone saved to a server at home and another phone loaded that save. Not tested: the other direction between them, typing on the second one, a Cloudflare
   Tunnel, and the game on Linux. The Linux client passes `cross_save_test.py`.
 - The server keeps 10 versions, but the game can only load the newest one. An older one needs `?version=<n>` by hand.
 - A code cannot be changed: make a new one, link the devices again and delete the old code's folder on the server.

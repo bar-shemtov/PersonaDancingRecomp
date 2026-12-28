@@ -38,6 +38,14 @@ class GameProfilesTest(unittest.TestCase):
         self.assertEqual(len(p5d), len({h["address"] for h in p5d}))
         self.assertLessEqual({h["function"] for h in p5d}, {h["function"] for h in hooks("p3d")})
 
+    def test_every_hook_in_persona4_is_copied(self):
+        # A hook that a graft does not name is left out without a word: its modifier would do nothing in a song.
+        wanted = {hook["function"] for hook in json.loads(game_profiles.PERSONA4.hooks.read_text())["hooks"]}
+        for target in game_profiles.PROFILES:
+            path = game_profiles.graft(game_profiles.PERSONA4, target)
+            with self.subTest(graft=path.name):
+                self.assertEqual(wanted, set(json.loads(path.read_text())["hooks"]))
+
     def test_unknown_titles_are_refused(self):
         for title in ("CUSA00001", "", None):
             with self.subTest(title=title), self.assertRaisesRegex(ValueError, "not supported"):
