@@ -47,7 +47,8 @@ GROUPS = (
      "(pkg/runtime/games/p3d/p3d_other_game.c).",
      lambda f, r: r.startswith("other game:")),
     ("Menus of either game",
-     "Shows Persona 3's or Persona 5's menus in either game (pkg/runtime/games/p3d/p3d_title.c). Kind `entry` "
+     "Shows Persona 3's or Persona 5's menus in either game (pkg/runtime/games/p3d/p3d_title.c) "
+     "and changes them without a restart (pkg/runtime/games/p3d/p3d_style.c). Kind `entry` "
      "asks the translator for a function the program contains but never reaches.",
      lambda f, r: r.startswith("menu look:")),
     ("Progress of each title",
