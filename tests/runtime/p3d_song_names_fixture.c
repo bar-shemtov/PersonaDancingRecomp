@@ -78,6 +78,12 @@ int main(void) {
             CHECK(two ? top < 10 && bottom > 85 : top > 25 && bottom < 86, "song %d is from row %d to %d", song, top, bottom);
         }
     }
+    // Of a letter's box only its own shape is kept, with the soft edge.
+    uint8_t box[5 * 12] = {0};
+    for (int y = 0; y < 5; y++) box[12 * y + 2] = box[12 * y + 3] = 255, box[12 * y + 4] = 60;
+    box[12 * 1 + 9] = box[12 * 2 + 9] = 200, box[12 * 1 + 8] = 60;
+    keep_letter(box, 12, 5);
+    CHECK(box[12 + 3] == 255 && box[12 + 4] == 60 && !box[12 + 9] && !box[24 + 9] && !box[12 + 8], "a neighbour's part stays in a letter's box");
     // Other formats stay as they are.
     make(sheet);
     sheet[FIRST + EACH + 0x16] = 0;

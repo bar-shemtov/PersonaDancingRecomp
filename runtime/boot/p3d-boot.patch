@@ -18745,10 +18745,10 @@ index 0000000..2f61059
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_other_game.c b/pkg/runtime/games/p3d/p3d_other_game.c
 new file mode 100644
-index 0000000..02f336e
+index 0000000..8262ff3
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_other_game.c
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,483 @@
 +// P3D and P5D: the other game's songs (games/p3d/p3d_other_game.h).
 +//
 +// P3D and P5D share their tables: the song table of each executable lists both games' songs (ids 100 + n
@@ -19061,8 +19061,7 @@ index 0000000..02f336e
 +// own menu pack requested): requests the other title's pack the same way, for its look and song titles.
 +// Its title sheet gets a name of our own. Each game's menus look for their own sheet, but the picture numbers
 +// come from the running game, so with the other look its sheet is loaded under the other's name too.
-+void p3d_hook_init_resources(GuestContext *ctx) {
-+    p3d_persona4_init_resources(ctx);
++static void request_other_pack(GuestContext *ctx) {
 +    if (!g_songs_enabled) return;
 +    if (!g_names) {
 +        g_names = recomp_vm_alloc_named(ctx, 4096, PROT_READ | PROT_WRITE, 0, "p3d other game names");
@@ -19101,6 +19100,11 @@ index 0000000..02f336e
 +    ctx->rdi = ctx->rbx, ctx->rsi = own->pack[own_sheet].group, ctx->r8 = own_sheet, ctx->r9 = 0;
 +    recomp_call_guest(ctx, g_other->resource_member);
 +    if (ctx->rsp != rsp) fail("resource request left the stack unbalanced", ctx->rsp);
++}
++
++void p3d_hook_init_resources(GuestContext *ctx) {
++    request_other_pack(ctx);
++    p3d_persona4_init_resources(ctx); // needs both packs read first
 +}
 +
 +void p3d_song_addon(GuestContext *ctx) {
@@ -20537,12 +20541,15 @@ index 0000000..e3ae99f
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_files.c b/pkg/runtime/games/p3d/p3d_persona4_files.c
 new file mode 100644
-index 0000000..f958bed
+index 0000000..71f518f
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_files.c
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,309 @@
 +// The names of Persona 4's files, and what is changed in them as they are read.
 +// How the port is put together: p3d_persona4.c.
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE // memmem, strcasestr
++#endif
 +#include "p3d_persona4_parts.h"
 +
 +#include "p3d_face_badge.h"
@@ -20696,7 +20703,7 @@ index 0000000..f958bed
 +// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
 +// "ground:..." is one of Persona 4's backgrounds, whose picture has to be moved.
 +// "faces:..." is any sheet of the game's disc that is large enough: p3d_hook_file_read puts the faces in its place.
-+// "names:..." is a sheet of song titles that p3d_hook_file_read turns into those of Persona 4's songs.
++// "names:..." is a sheet of song titles; p3d_hook_file_read puts the names of Persona 4's songs in its place.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
 +    if (!strncmp((const char *)ctx->mem_base + *path, POSE_MARK, sizeof POSE_MARK - 1)) *path += POSE_LENGTH;
 +    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
@@ -20770,6 +20777,29 @@ index 0000000..f958bed
 +    help->own = own[choice % OWN].data, help->own_size = own[choice % OWN].size;
 +}
 +
++// The names of Persona 4's songs are made of the titles in the menu packs, mainmenu/init_p3.bin and init_p5.bin (F_, G_, I_,
++// S_ for other languages), while those are read. The names' own sheets are asked for after the packs.
++static Bytes g_song_names[2]; // for Persona 3's menus, Persona 5's
++static void make_names(const uint8_t *pack, size_t size, int five) {
++    enum { NAME = 32, HEAD = NAME + 4 }; // a count, then {name, size, data}
++    uint32_t count = 0, length = 0;
++    if (size >= 4) memcpy(&count, pack, 4);
++    Bytes *names = &g_song_names[five];
++    for (size_t at = 4; count-- && at + HEAD <= size && !names->data; at += HEAD + length) {
++        memcpy(&length, pack + at + NAME, 4);
++        if (length > size - at - HEAD) break;
++        if (!memmem(pack + at, NAME, "music_title", 11)) continue;
++        uint32_t used = 0; // the entry may be longer than its file
++        if (length >= 12) memcpy(&used, pack + at + HEAD + 8, 4);
++        if (used > length || !(names->data = malloc(length))) break;
++        memcpy(names->data, pack + at + HEAD, length);
++        names->size = used;
++        if (!p3d_song_names(names->data, length, five ? 5 : 3)) free(names->data), *names = (Bytes){0};
++        break;
++    }
++    if (!names->data) fprintf(stderr, "[persona4] the titles of Persona %d's songs have another format\n", five ? 5 : 3);
++}
++
 +// Before 0x20c614 `mov dword ptr [r14 + 0x4], 0x12`: the file of the request r14 was read.
 +void p3d_hook_file_read(GuestContext *ctx) {
 +    enum { PATH = 0x8, SIZE = 0x88, DATA = 0x98 };
@@ -20796,9 +20826,16 @@ index 0000000..f958bed
 +        else p4_has_face = 0, fprintf(stderr, "[persona4] %s is too small for the faces\n", path);
 +        return;
 +    }
++    if (strcasestr(path, "init_p3.bin") || strcasestr(path, "init_p5.bin")) {
++        make_names(ctx->mem_base + data, MEM_U32(request + SIZE), strcasestr(path, "init_p5.bin") != NULL);
++        return;
++    }
 +    if (!strncmp(path, NAMES_MARK, sizeof NAMES_MARK - 1)) {
-+        if (!p3d_song_names(ctx->mem_base + data, MEM_U32(request + SIZE), strstr(path, "_p5d") ? 5 : 3))
-+            fprintf(stderr, "[persona4] %s has another format; the songs have wrong names\n", path);
++        Bytes *names = &g_song_names[strstr(path, "_p5d") != NULL];
++        if (names->data && names->size <= MEM_U32(request + SIZE)) memcpy(ctx->mem_base + data, names->data, names->size);
++        else fprintf(stderr, "[persona4] no names of songs for %s; they are wrong\n", path);
++        free(names->data);
++        *names = (Bytes){0};
 +        return;
 +    }
 +    const int ground = !strncmp(path, GROUND_MARK, sizeof GROUND_MARK - 1);
@@ -22134,13 +22171,14 @@ index 0000000..69ec280
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_song.c b/pkg/runtime/games/p3d/p3d_persona4_song.c
 new file mode 100644
-index 0000000..f445414
+index 0000000..c5a2b2d
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_song.c
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,622 @@
 +// A Persona 4 song while it is played: its display, the talk, the titles, the results and the wipe before it.
 +// How the port is put together: p3d_persona4.c.
 +#include "p3d_persona4_parts.h"
++#include "p3d_other_game.h"
 +
 +void ps4_hook_p3d_gameplay_input(GuestContext *ctx); // ps4_p3d_menu_mouse.c
 +void ps4_hook_p3d_scratch_option(GuestContext *ctx);
@@ -22556,6 +22594,9 @@ index 0000000..f445414
 +#define PART_OF_4 0x4000u
 +static uint64_t g_titles[2]; // Persona 3's lettering, Persona 5's
 +
++// Whether the menus can look like Persona 3's (0), Persona 5's (1).
++static int names_wanted(int look) { return p3d_other_game_ready() || (p3d_title_menu_look() == 5) == look; }
++
 +uint64_t p4_static_text(GuestContext *ctx, int which) {
 +    static uint64_t page;
 +    if (!page) {
@@ -22606,22 +22647,24 @@ index 0000000..f445414
 +    add_shaders(ctx);
 +    const uint64_t list = ctx->rbx;
 +    ctx->r8 = 0;
-+    for (int i = 0; i < 2; i++) p4_call(ctx, AT(0x203a40), list, 0xf5, p4_static_text(ctx, TITLES + i), p4_static_text(ctx, TITLE_FILES + i));
++    for (int i = 0; i < 2; i++)
++        if (names_wanted(i)) p4_call(ctx, AT(0x203a40), list, 0xf5, p4_static_text(ctx, TITLES + i), p4_static_text(ctx, TITLE_FILES + i));
 +    if (p4_has_face) p4_call(ctx, AT(0x203a40), list, 0xf5, p4_static_text(ctx, FACES), p4_static_text(ctx, FACES_FILE));
 +}
 +
 +uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) {
 +    if (!p3d_persona4_song(song) || song == 31 || song == 32) return 0;
 +    for (int i = 0; i < 2; i++)
-+        if (!g_titles[i]) g_titles[i] = p4_call(ctx, AT(0xd8a80), p4_static_text(ctx, TITLES + i), 0, 0, 0);
++        if (!g_titles[i] && names_wanted(i)) g_titles[i] = p4_call(ctx, AT(0xd8a80), p4_static_text(ctx, TITLES + i), 0, 0, 0);
 +    p4_find_faces(ctx);
 +    ctx->rdi = song;
-+    return g_titles[0] && g_titles[1] ? PART_OF_4 | song : 0;
++    return g_titles[p3d_title_look() == 5] ? PART_OF_4 | song : 0;
 +}
 +
 +void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part) {
 +    const uint32_t p = (uint32_t)*part;
-+    if (g_titles[0] && p > PART_OF_4 && p <= PART_OF_4 + SONGS) *sheet = g_titles[p3d_title_look() == 5], *part = p - PART_OF_4;
++    const uint64_t names = g_titles[p3d_title_look() == 5];
++    if (names && p > PART_OF_4 && p <= PART_OF_4 + SONGS) *sheet = names, *part = p - PART_OF_4;
 +    // The faces in the menus: group (title - 1), part (character - 1). Persona 4's have a sheet of
 +    // their own (p3d_face_badge.h).
 +    enum { NO_FACES = 0xffff0000u, ANYONE = 0x20002 };
@@ -28386,114 +28429,133 @@ index 0000000..04a4c79
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_song_letters.h b/pkg/runtime/games/p3d/p3d_song_letters.h
 new file mode 100644
-index 0000000..6819bf1
+index 0000000..0b5fe5c
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_song_letters.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,117 @@
 +// Written by tools/dev/title_letters.py: where the letters of the song titles are in the games' pictures.
 +// Letter, small, picture, left, top, width, height, height above the line, free on its left and right in 1/8 points.
 +
 +static const SongLetter kLetters3[] = {
-+    {'!', 0, 41, 165, 5, 10, 40, 39, 19, 20}, {'\'', 0, 10, 379, 33, 7, 17, 40, 20, 20},
-+    {'(', 1, 3, 5, 63, 13, 38, 32, 20, 1}, {')', 1, 6, 397, 63, 12, 38, 32, 6, 20},
-+    {',', 0, 55, 234, 34, 11, 19, 10, 9, 12}, {'-', 0, 24, 429, 56, 18, 6, 16, 16, 18},
-+    {'-', 1, 28, 4, 82, 14, 5, 13, 16, 18}, {'.', 0, 30, 357, 35, 11, 10, 9, 12, 13},
-+    {'.', 1, 21, 165, 88, 8, 8, 7, 12, 13}, {'0', 1, 43, 526, 64, 26, 32, 31, 15, 15},
-+    {'1', 1, 43, 555, 64, 16, 32, 31, 15, 41}, {'2', 1, 43, 500, 64, 23, 32, 31, 16, 15},
-+    {'3', 0, 37, 42, 5, 30, 41, 39, 26, 17}, {'3', 1, 43, 580, 64, 24, 32, 31, 26, 17},
-+    {'A', 0, 12, 198, 5, 39, 40, 39, 1, 4}, {'A', 1, 43, 196, 65, 31, 31, 30, 1, 4}, {'B', 0, 1, 5, 6, 33, 39, 38, 20, 14},
-+    {'C', 0, 4, 341, 5, 36, 41, 39, 11, 10}, {'C', 1, 43, 353, 64, 28, 32, 31, 11, 10},
-+    {'D', 0, 2, 156, 6, 37, 39, 38, 22, 9}, {'D', 1, 19, 20, 65, 29, 31, 30, 22, 9},
-+    {'E', 0, 53, 124, 6, 31, 39, 38, 15, 6}, {'E', 1, 9, 237, 65, 25, 31, 30, 15, 6},
-+    {'F', 0, 51, 142, 6, 29, 39, 38, 22, 14}, {'F', 1, 43, 402, 65, 23, 31, 30, 22, 14},
-+    {'G', 0, 55, 271, 5, 37, 41, 39, 12, 15}, {'H', 0, 14, 5, 5, 35, 40, 39, 22, 23},
-+    {'H', 1, 3, 20, 64, 28, 32, 31, 22, 23}, {'I', 0, 35, 205, 33, 10, 40, 39, 19, 24},
-+    {'I', 1, 9, 300, 65, 8, 31, 30, 19, 24}, {'J', 0, 8, 169, 65, 25, 40, 39, 6, 25},
-+    {'J', 1, 5, 149, 64, 20, 32, 31, 6, 25}, {'K', 0, 8, 23, 65, 33, 40, 39, 16, 1},
-+    {'K', 1, 11, 182, 65, 27, 31, 30, 16, 1}, {'L', 0, 8, 5, 5, 30, 40, 39, 19, 8}, {'L', 1, 4, 113, 65, 24, 31, 30, 19, 8},
-+    {'M', 0, 2, 4, 5, 41, 40, 39, 18, 23}, {'M', 1, 6, 116, 65, 32, 31, 30, 18, 23},
-+    {'N', 0, 1, 182, 5, 34, 40, 39, 21, 22}, {'N', 1, 3, 164, 64, 27, 32, 31, 21, 22},
-+    {'O', 0, 12, 292, 5, 41, 41, 39, 9, 10}, {'O', 1, 4, 78, 64, 32, 32, 31, 9, 10},
-+    {'P', 0, 7, 141, 34, 34, 39, 38, 20, 13}, {'P', 1, 21, 54, 65, 27, 31, 30, 20, 13},
-+    {'R', 0, 60, 45, 36, 36, 39, 39, 20, 3}, {'R', 1, 9, 207, 65, 29, 31, 30, 20, 3},
-+    {'S', 0, 7, 3, 33, 32, 40, 39, 11, 10}, {'S', 1, 11, 136, 64, 25, 32, 31, 11, 10}, {'T', 0, 11, 2, 6, 36, 39, 38, 5, 8},
-+    {'U', 0, 8, 386, 5, 35, 40, 39, 15, 21}, {'U', 1, 11, 105, 65, 28, 31, 30, 15, 21},
-+    {'V', 0, 32, 2, 5, 38, 40, 40, 4, 4}, {'W', 0, 4, 2, 5, 50, 40, 39, 6, 7}, {'Y', 0, 59, 198, 7, 37, 40, 40, 4, 4},
-+    {'Z', 0, 53, 88, 6, 33, 39, 38, 10, 12}, {'a', 0, 1, 62, 16, 28, 29, 28, 5, 4}, {'a', 1, 3, 194, 73, 22, 23, 22, 5, 4},
-+    {'b', 0, 45, 68, 1, 29, 42, 42, 18, 13}, {'b', 1, 16, 251, 63, 23, 33, 32, 18, 13},
-+    {'c', 0, 2, 324, 17, 26, 28, 27, 11, 11}, {'c', 1, 5, 209, 73, 21, 23, 22, 11, 11},
-+    {'d', 0, 1, 123, 3, 30, 42, 41, 5, 24}, {'d', 1, 3, 62, 63, 23, 33, 32, 5, 24}, {'e', 0, 1, 220, 17, 27, 28, 27, 7, 11},
-+    {'e', 1, 1, 220, 73, 22, 23, 22, 7, 11}, {'f', 0, 13, 230, 3, 21, 42, 41, 2, 2}, {'g', 0, 8, 51, 15, 28, 41, 29, 7, 8},
-+    {'g', 1, 3, 217, 72, 22, 33, 23, 7, 8}, {'h', 0, 6, 298, 3, 27, 42, 41, 15, 20},
-+    {'h', 1, 11, 296, 63, 21, 33, 32, 15, 20}, {'i', 0, 2, 374, 4, 10, 41, 40, 14, 16},
-+    {'i', 1, 1, 352, 63, 8, 33, 32, 14, 16}, {'k', 0, 30, 122, 3, 27, 42, 41, 15, 0},
-+    {'k', 1, 3, 112, 63, 21, 33, 32, 15, 0}, {'l', 0, 4, 380, 3, 9, 42, 41, 22, 29},
-+    {'m', 0, 21, 204, 17, 41, 28, 27, 19, 20}, {'m', 1, 1, 316, 73, 33, 23, 22, 19, 20},
-+    {'n', 0, 2, 420, 17, 27, 28, 27, 16, 21}, {'n', 1, 3, 264, 73, 21, 23, 22, 16, 21},
-+    {'o', 0, 2, 387, 17, 30, 28, 27, 7, 9}, {'o', 1, 11, 270, 73, 24, 23, 22, 7, 9},
-+    {'p', 0, 6, 104, 17, 29, 39, 27, 18, 11}, {'p', 1, 1, 196, 73, 23, 31, 22, 18, 11},
-+    {'r', 0, 1, 42, 17, 19, 28, 27, 19, 7}, {'r', 1, 19, 315, 73, 15, 23, 22, 19, 7},
-+    {'s', 0, 2, 78, 16, 24, 29, 28, 7, 10}, {'s', 1, 5, 111, 73, 19, 23, 22, 7, 10}, {'t', 0, 2, 249, 8, 20, 37, 36, 2, 4},
-+    {'t', 1, 11, 219, 66, 16, 30, 29, 2, 4}, {'u', 0, 2, 293, 17, 27, 28, 27, 17, 21},
-+    {'u', 1, 1, 48, 74, 21, 22, 21, 17, 21}, {'v', 1, 59, 95, 76, 23, 22, 21, 7, 9},
-+    {'w', 0, 1, 248, 17, 46, 28, 27, 4, 11}, {'x', 1, 6, 373, 73, 23, 23, 22, -2, 6},
-+    {'y', 0, 9, 194, 17, 31, 39, 27, 1, 2}, {'y', 1, 1, 71, 73, 24, 31, 22, 1, 2},
-+    {'z', 1, 12, 233, 74, 21, 22, 21, 20, 15},
++    {'!', 0, 41, 158, 3, 10, 42, 40, 11, -8}, {'\'', 0, 27, 173, 4, 9, 18, 40, 7, 8},
++    {'(', 1, 1, 6, 62, 15, 38, 33, -8, 10}, {')', 1, 4, 281, 62, 15, 38, 33, -1, -8},
++    {',', 0, 55, 220, 34, 10, 16, 8, 7, 3}, {'-', 1, 28, 6, 80, 13, 7, 15, -1, -1}, {'.', 0, 30, 315, 36, 10, 10, 8, 8, 15},
++    {'.', 1, 17, 37, 94, 9, 8, 6, 8, 15}, {'0', 1, 43, 476, 65, 22, 33, 31, -2, 4},
++    {'1', 1, 43, 499, 66, 16, 31, 30, 4, 25}, {'2', 1, 43, 454, 65, 23, 32, 31, -3, -2},
++    {'3', 0, 37, 35, 5, 27, 39, 37, 3, 2}, {'3', 1, 43, 520, 65, 22, 33, 31, 3, 2}, {'A', 0, 28, 1, 3, 40, 40, 39, -17, -8},
++    {'A', 1, 19, 184, 63, 33, 33, 32, -17, -8}, {'B', 0, 1, 5, 5, 31, 40, 39, 13, 6},
++    {'C', 0, 58, 205, 3, 35, 42, 40, -3, 2}, {'C', 1, 43, 335, 63, 30, 35, 33, -3, 2},
++    {'D', 0, 2, 137, 5, 37, 40, 39, 15, 8}, {'D', 1, 19, 23, 63, 31, 33, 32, 15, 8},
++    {'E', 0, 53, 125, 6, 26, 40, 39, 16, 7}, {'E', 1, 9, 225, 64, 22, 33, 32, 16, 7},
++    {'F', 0, 35, 5, 31, 25, 40, 39, 13, 2}, {'F', 1, 43, 377, 64, 22, 33, 32, 13, 2},
++    {'G', 0, 55, 245, 2, 37, 42, 40, 3, 17}, {'H', 0, 35, 332, 31, 35, 40, 39, 13, 25},
++    {'H', 1, 3, 23, 63, 30, 33, 32, 13, 25}, {'I', 0, 35, 168, 31, 9, 40, 39, 14, 26},
++    {'I', 1, 43, 326, 64, 7, 33, 32, 14, 26}, {'J', 1, 5, 133, 63, 18, 34, 32, -11, 15},
++    {'K', 0, 56, 137, 4, 36, 40, 39, 4, -14}, {'K', 1, 11, 163, 63, 30, 33, 32, 4, -14},
++    {'L', 0, 8, 4, 4, 25, 40, 39, 13, -6}, {'L', 1, 4, 108, 63, 21, 33, 32, 13, -6}, {'M', 0, 5, 145, 5, 46, 40, 39, -3, 9},
++    {'M', 1, 6, 106, 63, 38, 33, 32, -3, 9}, {'N', 0, 1, 161, 5, 36, 40, 39, 13, 21},
++    {'N', 1, 3, 159, 63, 30, 33, 32, 13, 21}, {'O', 0, 12, 261, 4, 41, 42, 40, -2, 10},
++    {'O', 1, 21, 21, 63, 35, 35, 33, -2, 10}, {'P', 0, 7, 118, 33, 30, 40, 39, 13, -3},
++    {'P', 1, 21, 58, 64, 24, 33, 32, 13, -3}, {'Q', 0, 46, 250, 2, 42, 49, 40, 0, 2},
++    {'R', 0, 56, 376, 4, 31, 40, 39, 12, -10}, {'R', 1, 9, 198, 64, 26, 33, 32, 12, -10},
++    {'S', 0, 7, 2, 32, 26, 42, 40, 1, 4}, {'S', 1, 11, 129, 62, 22, 35, 33, 1, 4}, {'T', 0, 11, 2, 5, 34, 40, 39, -15, -29},
++    {'T', 1, 4, 47, 63, 28, 33, 32, -15, -29}, {'U', 0, 8, 325, 4, 36, 41, 39, 13, 18},
++    {'U', 1, 11, 97, 63, 30, 34, 32, 13, 18}, {'V', 0, 32, 2, 4, 38, 40, 39, -13, -8},
++    {'W', 0, 12, 2, 5, 54, 40, 39, -11, -18}, {'X', 1, 9, 296, 64, 31, 33, 32, -7, -2},
++    {'Y', 0, 20, 309, 5, 35, 40, 39, -16, -38}, {'Y', 1, 1, 20, 63, 29, 33, 32, -16, -38},
++    {'Z', 0, 53, 88, 6, 35, 40, 39, 0, 0}, {'a', 0, 1, 56, 15, 28, 31, 29, -2, -6},
++    {'a', 1, 3, 190, 71, 24, 26, 24, -2, -6}, {'b', 0, 45, 66, 2, 28, 41, 39, 14, 10},
++    {'b', 1, 16, 234, 63, 23, 34, 32, 14, 10}, {'c', 0, 32, 78, 14, 25, 31, 29, 1, 1},
++    {'c', 1, 5, 189, 71, 21, 26, 24, 1, 1}, {'d', 0, 1, 115, 5, 28, 41, 39, 3, 18}, {'d', 1, 3, 65, 63, 24, 34, 32, 3, 18},
++    {'e', 0, 1, 200, 15, 28, 31, 29, -1, 3}, {'e', 1, 3, 90, 71, 23, 26, 24, -1, 3},
++    {'f', 0, 13, 198, 4, 20, 41, 40, -10, -32}, {'g', 0, 8, 42, 9, 29, 44, 34, 0, -14},
++    {'g', 1, 20, 224, 67, 24, 37, 28, 0, -14}, {'h', 0, 6, 272, 5, 27, 40, 39, 14, 17},
++    {'h', 1, 14, 270, 64, 22, 33, 32, 14, 17}, {'i', 0, 2, 339, 4, 9, 41, 40, 14, 18},
++    {'i', 1, 1, 334, 62, 8, 34, 33, 14, 18}, {'k', 0, 30, 113, 5, 27, 40, 39, 14, -17},
++    {'k', 1, 9, 154, 64, 22, 33, 32, 14, -17}, {'l', 0, 5, 299, 5, 8, 40, 39, 14, 18},
++    {'m', 0, 11, 50, 15, 43, 30, 29, 8, 17}, {'m', 1, 1, 296, 71, 35, 25, 24, 8, 17},
++    {'n', 0, 9, 88, 17, 26, 30, 29, 14, 18}, {'n', 1, 14, 217, 72, 22, 25, 24, 14, 18},
++    {'o', 0, 2, 350, 15, 30, 31, 29, -2, 1}, {'o', 1, 11, 249, 71, 25, 26, 24, -2, 1},
++    {'p', 0, 5, 102, 15, 28, 39, 29, 14, 2}, {'p', 1, 1, 162, 71, 24, 32, 24, 14, 2},
++    {'r', 0, 2, 246, 15, 18, 30, 29, 14, -6}, {'r', 1, 19, 304, 71, 16, 25, 24, 14, -6},
++    {'s', 0, 1, 377, 15, 21, 31, 29, -1, 1}, {'s', 1, 14, 251, 72, 18, 26, 24, -1, 1},
++    {'t', 0, 8, 98, 7, 21, 38, 36, -17, -5}, {'t', 1, 11, 200, 66, 17, 31, 29, -17, -5},
++    {'u', 0, 2, 265, 16, 27, 30, 28, 13, 18}, {'u', 1, 1, 46, 72, 22, 25, 23, 13, 18},
++    {'v', 1, 21, 92, 73, 24, 24, 23, -17, -14}, {'w', 0, 1, 228, 16, 43, 29, 28, -3, -7},
++    {'x', 1, 1, 342, 72, 24, 24, 23, -7, -5}, {'y', 0, 9, 176, 18, 29, 38, 28, -17, -8},
++    {'y', 1, 28, 293, 72, 24, 32, 23, -17, -8}, {'z', 0, 27, 330, 16, 26, 29, 28, -2, 0},
++    {'z', 1, 12, 214, 72, 22, 24, 23, -2, 0},
++};
++// Pairs that stand closer together or further apart than their letters say, in 1/8 points.
++static const SongPair kPairs3[] = {
++    {'\'', 's', 8}, {'1', '3', 25}, {'A', 'T', -32}, {'C', 'h', 8}, {'J', 'u', 15}, {'K', 'o', -9}, {'L', 'S', 9},
++    {'M', 'U', 10}, {'O', 'V', -13}, {'T', 'L', 29}, {'T', 'Y', 29}, {'T', 'a', -9}, {'T', 'h', 23}, {'T', 'i', 23},
++    {'T', 'o', -9}, {'T', 'r', -9}, {'T', 's', -16}, {'V', 'o', -30}, {'W', 'a', -12}, {'W', 'h', 20}, {'W', 'i', 12},
++    {'W', 'o', -12}, {'a', 'j', -15}, {'a', 'r', 8}, {'b', 'a', -14}, {'e', '!', 11}, {'e', 'm', 9}, {'k', 'e', -8},
++    {'k', 'o', -16}, {'o', 'w', -15}, {'r', '.', -28}, {'r', 'e', -10}, {'r', 't', 14}, {'s', 't', 8},
 +};
 +static const SongLetter kLetters5[] = {
-+    {'!', 0, 59, 169, 5, 11, 38, 37, 16, 20}, {'\'', 0, 2, 227, 33, 11, 13, 37, 17, 24},
-+    {'(', 1, 8, 3, 63, 12, 36, 31, 20, 2}, {')', 1, 21, 163, 63, 13, 36, 31, -10, 20},
-+    {',', 0, 2, 227, 33, 11, 13, 9, 17, 24}, {'-', 1, 46, 3, 80, 15, 6, 14, 9, 12},
-+    {'.', 0, 34, 338, 33, 11, 10, 10, 16, 22}, {'.', 1, 21, 153, 86, 9, 8, 8, 16, 22},
-+    {'0', 1, 61, 495, 64, 23, 31, 30, 15, 26}, {'1', 1, 61, 524, 65, 14, 29, 29, 26, 36},
-+    {'2', 1, 61, 469, 64, 23, 30, 30, 12, 15}, {'3', 0, 55, 39, 5, 30, 39, 38, 24, 16},
-+    {'3', 1, 61, 546, 64, 24, 31, 30, 24, 16}, {'A', 0, 46, 1, 5, 39, 38, 38, 7, 2},
-+    {'A', 1, 61, 188, 65, 30, 29, 29, 7, 2}, {'B', 0, 4, 5, 6, 34, 37, 37, 19, 7}, {'C', 0, 17, 214, 5, 36, 39, 38, 14, 13},
-+    {'C', 1, 61, 335, 64, 28, 31, 30, 14, 13}, {'D', 0, 1, 341, 34, 35, 37, 37, 23, 15},
-+    {'D', 1, 46, 21, 65, 27, 29, 29, 23, 15}, {'E', 0, 35, 121, 6, 29, 37, 37, 19, 10},
-+    {'E', 1, 13, 85, 65, 23, 29, 29, 19, 10}, {'F', 0, 12, 362, 6, 27, 37, 37, 22, 5},
-+    {'F', 1, 12, 189, 65, 22, 29, 29, 22, 5}, {'G', 0, 2, 260, 5, 36, 39, 37, 18, 19},
-+    {'H', 0, 52, 413, 33, 34, 38, 38, 17, 21}, {'I', 0, 1, 179, 33, 11, 38, 38, 17, 19},
-+    {'I', 1, 61, 324, 65, 8, 29, 29, 17, 19}, {'J', 0, 18, 2, 33, 28, 39, 38, 20, 20},
-+    {'K', 0, 3, 5, 33, 32, 38, 38, 18, 3}, {'K', 1, 4, 161, 65, 25, 29, 29, 18, 3},
-+    {'L', 0, 35, 260, 6, 26, 37, 37, 20, -4}, {'L', 1, 4, 70, 65, 21, 29, 29, 20, -4},
-+    {'M', 0, 13, 332, 5, 39, 38, 38, 21, 26}, {'M', 1, 8, 17, 65, 31, 29, 29, 21, 26},
-+    {'N', 0, 22, 127, 33, 32, 38, 38, 23, 22}, {'N', 1, 13, 111, 65, 25, 29, 29, 23, 22},
-+    {'O', 0, 2, 575, 5, 39, 39, 37, 9, 16}, {'O', 1, 21, 16, 64, 31, 31, 30, 9, 16}, {'P', 0, 11, 5, 34, 32, 37, 37, 16, 5},
-+    {'P', 1, 21, 50, 65, 25, 29, 29, 16, 5}, {'R', 0, 1, 5, 34, 34, 37, 37, 18, 7}, {'R', 1, 2, 232, 65, 27, 29, 29, 18, 7},
-+    {'S', 0, 15, 126, 5, 32, 39, 38, 7, 11}, {'S', 1, 4, 119, 64, 26, 31, 30, 7, 11},
-+    {'T', 0, 2, 681, 6, 31, 37, 36, -2, 0}, {'U', 0, 2, 159, 5, 30, 39, 37, 17, 24},
-+    {'U', 1, 4, 92, 65, 24, 30, 29, 17, 24}, {'V', 0, 4, 254, 5, 35, 38, 38, 2, 4}, {'W', 0, 2, 3, 5, 45, 38, 37, 1, 8},
-+    {'Y', 0, 41, 186, 5, 35, 38, 38, 4, 4}, {'Z', 0, 35, 86, 6, 31, 37, 37, 20, 20}, {'a', 0, 2, 50, 14, 29, 29, 28, 11, 6},
-+    {'a', 1, 2, 40, 71, 23, 23, 23, 11, 6}, {'b', 0, 26, 254, 5, 28, 38, 38, 18, 16},
-+    {'b', 1, 5, 96, 65, 22, 29, 29, 18, 16}, {'c', 0, 11, 72, 42, 28, 29, 29, 12, 13},
-+    {'c', 1, 14, 92, 71, 22, 23, 23, 12, 13}, {'d', 0, 32, 100, 5, 29, 38, 38, 12, 19},
-+    {'d', 1, 46, 206, 65, 22, 29, 29, 12, 19}, {'e', 0, 1, 439, 42, 29, 29, 29, 9, 16},
-+    {'e', 1, 2, 260, 71, 23, 23, 23, 9, 16}, {'f', 0, 3, 235, 33, 17, 38, 38, 6, 5}, {'f', 1, 5, 55, 64, 15, 30, 30, 6, 5},
-+    {'g', 0, 4, 207, 14, 28, 36, 29, 12, 23}, {'g', 1, 17, 221, 71, 22, 29, 23, 12, 23},
-+    {'h', 0, 1, 260, 33, 28, 38, 38, 10, 13}, {'h', 1, 4, 269, 65, 23, 29, 29, 10, 13},
-+    {'i', 0, 1, 41, 33, 10, 38, 38, 7, 13}, {'i', 1, 2, 318, 65, 8, 29, 29, 7, 13}, {'k', 0, 2, 82, 5, 26, 38, 37, 15, 2},
-+    {'k', 1, 2, 196, 65, 21, 29, 29, 15, 2}, {'l', 0, 4, 41, 5, 10, 38, 38, 8, 13}, {'m', 0, 4, 120, 14, 39, 29, 29, 9, 17},
-+    {'m', 1, 2, 285, 71, 31, 23, 23, 9, 17}, {'n', 0, 1, 194, 42, 28, 29, 29, 14, 13},
-+    {'n', 1, 2, 162, 71, 22, 23, 23, 14, 13}, {'o', 0, 3, 202, 41, 30, 30, 30, 10, 13},
-+    {'o', 1, 2, 136, 71, 23, 24, 23, 10, 13}, {'p', 0, 2, 194, 14, 29, 36, 28, 15, 15},
-+    {'p', 1, 46, 101, 71, 23, 28, 23, 15, 15}, {'r', 0, 2, 776, 14, 19, 29, 28, 12, -4},
-+    {'r', 1, 2, 120, 71, 15, 23, 23, 12, -4}, {'s', 0, 1, 410, 42, 26, 29, 29, 8, 14},
-+    {'s', 1, 5, 183, 71, 21, 23, 23, 8, 14}, {'t', 0, 1, 240, 34, 18, 37, 37, -2, 6},
-+    {'t', 1, 12, 281, 65, 14, 29, 29, -2, 6}, {'u', 0, 2, 618, 14, 27, 29, 28, 17, 15},
-+    {'u', 1, 5, 71, 71, 21, 23, 23, 17, 15}, {'v', 0, 1, 53, 42, 27, 29, 29, 4, 3}, {'v', 1, 21, 89, 71, 21, 23, 23, 4, 3},
-+    {'w', 0, 14, 173, 14, 38, 29, 29, 6, 10}, {'x', 1, 46, 540, 71, 20, 23, 23, 7, 9},
-+    {'y', 0, 6, 240, 14, 27, 36, 29, 1, 1}, {'y', 1, 28, 287, 71, 22, 29, 23, 1, 1},
-+    {'z', 1, 6, 212, 72, 20, 22, 22, 12, 9},
++    {'!', 0, 59, 154, 5, 14, 37, 35, 1, -8}, {'\'', 0, 45, 166, 5, 9, 16, 36, 4, 2}, {'(', 1, 8, 2, 62, 12, 34, 29, -8, -6},
++    {')', 1, 61, 489, 63, 13, 34, 29, -5, -8}, {',', 0, 2, 218, 29, 14, 18, 9, -19, 4},
++    {'-', 1, 46, 1, 79, 15, 7, 13, -8, -3}, {'.', 0, 34, 324, 29, 12, 11, 9, 1, -1}, {'.', 1, 21, 133, 85, 9, 9, 7, 1, -1},
++    {'0', 1, 61, 426, 66, 27, 28, 26, 2, -5}, {'1', 1, 61, 451, 66, 16, 27, 26, -5, 3},
++    {'2', 1, 61, 402, 66, 24, 27, 26, -9, 2}, {'3', 0, 55, 32, 5, 29, 37, 35, 0, 0},
++    {'3', 1, 61, 467, 66, 23, 28, 26, 0, 0}, {'A', 0, 46, 0, 7, 40, 35, 34, -23, -15},
++    {'A', 1, 4, 11, 66, 29, 27, 26, -23, -15}, {'B', 0, 4, 5, 6, 31, 35, 34, 11, -2},
++    {'C', 0, 45, 434, 7, 38, 36, 34, -1, -17}, {'C', 1, 61, 295, 66, 28, 28, 26, -1, -17},
++    {'D', 0, 1, 321, 33, 40, 35, 34, 11, 4}, {'D', 1, 41, 33, 66, 31, 27, 26, 11, 4},
++    {'E', 0, 35, 120, 4, 24, 35, 34, 13, -3}, {'E', 1, 13, 77, 66, 19, 27, 26, 13, -3},
++    {'F', 0, 35, 204, 4, 24, 35, 34, 11, -16}, {'F', 1, 61, 335, 66, 18, 27, 26, 11, -16},
++    {'G', 0, 2, 249, 3, 39, 37, 35, 0, 7}, {'H', 0, 5, 5, 4, 38, 35, 34, 10, 6}, {'I', 0, 1, 162, 33, 13, 35, 34, 16, 13},
++    {'I', 1, 13, 65, 66, 10, 27, 26, 16, 13}, {'J', 1, 2, 13, 66, 12, 31, 26, 0, 0},
++    {'K', 0, 38, 130, 7, 35, 35, 34, 12, -25}, {'K', 1, 4, 131, 66, 27, 27, 26, 12, -25},
++    {'L', 0, 35, 245, 4, 25, 35, 34, 20, -16}, {'L', 1, 4, 58, 66, 19, 27, 26, 20, -16},
++    {'M', 0, 13, 309, 5, 50, 35, 34, -11, -1}, {'M', 1, 61, 197, 66, 38, 27, 26, -11, -1},
++    {'N', 0, 22, 121, 33, 36, 35, 34, 6, 7}, {'N', 1, 13, 96, 66, 27, 27, 26, 6, 7}, {'O', 0, 2, 545, 3, 43, 37, 35, -3, 1},
++    {'O', 1, 21, 13, 66, 32, 28, 26, -3, 1}, {'P', 0, 56, 125, 6, 30, 35, 34, 15, -13},
++    {'P', 1, 21, 46, 66, 23, 27, 26, 15, -13}, {'R', 0, 21, 44, 5, 34, 35, 34, 8, -21},
++    {'R', 1, 2, 202, 65, 26, 27, 26, 8, -21}, {'S', 0, 32, 3, 3, 28, 36, 34, -3, -2},
++    {'S', 1, 4, 103, 66, 21, 28, 26, -3, -2}, {'T', 0, 38, 587, 7, 32, 35, 34, -21, -57},
++    {'T', 1, 4, 34, 66, 25, 27, 26, -21, -57}, {'U', 0, 2, 154, 4, 35, 36, 34, 11, 13},
++    {'U', 1, 61, 235, 66, 27, 28, 26, 11, 13}, {'V', 0, 50, 2, 5, 38, 35, 34, -15, -29},
++    {'W', 0, 2, 2, 4, 57, 35, 34, -13, -23}, {'Y', 0, 18, 2, 36, 35, 34, 31, -2, -16},
++    {'Y', 1, 12, 11, 66, 27, 27, 26, -10, -24}, {'Z', 0, 35, 86, 5, 33, 33, 34, 0, 1},
++    {'a', 0, 4, 324, 15, 30, 27, 25, -14, -15}, {'a', 1, 6, 246, 73, 23, 21, 19, -14, -15},
++    {'b', 0, 22, 252, 30, 31, 39, 37, 8, 5}, {'b', 1, 5, 85, 64, 23, 30, 28, 8, 5},
++    {'c', 0, 36, 3, 44, 26, 27, 25, -7, -10}, {'c', 1, 28, 191, 73, 19, 21, 19, -7, -10},
++    {'d', 0, 32, 325, 0, 31, 39, 37, -5, 10}, {'d', 1, 14, 96, 64, 23, 30, 28, -5, 10},
++    {'e', 0, 1, 275, 42, 28, 27, 25, -6, -1}, {'e', 1, 5, 107, 73, 21, 21, 19, -6, -1},
++    {'f', 0, 3, 215, 30, 25, 38, 37, -17, -48}, {'g', 0, 4, 205, 15, 32, 39, 25, -9, -21},
++    {'h', 0, 1, 245, 30, 30, 38, 37, 6, 6}, {'h', 1, 4, 228, 64, 23, 29, 28, 6, 6}, {'i', 0, 4, 161, 4, 12, 37, 36, 5, 13},
++    {'i', 1, 2, 281, 64, 10, 28, 27, 5, 13}, {'k', 0, 13, 407, 2, 30, 38, 37, 5, -17},
++    {'k', 1, 6, 225, 64, 23, 29, 28, 5, -17}, {'l', 0, 4, 36, 3, 12, 38, 37, 3, 13}, {'m', 0, 4, 113, 15, 47, 26, 25, 1, 6},
++    {'m', 1, 2, 246, 72, 36, 20, 19, 1, 6}, {'n', 0, 1, 177, 42, 30, 26, 25, 3, 7}, {'n', 1, 4, 178, 73, 23, 20, 19, 3, 7},
++    {'o', 0, 4, 49, 15, 32, 27, 25, -7, 1}, {'o', 1, 4, 154, 73, 24, 21, 19, -7, 1}, {'p', 0, 3, 91, 42, 31, 39, 25, 1, 6},
++    {'p', 1, 46, 88, 73, 23, 30, 19, 1, 6}, {'r', 0, 3, 150, 43, 23, 25, 24, 2, -30},
++    {'r', 1, 21, 120, 73, 18, 20, 19, 2, -30}, {'s', 0, 5, 74, 13, 23, 27, 25, -13, -7},
++    {'s', 1, 4, 211, 73, 17, 21, 19, -13, -7}, {'t', 0, 1, 222, 35, 21, 34, 32, -21, -15},
++    {'t', 1, 5, 11, 68, 17, 26, 24, -21, -15}, {'u', 0, 2, 588, 14, 30, 26, 24, 0, 12},
++    {'u', 1, 6, 202, 74, 23, 20, 18, 0, 12}, {'v', 0, 1, 48, 43, 31, 25, 24, -21, -5},
++    {'v', 1, 21, 78, 74, 24, 19, 18, -21, -5}, {'w', 0, 14, 173, 17, 45, 25, 24, -8, -10},
++    {'x', 1, 2, 290, 73, 23, 19, 18, -9, -22}, {'y', 0, 6, 225, 15, 31, 38, 24, -23, -15},
++    {'y', 1, 28, 242, 74, 23, 29, 18, -23, -15}, {'z', 1, 6, 182, 74, 21, 19, 18, -14, -6},
++};
++// Pairs that stand closer together or further apart than their letters say, in 1/8 points.
++static const SongPair kPairs5[] = {
++    {'(', 'Y', -10}, {'A', 'T', -23}, {'F', 'a', -10}, {'O', 'N', 10}, {'P', '3', -11}, {'P', 'o', -12}, {'R', 'e', 11},
++    {'S', 'I', -10}, {'T', 'L', 31}, {'T', 'O', 28}, {'T', 'h', 35}, {'V', 'o', -20}, {'W', 'a', -11}, {'Y', 'u', -24},
++    {'a', 'b', -9}, {'a', 'j', 16}, {'c', 'h', 10}, {'f', '.', 43}, {'f', 'e', -10}, {'i', 'o', 10}, {'i', 'x', -9},
++    {'n', 's', 11}, {'o', 'w', -8}, {'o', 'z', -14}, {'p', ',', -19}, {'r', '.', -18}, {'t', 'b', 23}, {'t', 'h', 26},
++    {'t', 'i', 26},
 +};
 +// The small size as a part of the large one, and the width of a space, for Persona 3's and Persona 5's.
-+static const float kSmall[2] = {0.7924f, 0.7913f}, kSpace[2] = {23.18f, 16.65f};
++static const float kSmall[2] = {0.8235f, 0.7500f}, kSpace[2] = {14.03f, 16.50f};
 diff --git a/pkg/runtime/games/p3d/p3d_song_names.c b/pkg/runtime/games/p3d/p3d_song_names.c
 new file mode 100644
-index 0000000..e06a667
+index 0000000..08d375d
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_song_names.c
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,225 @@
 +// The names of Persona 4's songs in the menus (p3d_song_names.h).
 +#include "p3d_song_names.h"
 +
@@ -28504,6 +28566,7 @@ index 0000000..e06a667
 +#include <string.h>
 +
 +typedef struct { char letter; uint8_t small; uint8_t picture; uint16_t left; uint8_t top, wide, high, above; int8_t before, after; } SongLetter;
++typedef struct { char one, next; int8_t apart; } SongPair;
 +#include "p3d_song_letters.h"
 +
 +enum { SONGS = 42, SIDE = 1024, SHEETS = 7, PER_SHEET = 9, WIDE = 880, HIGH = 106, STEP = HIGH + 2, EDGE = 2, HEAD = 0x100, LETTERS = 128 };
@@ -28549,6 +28612,38 @@ index 0000000..e06a667
 +    return 1;
 +}
 +
++// Leaves only the largest shape in a letter's box, and the soft edge around it: the rest is of its neighbours.
++static void keep_letter(uint8_t *points, int wide, int high) {
++    enum { INK = 100, NONE = 0 };
++    const int count = wide * high;
++    uint16_t *shape = calloc((size_t)count, sizeof *shape), *todo = malloc((size_t)count * sizeof *todo);
++    int shapes = 0, largest = NONE, most = 0;
++    for (int start = 0; shape && todo && start < count; start++) {
++        if (points[start] <= INK || shape[start]) continue;
++        int open = 0, size = 0;
++        shape[start] = (uint16_t)++shapes, todo[open++] = (uint16_t)start;
++        while (open) {
++            const int at = todo[--open], x = at % wide;
++            const int near[4] = {x ? at - 1 : -1, x + 1 < wide ? at + 1 : -1, at - wide, at + wide < count ? at + wide : -1};
++            size++;
++            for (int i = 0; i < 4; i++)
++                if (near[i] >= 0 && points[near[i]] > INK && !shape[near[i]]) shape[near[i]] = (uint16_t)shapes, todo[open++] = (uint16_t)near[i];
++        }
++        if (size > most) most = size, largest = shapes;
++    }
++    for (int at = 0; largest && at < count; at++) {
++        if (shape[at] == largest) continue;
++        int beside = 0;
++        for (int i = -1; i <= 1 && !shape[at]; i++)
++            for (int j = -1; j <= 1; j++) {
++                const int x = at % wide + j, y = at / wide + i;
++                if (x >= 0 && y >= 0 && x < wide && y < high && shape[y * wide + x] == largest) beside = 1;
++            }
++        if (!beside) points[at] = 0;
++    }
++    free(shape), free(todo);
++}
++
 +// The opacity of a letter's points.
 +static uint8_t *cut_out(const uint8_t *picture, const SongLetter *l) {
 +    uint8_t *out = malloc((size_t)l->wide * l->high);
@@ -28562,6 +28657,7 @@ index 0000000..e06a667
 +                if (x < l->wide && y < l->high) out[y * l->wide + x] = points[i][3];
 +            }
 +        }
++    if (out && !strchr("ij!", l->letter)) keep_letter(out, l->wide, l->high); // those have two parts, and room around them
 +    return out;
 +}
 +
@@ -28601,19 +28697,25 @@ index 0000000..e06a667
 +typedef struct { const SongLetter *letter; uint8_t *points; } Cut;
 +
 +static void write_name(uint8_t *to, const char *name, Cut cuts[2][LETTERS], int look) {
-+    static const uint8_t kLines[2][3] = {{45, 96, 73}, {43, 94, 71}}; // where letters stand: large, small, and if there is only one line
++    static const uint8_t kLines[2][3] = {{44, 96, 73}, {40, 92, 68}}; // where letters stand: large, small, and if there is only one line
 +    const int font = look == 5, two = strchr(name, '|') != NULL;
 +    int small = 0;
-+    float x = EDGE;
++    const SongPair *pairs = font ? kPairs5 : kPairs3;
++    const size_t count = font ? sizeof kPairs5 / sizeof *kPairs5 : sizeof kPairs3 / sizeof *kPairs3;
++    static const float kStart[2][2] = {{3, 7}, {3.5f, 3}};
++    float x = kStart[font][0];
 +    for (const char *c = name; *c; c++) {
 +        const float size = small ? kSmall[font] : 1;
-+        if (*c == '|') { small = 1, x = EDGE; continue; }
++        if (*c == '|') { small = 1, x = kStart[font][1]; continue; }
 +        if (*c == ' ') { x += kSpace[font] * size; continue; }
 +        const Cut *cut = &cuts[small][(uint8_t)*c];
 +        if (!cut->letter) cut = &cuts[!small][(uint8_t)*c]; // the other size of the same typeface
 +        const SongLetter *l = cut->letter;
 +        if (!l) continue;
 +        const float scale = l->small == small ? 1 : small ? kSmall[font] : 1 / kSmall[font];
++        if (c > name)
++            for (size_t i = 0; i < count; i++)
++                if (pairs[i].one == c[-1] && pairs[i].next == *c) x += (float)pairs[i].apart / 8 * size;
 +        x += (float)l->before / 8 * size;
 +        put(to, l, cut->points, (int)lroundf(x), kLines[font][small ? 1 : two ? 0 : 2], scale);
 +        x += (float)l->wide * scale + (float)l->after / 8 * size;
@@ -28681,7 +28783,7 @@ index 0000000..e06a667
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_song_names.h b/pkg/runtime/games/p3d/p3d_song_names.h
 new file mode 100644
-index 0000000..c0da926
+index 0000000..ed94420
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_song_names.h
 @@ -0,0 +1,10 @@
@@ -28691,8 +28793,8 @@ index 0000000..c0da926
 +
 +// The names of Persona 4's songs in the menus, in the lettering of Persona 3's or Persona 5's own song titles.
 +//
-+// `sheet` is one of the games' two sheets of titles (mainmenu/music_title_p3d.spr6, _p5d.spr6) as the game has just read
-+// it: look 3 or 5. Its titles are replaced: part N becomes the name of Persona 4's song N, made of letters cut out of the
++// `sheet` is one of the games' two sheets of titles (music_title_p3d.spr6 in mainmenu/init_p3.bin, _p5d.spr6 in
++// init_p5.bin) as it is on the disc: look 3 or 5. Its titles are replaced: part N becomes the name of Persona 4's song N, made of letters cut out of the
 +// titles that were there. Returns 0 and changes nothing if the file has another format.
 +int p3d_song_names(uint8_t *sheet, size_t size, int look);
 diff --git a/pkg/runtime/games/p3d/p3d_style.c b/pkg/runtime/games/p3d/p3d_style.c
