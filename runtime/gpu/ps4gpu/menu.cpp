@@ -452,6 +452,7 @@ void (*g_cross_run)(int, const char*) = nullptr;
 char g_server_edit[256] = "";
 char g_code_edit[32] = "";
 double g_unlink_armed_at = -100.0;
+bool g_code_shown = false; // the link code is hidden again with the page
 constexpr double kProgressConfirm = 4.0; // s
 
 // ---- Over the game image while the menu is closed: the pause button and hold progress ----
@@ -1386,7 +1387,11 @@ void BuildCrossSave(const HostCopy& host, std::vector<Row>& rows) {
     }
     if (now.linked) {
         rows.push_back(Section("This device"));
-        rows.push_back(Info("Link code", now.code, "Enter it on your other devices. Whoever has it has your saves."));
+        Row code = Action("Link code", [] { g_code_shown = !g_code_shown; });
+        code.value = g_code_shown ? now.code : "Hidden";
+        code.note = g_code_shown ? "Enter it on your other devices. Whoever has it has your saves. Choose it again to hide it."
+                                 : "Choose it to show the code. Whoever has it has your saves.";
+        rows.push_back(std::move(code));
         const bool armed = g_ui_time - g_unlink_armed_at < kProgressConfirm;
         Row unlink = Action("Unlink this device", [armed] {
             g_unlink_armed_at = armed ? -100.0 : g_ui_time;
@@ -1605,6 +1610,7 @@ void SwitchPage(int page, int dir) {
         return;
     }
     g_ui.page = page;
+    g_code_shown = false;
     g_ui.page_dir = dir;
     g_ui.page_t = g_ui_time;
     g_ui.scroll = g_ui.scroll_target = 0.f;
@@ -3209,6 +3215,7 @@ void BuildUi(vk::Extent2D extent) {
     f.style = PadStyle(host);
     if (g_render.opened) {
         g_render.opened = false;
+        g_code_shown = false;
         g_ui.open_t = g_ui_time;
         g_ui.dialog = Dialog::None;
         g_ui.editing = -1;
