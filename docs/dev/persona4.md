@@ -66,6 +66,9 @@ Differences between the two programs that have caused faults:
   NIGHT make about 0.70 even with P3D's 3% (NOT CLEARED with a full combo, seen on a phone 2026-12-28). So with it
   `p4d_hook_gauge_gain` gives each PERFECT and GREAT at least 1.02 times its part of what clears the song. This is more than P3D
   gives. A miss still costs 20% on ALL NIGHT.
+- **The camera of a summoning.** The cameras of a song have four places: the song's, a partner's, a second partner's, which P4D does
+  not have, and one that only song 230 needs. The summoning's is in the last. In the third, a second partner's took its place: the
+  summoning was seen from anywhere and lasted as long as that partner's dance. `P4_PARTNER=3,6` starts a song with two partners.
 - **Partners at FEVER.** The game notes that a partner was seen in a song and stops (`datGame.c:318`) if the song is not one of its
   own. `p3d_song_record` gives those callers no record.
 - **Costume of others on the stage.** They get costume 23. In song 25 Teddie is a person, dancer 32, who has no models for costume 0:

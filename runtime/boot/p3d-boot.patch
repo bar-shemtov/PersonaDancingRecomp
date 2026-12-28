@@ -19230,10 +19230,10 @@ index 0000000..d26776a
 +void p3d_other_game_sprite_part(GuestContext *ctx);
 diff --git a/pkg/runtime/games/p3d/p3d_persona4.c b/pkg/runtime/games/p3d/p3d_persona4.c
 new file mode 100644
-index 0000000..daec46d
+index 0000000..c46e798
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4.c
-@@ -0,0 +1,3064 @@
+@@ -0,0 +1,3079 @@
 +// Persona 4: Dancing All Night's songs in P3D and P5D (p3d_persona4.h).
 +//
 +// The three games come from one engine. P3D and P5D still know title 0, "p4": the folder dance/player/p4, the
@@ -20392,8 +20392,11 @@ index 0000000..daec46d
 +    MEM_U64(scene + 0x450) = ctx->rax;
 +}
 +
-+// Before 0x5270a `mov edx, dword ptr [r14+0x34]`: the song's cameras rbx have their first two motions, of the song and
-+// of the partner. The third is the summoning's, as Persona 4 loads it at 0x55bfd.
++// The song's cameras have four motions: of the song, of a partner, of a second one (which Persona 4 does not have) and one
++// that only a song of Persona 3 needs. It is the summoning's in Persona 4's songs.
++enum { SUMMONING = 3 };
++
++// Before 0x5270a `mov edx, dword ptr [r14+0x34]`, in the loading of the song's cameras rbx. Persona 4 does it at 0x55bfd.
 +void p3d_hook_persona_camera(GuestContext *ctx) {
 +    if (!g_dancing || !g_entry[STAGE_FORMAT][g_song]) return;
 +    const uint32_t persona = MEM_U32(MEM_U64(g_entry[STAGE_FORMAT][g_song] + 16) + 0x30);
@@ -20406,20 +20409,32 @@ index 0000000..daec46d
 +        snprintf(file, sizeof file, "dance/persona/c%03u_%02u.GFS", persona & 15, (persona >> 4) + 1);
 +        text(ctx, ctx->rsp, file);
 +    }
-+    call(ctx, AT(0x56420), ctx->rbx, 2, ctx->rsp, 0);
++    call(ctx, AT(0x56420), ctx->rbx, SUMMONING, ctx->rsp, 0);
 +    ctx->rsp += 0x100;
++}
++
++// The first camera of a scene's node and those under it (as 0x531a0 finds them).
++static uint64_t camera_under(GuestContext *ctx, uint64_t node) {
++    enum { CAMERA = 5 };
++    for (uint64_t part = MEM_U64(node + 0x110); part; part = MEM_U64(part + 0x18))
++        if (MEM_U32(part) == CAMERA) return part;
++    uint64_t found = 0;
++    for (uint64_t child = MEM_U64(node + 0xd8); child && !found; child = MEM_U64(child + 0xe0)) found = camera_under(ctx, child);
++    return found;
 +}
 +
 +// Before 0x52c40 `cmp dword ptr [r13+0x260], 2`: the finale is on (r13 = the song's cameras). P3D's program leaves the
 +// camera of the dance there; Persona 4's (0x560d2) takes the summoning's, as both do for a partner's at 0x52cba.
 +void p3d_hook_finale_camera(GuestContext *ctx) {
-+    enum { SUMMONING = 2 };
 +    if (!g_dancing) return;
-+    const uint64_t cameras = ctx->r13, wanted = MEM_U64(cameras + 0x268 + 8 * SUMMONING), camera = MEM_U64(cameras + 0x290);
++    // Not from the list at +0x268: it has four places, and the files of some partners two cameras each.
++    const uint64_t cameras = ctx->r13, camera = MEM_U64(cameras + 0x290), motion = MEM_U64(cameras + 0x30 + 8 * SUMMONING);
++    const uint64_t scene = motion ? MEM_U64(motion + 0x20) : 0, wanted = scene ? camera_under(ctx, MEM_U64(scene + 0x28)) : 0;
 +    if (!wanted || call(ctx, AT(0x2655d0), camera, 0, 0, 0) == wanted) return;
 +    call(ctx, AT(0x265590), camera, wanted, 0, 0);
 +    MEM_U64(camera + 0x180) = AT(0x53230), MEM_U64(camera + 0x188) = 0; // what it does to its picture
 +    MEM_U16(cameras + 0x298) = SUMMONING;
++    MEM_U32(cameras + 0x24) = 0; // when its motion began: a partner who dances to the end leaves theirs
 +}
 +
 +// Before 0x5d60c `test al, al`: is the summoning still playing (r12 = scene)? P3D's program always says no, as it has
@@ -20429,7 +20444,7 @@ index 0000000..daec46d
 +    const uint64_t camera = MEM_U64(MEM_U64(ctx->r12 + 0x420) + 0x228);
 +    float now;
 +    memcpy(&now, ctx->mem_base + ctx->r12 + 0x490, 4);
-+    const uint64_t motion = MEM_U64(camera + 0x30 + 8 * 2);
++    const uint64_t motion = MEM_U64(camera + 0x30 + 8 * SUMMONING);
 +    float length = 0;
 +    const uint64_t player = motion && MEM_U64(motion + 0x20) ? call(ctx, AT(0x257c70), MEM_U64(motion + 0x20), 0, 0, 0) : 0;
 +    if (player) { // as 0x5af10 with 0x21f9d0
@@ -20456,7 +20471,7 @@ index 0000000..daec46d
 +    uint32_t ids[DANCERS], count = 0;
 +    for (uint32_t id = 1; id < 32; id++)
 +        if (offered >> id & 1) ids[count++] = id;
-+    if (getenv("P4_PARTNER")) MEM_U32(params + 4) = (uint32_t)atoi(getenv("P4_PARTNER")); // for tests
++    if (getenv("P4_PARTNER")) sscanf(getenv("P4_PARTNER"), "%u,%u", &MEM_U32(params + 4), &MEM_U32(params + 8)); // for tests
 +    if (count && !MEM_U32(params + 4)) MEM_U32(params + 4) = ids[arc4random_uniform(count)];
 +    // The outfits: costume, hair (0xffff the costume's own) and four accessories. First of the dancer and the two partners,
 +    // then of the whole cast by its place in its title, which counts for more. The places hold the cast of the menu's title.
@@ -45971,10 +45986,10 @@ index 0000000..973dc09
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
 new file mode 100644
-index 0000000..bcf2a10
+index 0000000..b55487f
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
-@@ -0,0 +1,1364 @@
+@@ -0,0 +1,1377 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// iOS host and screen: the UIKit counterpart of ps4_macos_host.m and ps4_metal_screen.m
 +// (docs/decisions/0005-ios-port.md). It implements the same C interfaces (ps4_macos_host.h,
@@ -46944,6 +46959,15 @@ index 0000000..bcf2a10
 +    return mask;
 +}
 +
++// For logs with dropped frames: iOS slows the processor and the GPU down for both.
++static void log_speed_limits(void) {
++    static const char *const kHeat[] = {"nominal", "fair", "serious", "critical"};
++    NSProcessInfo *info = NSProcessInfo.processInfo;
++    const NSInteger heat = info.thermalState;
++    fprintf(stderr, "[ps4-ios] heat %s, Low Power Mode %s\n", heat >= 0 && heat < 4 ? kHeat[heat] : "unknown",
++            info.lowPowerModeEnabled ? "on" : "off");
++}
++
 +- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
 +      options:(UISceneConnectionOptions *)options {
 +    (void)session;
@@ -46957,6 +46981,10 @@ index 0000000..bcf2a10
 +    g_view = controller.view;
 +    g_metalLayer = (CAMetalLayer *)g_view.layer;
 +    UIApplication.sharedApplication.idleTimerDisabled = YES; // no auto-lock while the game runs
++    log_speed_limits();
++    for (NSNotificationName name in @[NSProcessInfoThermalStateDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification])
++        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
++                                                    usingBlock:^(NSNotification *note) { (void)note; log_speed_limits(); }];
 +
 +    start_or_explain(controller);
 +}
