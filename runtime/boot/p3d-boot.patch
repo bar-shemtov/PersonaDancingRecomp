@@ -20537,16 +20537,17 @@ index 0000000..e3ae99f
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_files.c b/pkg/runtime/games/p3d/p3d_persona4_files.c
 new file mode 100644
-index 0000000..c16677c
+index 0000000..f958bed
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_files.c
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,276 @@
 +// The names of Persona 4's files, and what is changed in them as they are read.
 +// How the port is put together: p3d_persona4.c.
 +#include "p3d_persona4_parts.h"
 +
 +#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
++#include "p3d_song_names.h"
 +#include "p3d_pose.h"
 +
 +// ---- file names ----
@@ -20695,11 +20696,13 @@ index 0000000..c16677c
 +// "badge:..." is one of the game's disc that p3d_hook_file_read changes: P3D's has Persona 4's pictures too, in a plain format.
 +// "ground:..." is one of Persona 4's backgrounds, whose picture has to be moved.
 +// "faces:..." is any sheet of the game's disc that is large enough: p3d_hook_file_read puts the faces in its place.
++// "names:..." is a sheet of song titles that p3d_hook_file_read turns into those of Persona 4's songs.
 +static void own_file(GuestContext *ctx, uint64_t *binder, uint64_t *path) {
 +    if (!strncmp((const char *)ctx->mem_base + *path, POSE_MARK, sizeof POSE_MARK - 1)) *path += POSE_LENGTH;
 +    if (!strncmp((const char *)ctx->mem_base + *path, BADGE_MARK, sizeof BADGE_MARK - 1)) *path += sizeof BADGE_MARK - 1;
 +    if (!strncmp((const char *)ctx->mem_base + *path, GROUND_MARK, sizeof GROUND_MARK - 1)) *path += sizeof GROUND_MARK - 1;
 +    if (!strncmp((const char *)ctx->mem_base + *path, FACES_MARK, sizeof FACES_MARK - 1)) *path += sizeof FACES_MARK - 1;
++    if (!strncmp((const char *)ctx->mem_base + *path, NAMES_MARK, sizeof NAMES_MARK - 1)) *path += sizeof NAMES_MARK - 1;
 +    if (strncmp((const char *)ctx->mem_base + *path, OWN_MARK, sizeof OWN_MARK - 1)) return;
 +    *path += sizeof OWN_MARK - 1;
 +    *binder = p4_binder;
@@ -20793,6 +20796,11 @@ index 0000000..c16677c
 +        else p4_has_face = 0, fprintf(stderr, "[persona4] %s is too small for the faces\n", path);
 +        return;
 +    }
++    if (!strncmp(path, NAMES_MARK, sizeof NAMES_MARK - 1)) {
++        if (!p3d_song_names(ctx->mem_base + data, MEM_U32(request + SIZE), strstr(path, "_p5d") ? 5 : 3))
++            fprintf(stderr, "[persona4] %s has another format; the songs have wrong names\n", path);
++        return;
++    }
 +    const int ground = !strncmp(path, GROUND_MARK, sizeof GROUND_MARK - 1);
 +    if (!ground && strncmp(path, BADGE_MARK, sizeof BADGE_MARK - 1)) return;
 +    if (ground ? !p3d_movie_ground(ctx->mem_base + data, MEM_U32(request + SIZE)) : !p3d_movie_badge(ctx->mem_base + data, MEM_U32(request + SIZE), p3d_title_look() == 5))
@@ -20811,7 +20819,7 @@ index 0000000..c16677c
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_menus.c b/pkg/runtime/games/p3d/p3d_persona4_menus.c
 new file mode 100644
-index 0000000..23254af
+index 0000000..fa3f6ba
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_menus.c
 @@ -0,0 +1,426 @@
@@ -20927,7 +20935,7 @@ index 0000000..23254af
 +uint64_t p4_face_sheet; // once the game has loaded it
 +
 +void p4_find_faces(GuestContext *ctx) {
-+    if (!p4_face_sheet && p4_has_face) p4_face_sheet = p4_call(ctx, AT(0xd8a80), p4_static_text(ctx, 3), 0, 0, 0);
++    if (!p4_face_sheet && p4_has_face) p4_face_sheet = p4_call(ctx, AT(0xd8a80), p4_static_text(ctx, FACES), 0, 0, 0);
 +}
 +
 +// Replaces 0xf5b20: the save knows character edi, who is not "???" then. It has no room for Persona 4's.
@@ -21729,10 +21737,10 @@ index 0000000..25e6b32
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_parts.h b/pkg/runtime/games/p3d/p3d_persona4_parts.h
 new file mode 100644
-index 0000000..e42bcc5
+index 0000000..6f6e05a
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_parts.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,144 @@
 +// What the parts of the port of Persona 4's songs share (p3d_persona4*.c, docs/dev/persona4.md). Others use p3d_persona4.h.
 +#pragma once
 +#include <stdint.h>
@@ -21772,6 +21780,7 @@ index 0000000..e42bcc5
 +#define BADGE_MARK "badge:"
 +#define GROUND_MARK "ground:"
 +#define FACES_MARK "faces:"
++#define NAMES_MARK "names:"
 +#define OWN_MARK "p4:"
 +// Flags of its songs, asked for as the save's are (0x1fa1d0) but kept in a file of the port (p3d_persona4_save_flag).
 +#define FIRST_FLAG 0xf000u // numbers no save of the games has; 0xff00 on are p3d_config_menu.c's
@@ -21863,6 +21872,7 @@ index 0000000..e42bcc5
 +void p4_prepare_save(GuestContext *ctx);
 +
 +// p3d_persona4_song.c
++enum { TITLES, TITLE_FILES = 2, FACES = 4, FACES_FILE }; // which
 +uint64_t p4_static_text(GuestContext *ctx, int which);
 +
 +// p3d_persona4_files.c
@@ -22124,10 +22134,10 @@ index 0000000..69ec280
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_song.c b/pkg/runtime/games/p3d/p3d_persona4_song.c
 new file mode 100644
-index 0000000..6f60309
+index 0000000..f445414
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_song.c
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,616 @@
 +// A Persona 4 song while it is played: its display, the talk, the titles, the results and the wipe before it.
 +// How the port is put together: p3d_persona4.c.
 +#include "p3d_persona4_parts.h"
@@ -22540,20 +22550,19 @@ index 0000000..6f60309
 +
 +// ---- titles and results ----
 +//
-+// All titles are in one sheet of P4D's menus. As for the other title's songs (p3d_other_game.c), a part number that is
-+// marked stands for a part of that sheet, wherever a song's title is drawn.
++// The names of the songs are in two sheets of our own, in the lettering of Persona 3's titles and of Persona 5's
++// (p3d_song_names.h). As for the other title's songs (p3d_other_game.c), a part number that is marked stands for a part of
++// those, wherever a song's title is drawn: the one that goes with the menus on the screen.
 +#define PART_OF_4 0x4000u
-+#define TITLES_ARCHIVE "P4_COMMON"
-+#define TITLES "P4_MUSIC_TITLE"
-+#define FACES "P4_FACES"
-+static uint64_t g_titles;
++static uint64_t g_titles[2]; // Persona 3's lettering, Persona 5's
 +
 +uint64_t p4_static_text(GuestContext *ctx, int which) {
 +    static uint64_t page;
 +    if (!page) {
 +        page = p4_guest_block(ctx, 0x4000, "persona4 names");
-+        p4_text(ctx, page, TITLES_ARCHIVE), p4_text(ctx, page + 0x40, TITLES), p4_text(ctx, page + 0x80, OWN_MARK "mainmenu/common.bin");
-+        p4_text(ctx, page + 0xc0, FACES), p4_text(ctx, page + 0x100, FACES_MARK "mainmenu/commonP3.spr6");
++        static const char *const kTexts[] = {"P4_TITLES_P3", "P4_TITLES_P5", NAMES_MARK "mainmenu/music_title_p3d.spr6",
++                                             NAMES_MARK "mainmenu/music_title_p5d.spr6", "P4_FACES", FACES_MARK "mainmenu/commonP3.spr6"};
++        for (size_t i = 0; i < sizeof kTexts / sizeof *kTexts; i++) p4_text(ctx, page + 0x40 * i, kTexts[i]);
 +    }
 +    return page + 0x40 * (uint64_t)which;
 +}
@@ -22597,26 +22606,22 @@ index 0000000..6f60309
 +    add_shaders(ctx);
 +    const uint64_t list = ctx->rbx;
 +    ctx->r8 = 0;
-+    p4_call(ctx, AT(0x203a40), list, 0xf8, p4_static_text(ctx, 0), p4_static_text(ctx, 2));
-+    ctx->r8 = 1, ctx->r9 = 0; // the second file in it
-+    p4_call(ctx, AT(0x203b00), list, 0xf5, p4_static_text(ctx, 1), p4_static_text(ctx, 0));
-+    ctx->r8 = 0;
-+    if (p4_has_face) p4_call(ctx, AT(0x203a40), list, 0xf5, p4_static_text(ctx, 3), p4_static_text(ctx, 4));
++    for (int i = 0; i < 2; i++) p4_call(ctx, AT(0x203a40), list, 0xf5, p4_static_text(ctx, TITLES + i), p4_static_text(ctx, TITLE_FILES + i));
++    if (p4_has_face) p4_call(ctx, AT(0x203a40), list, 0xf5, p4_static_text(ctx, FACES), p4_static_text(ctx, FACES_FILE));
 +}
 +
 +uint32_t p3d_persona4_title_part(GuestContext *ctx, uint32_t song) {
-+    // As at 0x8c110 of Persona 4: 1-30 in order, then the later ones.
-+    static const uint8_t later[] = {60, 61, 62, 79, 66, 67, 68, 69, 70, 71};
 +    if (!p3d_persona4_song(song) || song == 31 || song == 32) return 0;
-+    if (!g_titles) g_titles = p4_call(ctx, AT(0xd8a80), p4_static_text(ctx, 1), 0, 0, 0);
++    for (int i = 0; i < 2; i++)
++        if (!g_titles[i]) g_titles[i] = p4_call(ctx, AT(0xd8a80), p4_static_text(ctx, TITLES + i), 0, 0, 0);
 +    p4_find_faces(ctx);
 +    ctx->rdi = song;
-+    return g_titles ? PART_OF_4 | (song <= 30 ? song - 1 : later[p4_music_of(song) - 32]) : 0;
++    return g_titles[0] && g_titles[1] ? PART_OF_4 | song : 0;
 +}
 +
 +void p3d_persona4_title_sheet(uint64_t *sheet, uint64_t *part) {
 +    const uint32_t p = (uint32_t)*part;
-+    if (g_titles && p >= PART_OF_4 && p < PART_OF_4 + 80) *sheet = g_titles, *part = p - PART_OF_4;
++    if (g_titles[0] && p > PART_OF_4 && p <= PART_OF_4 + SONGS) *sheet = g_titles[p3d_title_look() == 5], *part = p - PART_OF_4;
 +    // The faces in the menus: group (title - 1), part (character - 1). Persona 4's have a sheet of
 +    // their own (p3d_face_badge.h).
 +    enum { NO_FACES = 0xffff0000u, ANYONE = 0x20002 };
@@ -28379,6 +28384,317 @@ index 0000000..04a4c79
 +void p3d_social_task(GuestContext *ctx); // 0x116190, every frame -> -1 when SOCIAL is done
 +
 +#endif
+diff --git a/pkg/runtime/games/p3d/p3d_song_letters.h b/pkg/runtime/games/p3d/p3d_song_letters.h
+new file mode 100644
+index 0000000..6819bf1
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_song_letters.h
+@@ -0,0 +1,98 @@
++// Written by tools/dev/title_letters.py: where the letters of the song titles are in the games' pictures.
++// Letter, small, picture, left, top, width, height, height above the line, free on its left and right in 1/8 points.
++
++static const SongLetter kLetters3[] = {
++    {'!', 0, 41, 165, 5, 10, 40, 39, 19, 20}, {'\'', 0, 10, 379, 33, 7, 17, 40, 20, 20},
++    {'(', 1, 3, 5, 63, 13, 38, 32, 20, 1}, {')', 1, 6, 397, 63, 12, 38, 32, 6, 20},
++    {',', 0, 55, 234, 34, 11, 19, 10, 9, 12}, {'-', 0, 24, 429, 56, 18, 6, 16, 16, 18},
++    {'-', 1, 28, 4, 82, 14, 5, 13, 16, 18}, {'.', 0, 30, 357, 35, 11, 10, 9, 12, 13},
++    {'.', 1, 21, 165, 88, 8, 8, 7, 12, 13}, {'0', 1, 43, 526, 64, 26, 32, 31, 15, 15},
++    {'1', 1, 43, 555, 64, 16, 32, 31, 15, 41}, {'2', 1, 43, 500, 64, 23, 32, 31, 16, 15},
++    {'3', 0, 37, 42, 5, 30, 41, 39, 26, 17}, {'3', 1, 43, 580, 64, 24, 32, 31, 26, 17},
++    {'A', 0, 12, 198, 5, 39, 40, 39, 1, 4}, {'A', 1, 43, 196, 65, 31, 31, 30, 1, 4}, {'B', 0, 1, 5, 6, 33, 39, 38, 20, 14},
++    {'C', 0, 4, 341, 5, 36, 41, 39, 11, 10}, {'C', 1, 43, 353, 64, 28, 32, 31, 11, 10},
++    {'D', 0, 2, 156, 6, 37, 39, 38, 22, 9}, {'D', 1, 19, 20, 65, 29, 31, 30, 22, 9},
++    {'E', 0, 53, 124, 6, 31, 39, 38, 15, 6}, {'E', 1, 9, 237, 65, 25, 31, 30, 15, 6},
++    {'F', 0, 51, 142, 6, 29, 39, 38, 22, 14}, {'F', 1, 43, 402, 65, 23, 31, 30, 22, 14},
++    {'G', 0, 55, 271, 5, 37, 41, 39, 12, 15}, {'H', 0, 14, 5, 5, 35, 40, 39, 22, 23},
++    {'H', 1, 3, 20, 64, 28, 32, 31, 22, 23}, {'I', 0, 35, 205, 33, 10, 40, 39, 19, 24},
++    {'I', 1, 9, 300, 65, 8, 31, 30, 19, 24}, {'J', 0, 8, 169, 65, 25, 40, 39, 6, 25},
++    {'J', 1, 5, 149, 64, 20, 32, 31, 6, 25}, {'K', 0, 8, 23, 65, 33, 40, 39, 16, 1},
++    {'K', 1, 11, 182, 65, 27, 31, 30, 16, 1}, {'L', 0, 8, 5, 5, 30, 40, 39, 19, 8}, {'L', 1, 4, 113, 65, 24, 31, 30, 19, 8},
++    {'M', 0, 2, 4, 5, 41, 40, 39, 18, 23}, {'M', 1, 6, 116, 65, 32, 31, 30, 18, 23},
++    {'N', 0, 1, 182, 5, 34, 40, 39, 21, 22}, {'N', 1, 3, 164, 64, 27, 32, 31, 21, 22},
++    {'O', 0, 12, 292, 5, 41, 41, 39, 9, 10}, {'O', 1, 4, 78, 64, 32, 32, 31, 9, 10},
++    {'P', 0, 7, 141, 34, 34, 39, 38, 20, 13}, {'P', 1, 21, 54, 65, 27, 31, 30, 20, 13},
++    {'R', 0, 60, 45, 36, 36, 39, 39, 20, 3}, {'R', 1, 9, 207, 65, 29, 31, 30, 20, 3},
++    {'S', 0, 7, 3, 33, 32, 40, 39, 11, 10}, {'S', 1, 11, 136, 64, 25, 32, 31, 11, 10}, {'T', 0, 11, 2, 6, 36, 39, 38, 5, 8},
++    {'U', 0, 8, 386, 5, 35, 40, 39, 15, 21}, {'U', 1, 11, 105, 65, 28, 31, 30, 15, 21},
++    {'V', 0, 32, 2, 5, 38, 40, 40, 4, 4}, {'W', 0, 4, 2, 5, 50, 40, 39, 6, 7}, {'Y', 0, 59, 198, 7, 37, 40, 40, 4, 4},
++    {'Z', 0, 53, 88, 6, 33, 39, 38, 10, 12}, {'a', 0, 1, 62, 16, 28, 29, 28, 5, 4}, {'a', 1, 3, 194, 73, 22, 23, 22, 5, 4},
++    {'b', 0, 45, 68, 1, 29, 42, 42, 18, 13}, {'b', 1, 16, 251, 63, 23, 33, 32, 18, 13},
++    {'c', 0, 2, 324, 17, 26, 28, 27, 11, 11}, {'c', 1, 5, 209, 73, 21, 23, 22, 11, 11},
++    {'d', 0, 1, 123, 3, 30, 42, 41, 5, 24}, {'d', 1, 3, 62, 63, 23, 33, 32, 5, 24}, {'e', 0, 1, 220, 17, 27, 28, 27, 7, 11},
++    {'e', 1, 1, 220, 73, 22, 23, 22, 7, 11}, {'f', 0, 13, 230, 3, 21, 42, 41, 2, 2}, {'g', 0, 8, 51, 15, 28, 41, 29, 7, 8},
++    {'g', 1, 3, 217, 72, 22, 33, 23, 7, 8}, {'h', 0, 6, 298, 3, 27, 42, 41, 15, 20},
++    {'h', 1, 11, 296, 63, 21, 33, 32, 15, 20}, {'i', 0, 2, 374, 4, 10, 41, 40, 14, 16},
++    {'i', 1, 1, 352, 63, 8, 33, 32, 14, 16}, {'k', 0, 30, 122, 3, 27, 42, 41, 15, 0},
++    {'k', 1, 3, 112, 63, 21, 33, 32, 15, 0}, {'l', 0, 4, 380, 3, 9, 42, 41, 22, 29},
++    {'m', 0, 21, 204, 17, 41, 28, 27, 19, 20}, {'m', 1, 1, 316, 73, 33, 23, 22, 19, 20},
++    {'n', 0, 2, 420, 17, 27, 28, 27, 16, 21}, {'n', 1, 3, 264, 73, 21, 23, 22, 16, 21},
++    {'o', 0, 2, 387, 17, 30, 28, 27, 7, 9}, {'o', 1, 11, 270, 73, 24, 23, 22, 7, 9},
++    {'p', 0, 6, 104, 17, 29, 39, 27, 18, 11}, {'p', 1, 1, 196, 73, 23, 31, 22, 18, 11},
++    {'r', 0, 1, 42, 17, 19, 28, 27, 19, 7}, {'r', 1, 19, 315, 73, 15, 23, 22, 19, 7},
++    {'s', 0, 2, 78, 16, 24, 29, 28, 7, 10}, {'s', 1, 5, 111, 73, 19, 23, 22, 7, 10}, {'t', 0, 2, 249, 8, 20, 37, 36, 2, 4},
++    {'t', 1, 11, 219, 66, 16, 30, 29, 2, 4}, {'u', 0, 2, 293, 17, 27, 28, 27, 17, 21},
++    {'u', 1, 1, 48, 74, 21, 22, 21, 17, 21}, {'v', 1, 59, 95, 76, 23, 22, 21, 7, 9},
++    {'w', 0, 1, 248, 17, 46, 28, 27, 4, 11}, {'x', 1, 6, 373, 73, 23, 23, 22, -2, 6},
++    {'y', 0, 9, 194, 17, 31, 39, 27, 1, 2}, {'y', 1, 1, 71, 73, 24, 31, 22, 1, 2},
++    {'z', 1, 12, 233, 74, 21, 22, 21, 20, 15},
++};
++static const SongLetter kLetters5[] = {
++    {'!', 0, 59, 169, 5, 11, 38, 37, 16, 20}, {'\'', 0, 2, 227, 33, 11, 13, 37, 17, 24},
++    {'(', 1, 8, 3, 63, 12, 36, 31, 20, 2}, {')', 1, 21, 163, 63, 13, 36, 31, -10, 20},
++    {',', 0, 2, 227, 33, 11, 13, 9, 17, 24}, {'-', 1, 46, 3, 80, 15, 6, 14, 9, 12},
++    {'.', 0, 34, 338, 33, 11, 10, 10, 16, 22}, {'.', 1, 21, 153, 86, 9, 8, 8, 16, 22},
++    {'0', 1, 61, 495, 64, 23, 31, 30, 15, 26}, {'1', 1, 61, 524, 65, 14, 29, 29, 26, 36},
++    {'2', 1, 61, 469, 64, 23, 30, 30, 12, 15}, {'3', 0, 55, 39, 5, 30, 39, 38, 24, 16},
++    {'3', 1, 61, 546, 64, 24, 31, 30, 24, 16}, {'A', 0, 46, 1, 5, 39, 38, 38, 7, 2},
++    {'A', 1, 61, 188, 65, 30, 29, 29, 7, 2}, {'B', 0, 4, 5, 6, 34, 37, 37, 19, 7}, {'C', 0, 17, 214, 5, 36, 39, 38, 14, 13},
++    {'C', 1, 61, 335, 64, 28, 31, 30, 14, 13}, {'D', 0, 1, 341, 34, 35, 37, 37, 23, 15},
++    {'D', 1, 46, 21, 65, 27, 29, 29, 23, 15}, {'E', 0, 35, 121, 6, 29, 37, 37, 19, 10},
++    {'E', 1, 13, 85, 65, 23, 29, 29, 19, 10}, {'F', 0, 12, 362, 6, 27, 37, 37, 22, 5},
++    {'F', 1, 12, 189, 65, 22, 29, 29, 22, 5}, {'G', 0, 2, 260, 5, 36, 39, 37, 18, 19},
++    {'H', 0, 52, 413, 33, 34, 38, 38, 17, 21}, {'I', 0, 1, 179, 33, 11, 38, 38, 17, 19},
++    {'I', 1, 61, 324, 65, 8, 29, 29, 17, 19}, {'J', 0, 18, 2, 33, 28, 39, 38, 20, 20},
++    {'K', 0, 3, 5, 33, 32, 38, 38, 18, 3}, {'K', 1, 4, 161, 65, 25, 29, 29, 18, 3},
++    {'L', 0, 35, 260, 6, 26, 37, 37, 20, -4}, {'L', 1, 4, 70, 65, 21, 29, 29, 20, -4},
++    {'M', 0, 13, 332, 5, 39, 38, 38, 21, 26}, {'M', 1, 8, 17, 65, 31, 29, 29, 21, 26},
++    {'N', 0, 22, 127, 33, 32, 38, 38, 23, 22}, {'N', 1, 13, 111, 65, 25, 29, 29, 23, 22},
++    {'O', 0, 2, 575, 5, 39, 39, 37, 9, 16}, {'O', 1, 21, 16, 64, 31, 31, 30, 9, 16}, {'P', 0, 11, 5, 34, 32, 37, 37, 16, 5},
++    {'P', 1, 21, 50, 65, 25, 29, 29, 16, 5}, {'R', 0, 1, 5, 34, 34, 37, 37, 18, 7}, {'R', 1, 2, 232, 65, 27, 29, 29, 18, 7},
++    {'S', 0, 15, 126, 5, 32, 39, 38, 7, 11}, {'S', 1, 4, 119, 64, 26, 31, 30, 7, 11},
++    {'T', 0, 2, 681, 6, 31, 37, 36, -2, 0}, {'U', 0, 2, 159, 5, 30, 39, 37, 17, 24},
++    {'U', 1, 4, 92, 65, 24, 30, 29, 17, 24}, {'V', 0, 4, 254, 5, 35, 38, 38, 2, 4}, {'W', 0, 2, 3, 5, 45, 38, 37, 1, 8},
++    {'Y', 0, 41, 186, 5, 35, 38, 38, 4, 4}, {'Z', 0, 35, 86, 6, 31, 37, 37, 20, 20}, {'a', 0, 2, 50, 14, 29, 29, 28, 11, 6},
++    {'a', 1, 2, 40, 71, 23, 23, 23, 11, 6}, {'b', 0, 26, 254, 5, 28, 38, 38, 18, 16},
++    {'b', 1, 5, 96, 65, 22, 29, 29, 18, 16}, {'c', 0, 11, 72, 42, 28, 29, 29, 12, 13},
++    {'c', 1, 14, 92, 71, 22, 23, 23, 12, 13}, {'d', 0, 32, 100, 5, 29, 38, 38, 12, 19},
++    {'d', 1, 46, 206, 65, 22, 29, 29, 12, 19}, {'e', 0, 1, 439, 42, 29, 29, 29, 9, 16},
++    {'e', 1, 2, 260, 71, 23, 23, 23, 9, 16}, {'f', 0, 3, 235, 33, 17, 38, 38, 6, 5}, {'f', 1, 5, 55, 64, 15, 30, 30, 6, 5},
++    {'g', 0, 4, 207, 14, 28, 36, 29, 12, 23}, {'g', 1, 17, 221, 71, 22, 29, 23, 12, 23},
++    {'h', 0, 1, 260, 33, 28, 38, 38, 10, 13}, {'h', 1, 4, 269, 65, 23, 29, 29, 10, 13},
++    {'i', 0, 1, 41, 33, 10, 38, 38, 7, 13}, {'i', 1, 2, 318, 65, 8, 29, 29, 7, 13}, {'k', 0, 2, 82, 5, 26, 38, 37, 15, 2},
++    {'k', 1, 2, 196, 65, 21, 29, 29, 15, 2}, {'l', 0, 4, 41, 5, 10, 38, 38, 8, 13}, {'m', 0, 4, 120, 14, 39, 29, 29, 9, 17},
++    {'m', 1, 2, 285, 71, 31, 23, 23, 9, 17}, {'n', 0, 1, 194, 42, 28, 29, 29, 14, 13},
++    {'n', 1, 2, 162, 71, 22, 23, 23, 14, 13}, {'o', 0, 3, 202, 41, 30, 30, 30, 10, 13},
++    {'o', 1, 2, 136, 71, 23, 24, 23, 10, 13}, {'p', 0, 2, 194, 14, 29, 36, 28, 15, 15},
++    {'p', 1, 46, 101, 71, 23, 28, 23, 15, 15}, {'r', 0, 2, 776, 14, 19, 29, 28, 12, -4},
++    {'r', 1, 2, 120, 71, 15, 23, 23, 12, -4}, {'s', 0, 1, 410, 42, 26, 29, 29, 8, 14},
++    {'s', 1, 5, 183, 71, 21, 23, 23, 8, 14}, {'t', 0, 1, 240, 34, 18, 37, 37, -2, 6},
++    {'t', 1, 12, 281, 65, 14, 29, 29, -2, 6}, {'u', 0, 2, 618, 14, 27, 29, 28, 17, 15},
++    {'u', 1, 5, 71, 71, 21, 23, 23, 17, 15}, {'v', 0, 1, 53, 42, 27, 29, 29, 4, 3}, {'v', 1, 21, 89, 71, 21, 23, 23, 4, 3},
++    {'w', 0, 14, 173, 14, 38, 29, 29, 6, 10}, {'x', 1, 46, 540, 71, 20, 23, 23, 7, 9},
++    {'y', 0, 6, 240, 14, 27, 36, 29, 1, 1}, {'y', 1, 28, 287, 71, 22, 29, 23, 1, 1},
++    {'z', 1, 6, 212, 72, 20, 22, 22, 12, 9},
++};
++// The small size as a part of the large one, and the width of a space, for Persona 3's and Persona 5's.
++static const float kSmall[2] = {0.7924f, 0.7913f}, kSpace[2] = {23.18f, 16.65f};
+diff --git a/pkg/runtime/games/p3d/p3d_song_names.c b/pkg/runtime/games/p3d/p3d_song_names.c
+new file mode 100644
+index 0000000..e06a667
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_song_names.c
+@@ -0,0 +1,185 @@
++// The names of Persona 4's songs in the menus (p3d_song_names.h).
++#include "p3d_song_names.h"
++
++#include "p3d_bc7.h"
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef struct { char letter; uint8_t small; uint8_t picture; uint16_t left; uint8_t top, wide, high, above; int8_t before, after; } SongLetter;
++#include "p3d_song_letters.h"
++
++enum { SONGS = 42, SIDE = 1024, SHEETS = 7, PER_SHEET = 9, WIDE = 880, HIGH = 106, STEP = HIGH + 2, EDGE = 2, HEAD = 0x100, LETTERS = 128 };
++
++// The large line, then the small one. As on Persona 4's disc.
++static const char *const kNames[SONGS + 1] = {
++    [1] = "specialist", [2] = "Time To Make History", [3] = "Your Affection", [4] = "Heartbeat, Heartbreak",
++    [5] = "Pursuing My True Self|(ATLUS Kozuka Remix)", [6] = "Backside Of The TV|(Lotus Juice Remix)",
++    [7] = "SNOWFLAKES|(NARASAKI Remix)", [8] = "Signs Of Love|(TK Remix)", [9] = "Best Friends", [10] = "Like a dream come true",
++    [11] = "Signs Of Love", [12] = "Time To Make History|(AKIRA YAMAOKA Remix)", [13] = "Heaven|(Norihiko Hibino Remix)",
++    [14] = "NOW I KNOW|(Yuu Miyake Remix)", [15] = "Shadow World", [16] = "Junes Theme|(Vocal Version)",
++    [17] = "Shadow World|(ATLUS Kozuka Remix)", [18] = "Best Friends|(Banvox Remix)",
++    [19] = "Pursuing My True Self|(Shinichi Osawa Remix)", [20] = "MAZE OF LIFE", [21] = "Heartbeat, Heartbreak|(TOWA TEI Remix)",
++    [22] = "Your Affection|(Daisuke Asakura Remix)", [23] = "Dance!", [24] = "Pursuing My True Self",
++    [25] = "Reach Out To The Truth|(Dancing on PERSONA STAGE)", [26] = "Electronica In Velvet Room", [27] = "Never More",
++    [28] = "Calystegia", [29] = "Shadow World|(DE DE MOUSE shadow swing mix)",
++    [30] = "Reach Out To The Truth|(PERSONA MUSIC FES 2013)", [33] = "True Story|(ATLUS Kozuka Remix)", [34] = "Break Out Of...",
++    [35] = "The Fog|(ATLUS Konishi Remix)", [36] = "Heaven feat. Hatsune Miku|(ATOLS Remix)", [37] = "sky's the limit",
++    [38] = "Beauty of Destiny", [39] = "key plus words", [40] = "Detective in Love", [41] = "Next Chance to Move On",
++    [42] = "Dazzling Smile"};
++
++static uint32_t get32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
++
++// The place of a block of 4 x 4 points in a picture of SIDE points (thin 1D tiles).
++static size_t block_at(uint32_t bx, uint32_t by) {
++    uint32_t in_tile = 0;
++    for (int i = 0; i < 3; i++) in_tile |= (bx >> i & 1) << 2 * i | (by >> i & 1) << (2 * i + 1);
++    return 16 * (((size_t)(by / 8) * (SIDE / 32) + bx / 8) * 64 + in_tile);
++}
++
++static int find_pictures(const uint8_t *sheet, size_t size, uint8_t const **pictures) {
++    enum { BC7 = 41, THIN_1D = 13, RECORDS = 0x20, RECORD = 44, OFFSET = 40 };
++    if (size < RECORDS + SHEETS * RECORD || memcmp(sheet, "SPR6", 4) || sheet[0x0e] != SHEETS || sheet[0x10] <= SONGS) return 0;
++    for (int i = 0; i < SHEETS; i++) {
++        const uint32_t at = get32(sheet + RECORDS + RECORD * i + OFFSET);
++        if (at > size || size - at < HEAD + SIDE * SIDE) return 0;
++        const uint8_t *gnf = sheet + at;
++        if (memcmp(gnf, "GNF ", 4) || get32(gnf + 4) != HEAD - 8 || (get32(gnf + 0x14) >> 20 & 0x3f) != BC7 ||
++            (get32(gnf + 0x1c) >> 20 & 0x1f) != THIN_1D || (get32(gnf + 0x18) & 0xfffffff) != ((SIDE - 1) << 14 | (SIDE - 1)))
++            return 0;
++        pictures[i] = gnf + HEAD;
++    }
++    return 1;
++}
++
++// The opacity of a letter's points.
++static uint8_t *cut_out(const uint8_t *picture, const SongLetter *l) {
++    uint8_t *out = malloc((size_t)l->wide * l->high);
++    const uint32_t left = EDGE + l->left, top = EDGE + STEP * ((l->picture - 1u) % PER_SHEET) + l->top;
++    for (uint32_t by = top / 4; out && by <= (top + l->high - 1) / 4; by++)
++        for (uint32_t bx = left / 4; bx <= (left + l->wide - 1) / 4; bx++) {
++            uint8_t points[16][4];
++            p3d_bc7_block(picture + block_at(bx, by), points);
++            for (uint32_t i = 0; i < 16; i++) {
++                const uint32_t x = 4 * bx + i % 4 - left, y = 4 * by + i / 4 - top;
++                if (x < l->wide && y < l->high) out[y * l->wide + x] = points[i][3];
++            }
++        }
++    return out;
++}
++
++static float point(const SongLetter *l, const uint8_t *from, int x, int y) {
++    return x < 0 || y < 0 || x >= l->wide || y >= l->high ? 0 : from[y * l->wide + x];
++}
++
++// The letter `scale` times as large, with its left at x and the line it stands on at y.
++static void put(uint8_t *to, const SongLetter *l, const uint8_t *from, int x, int y, float scale) {
++    const int same = scale == 1, above = (int)ceilf(l->above * scale), below = (int)ceilf((l->high - l->above) * scale);
++    const int wide = (int)ceilf(l->wide * scale);
++    enum { FINE = 4 };
++    const float step = scale < 1 ? 1 / scale : 1; // the width of what one point shows
++    for (int py = -above; py < below; py++)
++        for (int px = 0; px < wide; px++) {
++            const int tx = x + px, ty = y + py;
++            if (tx < 0 || ty < 0 || tx >= WIDE || ty >= HIGH) continue;
++            float value = 0;
++            if (same) value = point(l, from, px, l->above + py);
++            else {
++                for (int i = 0; i < FINE * FINE; i++) {
++                    const float sx = ((float)px + .5f) / scale + (((float)(i % FINE) + .5f) / FINE - .5f) * step - .5f;
++                    const float sy = (float)l->above + ((float)py + .5f) / scale + (((float)(i / FINE) + .5f) / FINE - .5f) * step - .5f;
++                    const int ix = (int)floorf(sx), iy = (int)floorf(sy);
++                    const float fx = sx - (float)ix, fy = sy - (float)iy;
++                    value += (point(l, from, ix, iy) * (1 - fx) + point(l, from, ix + 1, iy) * fx) * (1 - fy) +
++                             (point(l, from, ix, iy + 1) * (1 - fx) + point(l, from, ix + 1, iy + 1) * fx) * fy;
++                }
++                // Enlarging blurs the edges; as sharp as the others again.
++                value = (value / (FINE * FINE) - 128) * (scale > 1 ? 1.4f : 1.1f) + 128;
++            }
++            uint8_t *p = &to[(size_t)ty * SIDE + (size_t)tx];
++            if (value > *p) *p = value > 255 ? 255 : (uint8_t)value;
++        }
++}
++
++typedef struct { const SongLetter *letter; uint8_t *points; } Cut;
++
++static void write_name(uint8_t *to, const char *name, Cut cuts[2][LETTERS], int look) {
++    static const uint8_t kLines[2][3] = {{45, 96, 73}, {43, 94, 71}}; // where letters stand: large, small, and if there is only one line
++    const int font = look == 5, two = strchr(name, '|') != NULL;
++    int small = 0;
++    float x = EDGE;
++    for (const char *c = name; *c; c++) {
++        const float size = small ? kSmall[font] : 1;
++        if (*c == '|') { small = 1, x = EDGE; continue; }
++        if (*c == ' ') { x += kSpace[font] * size; continue; }
++        const Cut *cut = &cuts[small][(uint8_t)*c];
++        if (!cut->letter) cut = &cuts[!small][(uint8_t)*c]; // the other size of the same typeface
++        const SongLetter *l = cut->letter;
++        if (!l) continue;
++        const float scale = l->small == small ? 1 : small ? kSmall[font] : 1 / kSmall[font];
++        x += (float)l->before / 8 * size;
++        put(to, l, cut->points, (int)lroundf(x), kLines[font][small ? 1 : two ? 0 : 2], scale);
++        x += (float)l->wide * scale + (float)l->after / 8 * size;
++    }
++}
++
++// White with an opacity for each point, as BC7's mode 6: one line of colors with 16 steps between its ends.
++static void put_block(uint8_t *to, const uint8_t *points) {
++    uint64_t low = 1ull << 6, high = 0;
++    int bit = 7;
++    const int turned = points[0] >= 128; // the first point's step has only 3 bits: it is in the nearer half
++    #define PUT(value, bits) \
++        do { \
++            const uint64_t v = (value); \
++            if (bit < 64) { low |= v << bit; if (bit + (bits) > 64) high |= v >> (64 - bit); } else high |= v << (bit - 64); \
++            bit += (bits); \
++        } while (0)
++    for (int color = 0; color < 3; color++) { PUT(127u, 7); PUT(127u, 7); }
++    PUT(turned ? 127u : 0u, 7);
++    PUT(turned ? 0u : 127u, 7);
++    PUT(turned ? 1u : 0u, 1); // the last bit of all values of an end: 255 or 254, and 255 or 0
++    PUT(turned ? 0u : 1u, 1);
++    for (int i = 0; i < 16; i++) {
++        static const uint8_t kSteps[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
++        const uint8_t value = points[i / 4 * SIDE + i % 4];
++        const int wanted = turned ? 255 - value : value;
++        int best = 0;
++        for (int s = 1; s < 16; s++)
++            if (abs(kSteps[s] * 255 / 64 - wanted) < abs(kSteps[best] * 255 / 64 - wanted)) best = s;
++        if (!i && best > 7) best = 7;
++        PUT((uint64_t)best, i ? 4 : 3);
++    }
++    #undef PUT
++    for (int i = 0; i < 8; i++) to[i] = (uint8_t)(low >> 8 * i), to[8 + i] = (uint8_t)(high >> 8 * i);
++}
++
++int p3d_song_names(uint8_t *sheet, size_t size, int look) {
++    const uint8_t *pictures[SHEETS];
++    if (!find_pictures(sheet, size, pictures)) return 0;
++    Cut cuts[2][LETTERS] = {{{0}}};
++    const SongLetter *letters = look == 5 ? kLetters5 : kLetters3;
++    const size_t count = look == 5 ? sizeof kLetters5 / sizeof *kLetters5 : sizeof kLetters3 / sizeof *kLetters3;
++    int made = 1;
++    for (size_t i = 0; i < count; i++) {
++        const SongLetter *l = &letters[i];
++        Cut *cut = &cuts[l->small][(uint8_t)l->letter];
++        *cut = (Cut){l, cut_out(pictures[(l->picture - 1) / PER_SHEET], l)};
++        made &= cut->points != NULL;
++    }
++    uint8_t *points = malloc(SIDE * SIDE);
++    made &= points != NULL;
++    for (int s = 0; made && s * PER_SHEET < SONGS; s++) {
++        memset(points, 0, SIDE * SIDE);
++        for (int i = 0; i < PER_SHEET; i++) {
++            const int song = s * PER_SHEET + i + 1;
++            if (song <= SONGS && kNames[song]) write_name(points + (size_t)(EDGE + STEP * i) * SIDE + EDGE, kNames[song], cuts, look);
++        }
++        uint8_t *to = sheet + (pictures[s] - sheet);
++        for (uint32_t y = 0; y < SIDE / 4; y++)
++            for (uint32_t x = 0; x < SIDE / 4; x++) put_block(to + block_at(x, y), points + (size_t)y * 4 * SIDE + x * 4);
++    }
++    free(points);
++    for (int i = 0; i < 2 * LETTERS; i++) free(cuts[i / LETTERS][i % LETTERS].points);
++    return made;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_song_names.h b/pkg/runtime/games/p3d/p3d_song_names.h
+new file mode 100644
+index 0000000..c0da926
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_song_names.h
+@@ -0,0 +1,10 @@
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++// The names of Persona 4's songs in the menus, in the lettering of Persona 3's or Persona 5's own song titles.
++//
++// `sheet` is one of the games' two sheets of titles (mainmenu/music_title_p3d.spr6, _p5d.spr6) as the game has just read
++// it: look 3 or 5. Its titles are replaced: part N becomes the name of Persona 4's song N, made of letters cut out of the
++// titles that were there. Returns 0 and changes nothing if the file has another format.
++int p3d_song_names(uint8_t *sheet, size_t size, int look);
 diff --git a/pkg/runtime/games/p3d/p3d_style.c b/pkg/runtime/games/p3d/p3d_style.c
 new file mode 100644
 index 0000000..9a2a70b

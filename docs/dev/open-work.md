@@ -75,7 +75,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - The pinned LibAtrac9 reads outside its memory for damaged input
   ([first item of the handoff](agent-handoff.md#recommended-work-in-order)).
 - When the last controller disconnects, a song opens its pause menu (`ps4_host_pause_notice`). Tried with a timed
-  notice on the Mac (`PS4_HOST_PAUSE_SCRIPT=30000+0`), not with a real controller.
+  notice in a song on the Mac (`PS4_HOST_PAUSE_SCRIPT=45000+0`), not with a real controller.
 
 ## Build, tests and release
 
