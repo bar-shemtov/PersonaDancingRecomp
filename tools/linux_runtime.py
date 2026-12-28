@@ -19,8 +19,8 @@ SERVICES = """
 modules/libSceNet/ps4_net modules/libSceNetCtl/ps4_netctl
 modules/libSceVideodec/ps4_videodec modules/libSceVideodec/ps4_videodec_h264
 modules/libSceVideoOut/ps4_videoout modules/libSceGnmDriver/ps4_gnmdriver
-modules/libSceGnmDriver/ps4_gpu_shadps4 linux/linux_host linux/pad linux/dialogs linux/audio linux/settings_menu modules/libSceVideoOut/ps4_render_size
-core/ps4_host_pause core/ps4_input_map core/ps4_game_mouse core/ps4_game
+modules/libSceGnmDriver/ps4_gpu_shadps4 linux/linux_host linux/pad linux/dialogs linux/audio linux/settings_menu linux/web modules/libSceVideoOut/ps4_render_size
+core/ps4_host_pause core/ps4_input_map core/ps4_game_mouse core/ps4_game core/ps4_cross_save core/monocypher
 modules/libScePad/ps4_p3d_menu_mouse modules/libSceVideoOut/ps4_frame_time
 kernel/syscalls/ps4_syscalls
 modules/libkernel/ps4_kernel_sys modules/libkernel/ps4_ulobjmgr
@@ -53,7 +53,7 @@ def configure_kit(out, graph, sources):
             shutil.copytree(kit / "codecs" / name, out / name)
     sources += sorted(str(p.relative_to(out)) for p in (out / "libatrac9/C/src").glob("*.c"))
     include = sorted(str(p.relative_to(out)) for p in (out / "runtime").rglob("*") if p.is_dir())
-    for name in ("linux_host.h", "linux_host.c", "pad.c", "dialogs.c", "audio.c", "settings_menu.c"):
+    for name in ("linux_host.h", "linux_host.c", "pad.c", "dialogs.c", "audio.c", "settings_menu.c", "web.c"):
         shutil.copy2(ROOT / "runtime/linux" / name, out / "runtime/linux" / name)
     for target, link in ((kit, "kit"), (ROOT / "runtime/gpu/ps4gpu", "gpu")):
         if not (out / link).is_symlink():
@@ -95,7 +95,7 @@ def configure(out, graph):
     sources += sorted(str(p.relative_to(out)) for p in (out / "libatrac9/C/src").glob("*.c"))
     include = sorted(str(p.relative_to(out)) for p in (out / "runtime").rglob("*") if p.is_dir())
     flags = " ".join("-I" + d for d in include) + " -Ilibatrac9/C/src -Iminimp3 -I/usr/include/freetype2"
-    for name in ("linux_host.h","linux_host.c","pad.c","dialogs.c","audio.c","settings_menu.c"):
+    for name in ("linux_host.h","linux_host.c","pad.c","dialogs.c","audio.c","settings_menu.c","web.c"):
         shutil.copy2(ROOT / "runtime/linux" / name, out / "runtime/linux" / name)
     for prefix, dst in ((ROOT / "build/linux/sdl/usr/include", "sdl"),
                         (ROOT / "runtime/gpu/ps4gpu", "gpu"),

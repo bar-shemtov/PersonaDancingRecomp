@@ -51,6 +51,8 @@ How third-party code reaches you:
 | **LibAtrac9** (shadps4-emu fork) | https://github.com/shadps4-emu/ext-LibAtrac9 | `946e05a9212976626a9f5e52f29c0a7202871f29` (PS4Recomp submodule) | MIT, Copyright (c) 2018 Alex Barney | ATRAC9 audio decoder, compiled to `libatrac9.a` | `libSceAjm` in the overlay uses it |
 | **minimp3** | https://github.com/lieff/minimp3 | `ea99364f61c14656440e8d77e9c233ccf3124633` (PS4Recomp submodule) | CC0-1.0 | Header-only MP3 decoder in the runtime include path | none |
 | **bcdec** | https://github.com/iOrange/bcdec | `80859ed3b7afb1c527a2a99d70c61457bea72d0c` | MIT or Unlicense, Copyright (c) 2022 Sergii Kudlai | BC1-BC7 partition tables and mode layouts were adapted into the Metal-compute renderer (`ps4_gcn_msl.mm`, comments mark the functions). That renderer is a selectable diagnostic, not the default. | `ps4_gcn_msl.mm` (in the overlay) |
+| **Monocypher** | https://github.com/LoupVaillant/Monocypher | 4.0.3, commit `ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f` | BSD-2-Clause OR CC0-1.0, Copyright (c) 2017-2020 Loup Vaillant (in the files) | Encrypts the saves of CROSS-SAVE. `monocypher.c` and `monocypher.h` unchanged in the overlay (`pkg/runtime/core`), compiled in | none |
+| **libcurl** (Linux) | https://curl.se | the system's | curl license (MIT style) | CROSS-SAVE opens the system's library when it is first used; not redistributed, no header used | none |
 | **Apple frameworks** (Metal, Cocoa, UIKit, GameController, AudioToolbox, VideoToolbox, ...) | Apple | system | Apple SDK license | Linked system frameworks; not redistributed | none |
 
 FreeType credit (FTL, section 3 of the license): *Portions of this software are copyright
@@ -125,6 +127,7 @@ Component and revision are in the tables above.
 | Mesa / KosmicKrisp | `mesa-kosmickrisp/externals/mesa/docs/license.rst`, `mesa-kosmickrisp/externals/mesa/licenses/`, `mesa-kosmickrisp/LICENSE.txt` |
 | Dear ImGui | `imgui/LICENSE.txt` |
 | Barlow | `runtime/gpu/ps4gpu/fonts/OFL.txt` (in this repository) |
+| Monocypher | the head of `pkg/runtime/core/monocypher.c` in the overlay |
 | sirit | `sirit/LICENSE.txt` |
 | SPIRV-Headers | `SPIRV-Headers/LICENSE` |
 | Vulkan-Headers | `Vulkan-Headers/LICENSE.md`, `Vulkan-Headers/LICENSES/` |

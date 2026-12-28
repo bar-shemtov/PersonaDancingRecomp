@@ -186,6 +186,9 @@ def title_bundle(binary: Path, title: str) -> Path:
         "CFBundleVersion": "1",
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
+        # CROSS-SAVE with a server at home
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "NSLocalNetworkUsageDescription": "CROSS-SAVE uses this when your save server is on your home network.",
     }
     with open(bundle / "Contents" / "Info.plist", "wb") as handle:
         plistlib.dump(info, handle)

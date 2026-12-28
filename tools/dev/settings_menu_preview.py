@@ -17,7 +17,7 @@ import sys
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGES = ["games", "display", "system", "progress", "controls", "dlc"]
+PAGES = ["games", "display", "system", "progress", "cross-save", "controls", "dlc"]
 MAC, PHONE, PAD = "1280 720 0", "2736 1260 3", "2360 1640 2"
 # name: size and pixels per point, running game, look, games that are there, page, keys
 SHOTS = {
@@ -37,6 +37,11 @@ SHOTS = {
     "display-phone": (PHONE, "p3d", 0, "345", "display", ""),
     "display-phone-p5": (PHONE, "p3d", 2, "345", "display", ""),
     "display-pad": (PAD, "p3d", 0, "345", "display", ""),
+    "cross-save-linked-p3": (MAC, "p3d", 0, "345L", "cross-save", "down down"),
+    "cross-save-linked-p5": (MAC, "p3d", 2, "345L", "cross-save", "down down"),
+    "cross-save-phone": (PHONE, "p3d", 0, "345", "cross-save", ""),
+    "cross-save-phone-p5": (PHONE, "p3d", 2, "345L", "cross-save", ""),
+    "cross-save-pad": (PAD, "p3d", 0, "345", "cross-save", ""),
     "dlc-open-p3": (MAC, "p3d", 0, "345", "dlc", "down down enter down"),
     "dlc-open-p5": (MAC, "p3d", 2, "345", "dlc", "down down down enter down"),
 }

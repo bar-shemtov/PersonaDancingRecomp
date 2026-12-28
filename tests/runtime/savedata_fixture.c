@@ -160,6 +160,17 @@ int main(int argc, char **argv) {
     assert(call(shim_sceSaveDataDirNameSearch, COND, SEARCH, 0, 0, 0) == ORBIS_SAVE_DATA_ERROR_PARAMETER);
 
     assert(umount("/savedata0") == 0);
-    printf("PASS savedata mount/param/icon/search\n");
+
+    // Copies beside the saves, the oldest of too many deleted (the game's folder is three above one save).
+    char copies[1200], command[2600];
+    assert(mount("SAVE0001", ORBIS_SAVE_DATA_MOUNT_MODE_RDONLY) == 0 && ps4_vfs_resolve("/savedata0/data.bin", host, sizeof(host)) == 0);
+    assert(umount("/savedata0") == 0);
+    snprintf(copies, sizeof copies, "%.*s/cross-save-backups", (int)(strstr(host, "/user_") - host), host);
+    snprintf(command, sizeof command, "mkdir -p '%s' && cd '%s' && mkdir -p '2001-01-01 000000/SAVE0001' '2002-01-01 000000/SAVE0001' mine", copies, copies);
+    assert(system(command) == 0 && ps4_savedata_backup("SAVE0001", 2) == 0);
+    snprintf(command, sizeof command, "cd '%s' && rmdir mine '2002-01-01 000000/SAVE0001' '2002-01-01 000000' && test $(ls | wc -l) -eq 1 && cmp 2*/SAVE0001/data.bin '%s'", copies, host);
+    assert(system(command) == 0);
+    assert(ps4_savedata_backup("MISSING1", 2) == -1 && ps4_savedata_backup("../SAVE0001", 2) == -1);
+    printf("PASS savedata mount/param/icon/search/backup\n");
     return 0;
 }

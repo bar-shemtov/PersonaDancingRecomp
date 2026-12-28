@@ -110,6 +110,12 @@ func writePlist(path string, entries [][2]any) error {
 			} else {
 				b.WriteString("\t<false/>\n")
 			}
+		case map[string]bool:
+			b.WriteString("\t<dict>")
+			for key, on := range value {
+				fmt.Fprintf(&b, "<key>%s</key><%t/>", plistEscape(key), on)
+			}
+			b.WriteString("</dict>\n")
 		default:
 			fmt.Fprintf(&b, "\t<string>%s</string>\n", plistEscape(fmt.Sprint(value)))
 		}
@@ -361,7 +367,10 @@ func buildMacOS(ctx context.Context, gameDir, resources, support, appVersion str
 		{"CFBundleName", game.Title}, {"CFBundleDisplayName", game.Title}, {"CFBundlePackageType", "APPL"},
 		{"CFBundleInfoDictionaryVersion", "6.0"}, {"CFBundleShortVersionString", game.AppVer}, {"CFBundleVersion", "1"},
 		{"LSMinimumSystemVersion", strings.TrimPrefix(tc.MacOSTarget, "arm64-apple-macos")},
-		{"NSHighResolutionCapable", true}, {"NSPrincipalClass", "NSApplication"}}
+		{"NSHighResolutionCapable", true}, {"NSPrincipalClass", "NSApplication"},
+		// CROSS-SAVE with a server at home
+		{"NSAppTransportSecurity", map[string]bool{"NSAllowsLocalNetworking": true}},
+		{"NSLocalNetworkUsageDescription", "CROSS-SAVE uses this when your save server is on your home network."}}
 	icon := filepath.Join(game.Dir, "sce_sys/icon0.png")
 	if _, err := os.Stat(icon); err == nil {
 		if runLogged(ctx, staging, env, log, "/usr/bin/sips", "-s", "format", "icns", icon, "--out",

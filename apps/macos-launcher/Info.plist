@@ -30,5 +30,7 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>CROSS-SAVE uses this when your save server is on your home network.</string>
 </dict>
 </plist>

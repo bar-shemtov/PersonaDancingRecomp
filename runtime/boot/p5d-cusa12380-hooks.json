@@ -893,6 +893,31 @@
       "reason": "menu look: Persona 3's main menu, its wipe closed: eax = the item whose screen opens; for another style no screen opens and the menu ends (pkg/runtime/games/p3d/p3d_style.c)"
     },
     {
+      "address": "0x13e75f",
+      "function": "p3d_cross_save_step",
+      "expect": "mov eax, dword ptr [r15+0x4]",
+      "reason": "cross-save: r15 = the task of SYSTEM, CROSS-SAVE before its next step; one that is not linked opens the settings and leaves, and the save is copied before another one replaces it (pkg/runtime/games/p3d/p3d_cross_save.c)"
+    },
+    {
+      "address": "0x13e873",
+      "function": "p3d_cross_save_sign_in",
+      "expect": "xor bl, r14b",
+      "reason": "cross-save: the question whether someone is signed in to PlayStation Network: al, and bl != r14b, say yes (pkg/runtime/games/p3d/p3d_cross_save.c)"
+    },
+    {
+      "address": "0x13efc3",
+      "function": "p3d_cross_save_image",
+      "expect": "call 0x211160",
+      "reason": "cross-save: rdi = the fetched save, about to replace this one; the game copies its second half 8 bytes too early and 0x40 bytes short (pkg/runtime/games/p3d/p3d_cross_save.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x13f6f0",
+      "function": "p3d_cross_save_transfer",
+      "expect": "push rbp",
+      "reason": "cross-save: sends or fetches the system save, here with the project's own server (pkg/runtime/games/p3d/p3d_cross_save.c)"
+    },
+    {
       "address": "0x144dea",
       "function": "p3d_style_menu_confirm",
       "expect": "test al, al",

@@ -121,6 +121,15 @@ static void Progress(Ps4GpuProgressView* v) {
     }
 }
 
+static bool g_linked;
+static void CrossSave(Ps4GpuCrossSaveView* v) {
+    v->linked = g_linked;
+    std::snprintf(v->server, sizeof v->server, "https://saves.example.com");
+    std::snprintf(v->code, sizeof v->code, "%s", g_linked ? "ABCD-EFGH-JKMN-PQRS" : "");
+    std::snprintf(v->note, sizeof v->note, "%s", g_linked ? "Linked." : "The server does not answer.");
+    v->error = !g_linked;
+}
+
 // ---- filling triangles ----
 
 struct Image {
@@ -212,6 +221,8 @@ int main(int argc, char** argv) {
     ps4gpu_menu_configure(&host);
     ps4gpu_menu_set_restart_handler([] {});
     ps4gpu_menu_set_progress(Progress, [](int) {});
+    g_linked = std::strchr(argv[7], 'L') != nullptr; // beside the games: this device is linked
+    ps4gpu_menu_set_cross_save(CrossSave, [](int, const char*) {});
     if (g_there != "none") {
         ps4gpu_menu_set_games(Games);
     }
