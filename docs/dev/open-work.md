@@ -73,7 +73,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - **GPU resets on the iPhone Duo.** Five timeouts on iOS 27.3 have no known cause ([the record](../decisions/0009-iphone-gpu-lockup.md)).
 - Frame rate dips after a save and at the end of a song on an M1 Pro ([the numbers](../user/settings-and-controls.md#known-limits)).
 - **Frame rate in songs on an iPhone.** With fewer render passes (2026-12-29) an iPhone Air lost no frames in song 16 of Persona 4 at 1080p, where
-  the same build with the old passes lost 1.6 to 3.7% (seven runs of 38 s in a balanced order). Only this song was measured, and not the iPhone Duo.
+  the same build with the old passes lost 1.6 to 3.7% (seven runs of 38 s in a balanced order). Only this song was compared; eight songs of all three games then lost at most 0.2% (decision 0007). Not measured on the iPhone Duo.
   - Judge by at least four runs of each, in a balanced order, and note the phone's heat: runs of one build differ. iOS keeps the GPU at a low clock while that suffices.
   - Tried and taken out: telling the game that a frame is shown before the wait for a drawable, and presenting a frame at once when it
     misses its tick by less than 12 ms.
