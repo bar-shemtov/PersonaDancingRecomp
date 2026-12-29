@@ -22406,10 +22406,10 @@ index 0000000..69ec280
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_song.c b/pkg/runtime/games/p3d/p3d_persona4_song.c
 new file mode 100644
-index 0000000..90726eb
+index 0000000..2fdb9cb
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_song.c
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,632 @@
 +// A Persona 4 song while it is played: its display, the talk, the titles, the results and the wipe before it.
 +// How the port is put together: p3d_persona4.c.
 +#include "p3d_persona4_parts.h"
@@ -22652,14 +22652,17 @@ index 0000000..90726eb
 +void orig_p3d_display_time(GuestContext *ctx);
 +void p3d_display_time(GuestContext *ctx) {
 +    if (!own_display(ctx)) { orig_p3d_display_time(ctx); return; }
-+    enum { STATE = 4, RUNS = 1, REPLAYS = 0x200, TIME = 0x1d8 };
++    enum { STATE = 4, RUNS = 1, PAUSED = 2, REPLAYS = 0x200, NOTES = 0x1d0, TIME = 0x1d8 };
 +    const uint64_t position = ctx->rsi, c = ctx->rdx, d = ctx->rcx, data = p4_call(ctx, AT(TASK_DATA), g_display, 0, 0, 0);
 +    const uint32_t flags = MEM_U32(data + STATE);
 +    if ((flags & (RUNS | REPLAYS)) == (RUNS | REPLAYS)) ps4_hook_p3d_replay_input(ctx);
 +    p4_call(ctx, recomp_persona4_base + 0x11eea0, g_display, position, c, d);
-+    ctx->xmm[0].u32[0] = MEM_U32(data + TIME);
-+    p3d_hook_note_clock(ctx); // as at 0x189b1f
-+    MEM_U32(data + TIME) = ctx->xmm[0].u32[0];
++    // As at 0x189b1f, which a pause does not reach either: the time there is then still the one from here, and the clock would run on.
++    if (!(flags & PAUSED) && MEM_U64(data + NOTES)) {
++        ctx->xmm[0].u32[0] = MEM_U32(data + TIME);
++        p3d_hook_note_clock(ctx);
++        MEM_U32(data + TIME) = ctx->xmm[0].u32[0];
++    }
 +    if ((flags & (RUNS | REPLAYS)) == RUNS) {
 +        if (!g_judged.known) find_note_time(ctx, data);
 +        apply_modifiers(ctx, data);
