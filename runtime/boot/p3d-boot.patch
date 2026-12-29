@@ -17897,10 +17897,10 @@ index 0000000..21c75e6
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_half_rate.c b/pkg/runtime/games/p3d/p3d_half_rate.c
 new file mode 100644
-index 0000000..c3992ad
+index 0000000..65af64d
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_half_rate.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,144 @@
 +// 30 pictures per second at the game's normal speed, also in menus (docs/decisions/0006-high-frame-rate.md).
 +//
 +// The game moves once per picture: its tasks (P3D 0x272930) count frames. With frameRateCap = 30 they run twice
@@ -17991,17 +17991,22 @@ index 0000000..c3992ad
 +    if (g_unseen) ctx->rax = 0;
 +}
 +
-+// Tasks leave work to other threads, on what they hold: motions, for example. A picture ends with a wait for them
-+// (0x281ea0, in 0x22c8a0). Without it the second run can free what a thread still reads.
-+static void wait_for_workers(GuestContext *ctx) {
-+    const uint64_t wait = strcmp(ps4_game->title_id, "CUSA12380") ? 0x281ea0 : 0x284990;
-+    for (int group = 1; group <= 2; group++) {
-+        const uint64_t rsp = ctx->rsp;
-+        ctx->rsp -= 8; // as inside a function
-+        ctx->rdi = (uint64_t)group;
-+        recomp_call_guest(ctx, wait);
-+        ctx->rsp = rsp;
-+    }
++static void call(GuestContext *ctx, uint64_t function, uint64_t a) {
++    const uint64_t rsp = ctx->rsp;
++    ctx->rsp -= 8; // as inside a function
++    ctx->rdi = a, ctx->rsi = 0;
++    recomp_call_guest(ctx, function);
++    ctx->rsp = rsp;
++}
++
++// What else a picture does between two runs of the tasks.
++static void end_unseen_run(GuestContext *ctx) {
++    const int p5d = !strcmp(ps4_game->title_id, "CUSA12380");
++    // The game's own part of the main loop (called at 0x295f3a): it counts the time played, for example.
++    call(ctx, p5d ? 0x1d6da0 : 0x1d42b0, 0);
++    // Tasks leave work to other threads, on what they hold, such as motions. A picture ends with a wait for them
++    // (0x281ea0, in 0x22c8a0). Without it the second run can free what a thread still reads.
++    for (int group = 1; group <= 2; group++) call(ctx, p5d ? 0x284990 : 0x281ea0, (uint64_t)group);
 +}
 +
 +// Replaces P3D 0x22c880: the tasks' run of a frame.
@@ -18024,10 +18029,9 @@ index 0000000..c3992ad
 +
 +    g_unseen = 1;
 +    orig_p3d_update(ctx);
-+    g_unseen = 0;
-+
 +    ctx->rsp = rsp;
-+    wait_for_workers(ctx);
++    end_unseen_run(ctx);
++    g_unseen = 0;
 +    write64(ctx, rsp, back);
 +    for (int i = 0; i < MODEL_LIST_COUNT; i++) { // new models are put before the first
 +        write64(ctx, engine + MODEL_LISTS + 8 * i, models[i]);
