@@ -20541,16 +20541,18 @@ index 0000000..e3ae99f
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_files.c b/pkg/runtime/games/p3d/p3d_persona4_files.c
 new file mode 100644
-index 0000000..71f518f
+index 0000000..7362ac9
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_files.c
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,347 @@
 +// The names of Persona 4's files, and what is changed in them as they are read.
 +// How the port is put together: p3d_persona4.c.
 +#ifndef _GNU_SOURCE
 +#define _GNU_SOURCE // memmem, strcasestr
 +#endif
 +#include "p3d_persona4_parts.h"
++
++#include <math.h>
 +
 +#include "p3d_face_badge.h"
 +#include "p3d_movie_badge.h"
@@ -20618,6 +20620,42 @@ index 0000000..71f518f
 +void p3d_hook_scene_movie(GuestContext *ctx) {
 +    const uint32_t number = (uint32_t)ctx->r15;
 +    if (number > FIRST_INDEX && p3d_persona4_song(number - FIRST_INDEX)) ctx->r15 = number - FIRST_INDEX;
++}
++
++static float float_at(GuestContext *ctx, uint64_t at) {
++    float value;
++    memcpy(&value, ctx->mem_base + at, sizeof value);
++    return value;
++}
++
++// Before 0x5834f `vmovss xmm0, dword ptr [rax + 0x374]`: rax = the light and glow of a stage, just read from its .ENV file.
++// P4D's files hold the values of its version for the Vita. Its program knows three sets of them and puts others in their place
++// (0x5ca04), which P3D's does not: with the file's own, the glow is twice as strong and faces turn white.
++void p3d_hook_stage_light(GuestContext *ctx) {
++    // The names are P4D's own. GREY_2 and LUMINANCE_2 are new in P3D's format; for an older file they are the same as the first.
++    // The four of REST have no name there.
++    enum { ADAPTED = 0x251, GREY = 0x25c, SCALE = 0x260, LUMINANCE = 0x264, GREY_2 = 0x26c, LUMINANCE_2 = 0x270, REST = 0x2c4 };
++    static const float kGrey = 4, kNewGrey = 2, kNear = 0.001f;
++    static const struct { float scale, luminance, new_scale, new_luminance, rest_1, rest_2, rest_4; } kSets[] = {
++        {0.91f, 0.5f, 0.4f, 0.3f, 0.2f, 0.3f, 45},
++        {0.3f, 0.32f, 0.2f, 0.31f, 0.3f, 0.5f, 25},
++        {0.5f, 0.29f, 0.5f, 0.3f, 0.5f, 0.5f, 25},
++    };
++    const uint64_t light = ctx->rax;
++    if (!p4_dancing || !light || fabsf(float_at(ctx, light + GREY) - kGrey) >= kNear) return;
++    for (unsigned i = 0; i < sizeof kSets / sizeof kSets[0]; i++) {
++        if (fabsf(float_at(ctx, light + SCALE) - kSets[i].scale) >= kNear) continue;
++        if (fabsf(float_at(ctx, light + LUMINANCE) - kSets[i].luminance) >= kNear) continue;
++        uint8_t *const to = ctx->mem_base + light;
++        memcpy(to + GREY, &kNewGrey, 4), memcpy(to + GREY_2, &kNewGrey, 4);
++        memcpy(to + SCALE, &kSets[i].new_scale, 4);
++        memcpy(to + LUMINANCE, &kSets[i].new_luminance, 4), memcpy(to + LUMINANCE_2, &kSets[i].new_luminance, 4);
++        MEM_U8(light + ADAPTED) = 1;
++        MEM_U32(light + REST) = 4;
++        memcpy(to + REST + 4, &kSets[i].rest_1, 4), memcpy(to + REST + 8, &kSets[i].rest_2, 4);
++        memcpy(to + REST + 16, &kSets[i].rest_4, 4); // the third stays
++        return;
++    }
 +}
 +
 +// dance/player/p4/... as P3D would name P4D's files -> their names on P4D's disc. Returns 0 for all others.

@@ -1650,6 +1650,12 @@
       "reason": "Persona 4: the movies that cover the stage in parts of its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
+      "address": "0x5834f",
+      "function": "p3d_hook_stage_light",
+      "expect": "vmovss xmm0, dword ptr [rax+0x374]",
+      "reason": "Persona 4: the glow of its stages (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
       "address": "0x1c2fe5",
       "function": "p3d_hook_ground_size",
       "expect": "cmp bx, 0x0",
