@@ -125,7 +125,8 @@ The owner asked for a mode for weaker phones that covers the whole game, as the 
   a song, the pad, judgement. The GPU's work and the drawing part of the CPU's halve; the tasks cost as much as at 60.
 - Tasks also queue what is to be drawn (0x261320, 0x2615b0, 0x261790, and models at 0x25d520). In the first run these add nothing.
   `PS4_HALF_RATE_TRACE=1` names what was queued in the first run only. Seen so far: the last step of pictures that go away.
-- Between the runs the game waits for its worker threads (0x281ea0), as it does in every picture. Without that a SOCIAL conversation
+- Between the runs comes what else the main loop does once per picture: the game's own function (0x1d42b0), which counts the time played,
+  and the wait for the worker threads (0x281ea0). Without the wait a SOCIAL conversation
   crashed: a thread still read a motion that the second run had freed.
 - 120 in menus stays out: it would need steps of half the size, and menus count whole ones. Showing each step twice looks the same as 60.
 

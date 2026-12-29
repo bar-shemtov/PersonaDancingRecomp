@@ -36,7 +36,7 @@ void orig_p3d_queue_draw(GuestContext *ctx) { note("d"), ctx->rsp += 8; }
 void orig_p3d_queue_target_draw(GuestContext *ctx) { note("t"), ctx->rsp += 8; }
 void orig_p3d_queue_screen_draw(GuestContext *ctx) { note("s"), ctx->rsp += 8; }
 
-static void call(void (*function)(GuestContext *)) {
+static void task_calls(void (*function)(GuestContext *)) {
     const uint64_t rsp = g_ctx.rsp;
     g_ctx.rsp -= 8;
     function(&g_ctx);
@@ -52,7 +52,7 @@ void orig_p3d_update(GuestContext *ctx) {
     note(text);
     g_total += getf(ENGINE + 8);
     EXPECT(fabsf(getf(ENGINE + 4) - g_total) < 1e-5f);
-    call(p3d_queue_draw), call(p3d_queue_target_draw), call(p3d_queue_screen_draw);
+    task_calls(p3d_queue_draw), task_calls(p3d_queue_target_draw), task_calls(p3d_queue_screen_draw);
     ctx->rax = 0x1234;
     p3d_hook_queue_model(ctx);
     note(ctx->rax ? "k" : "");
@@ -64,8 +64,8 @@ void orig_p3d_update(GuestContext *ctx) {
 }
 
 void fixture_call_guest(GuestContext *ctx, uint64_t function) {
-    EXPECT(function == 0x281ea0 && ctx->rsp % 16 == 0);
-    note(ctx->rdi == 1 ? "1" : ctx->rdi == 2 ? "2" : "?");
+    EXPECT((function == 0x281ea0 || function == 0x1d42b0) && ctx->rsp % 16 == 0);
+    note(function == 0x1d42b0 ? "g" : ctx->rdi == 1 ? "1" : ctx->rdi == 2 ? "2" : "?");
 }
 
 static void picture(float seconds) {
@@ -89,7 +89,7 @@ int main(void) {
     // Two runs with half the time: the first draws nothing, keeps no model, and its threads are waited for.
     g_config.effective.frame_rate_cap = 30;
     picture(1 / 30.0f);
-    EXPECT(!strcmp(g_log, "[0 ]12[1 dtsk]"));
+    EXPECT(!strcmp(g_log, "[0 ]g12[1 dtsk]"));
     EXPECT(get64(MODELS) == NEW_MODEL && get64(OLD_MODEL + 0x38) == NEW_MODEL);
     EXPECT(fabsf(g_total - 3 / 60.0f) < 1e-5f && fabsf(getf(ENGINE + 4) - g_total) < 1e-5f);
     if (g_failures) return 1;
