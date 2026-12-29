@@ -2164,6 +2164,40 @@
       "function": "p3d_hook_shadow_map",
       "expect": "call 0x2932d0",
       "reason": "quality: the size of a shadow map (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x22c880",
+      "function": "p3d_update",
+      "expect": "lea rax, ptr [rip+0x7574c9]",
+      "reason": "half rate: the run of all tasks in a frame; at 30 pictures per second they run twice (pkg/runtime/games/p3d/p3d_half_rate.c, docs/decisions/0006-high-frame-rate.md)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x261320",
+      "function": "p3d_queue_draw",
+      "expect": "lea rcx, ptr [rip+0x722a29]",
+      "reason": "half rate: queues a node to draw (edi = list, rsi = node); nothing in the run that is not shown"
+    },
+    {
+      "kind": "replace",
+      "address": "0x2615b0",
+      "function": "p3d_queue_target_draw",
+      "expect": "lea rax, ptr [rip+0x722799]",
+      "reason": "half rate: queues a node to draw before the scene (edi = list, rsi = node); nothing in the run that is not shown"
+    },
+    {
+      "kind": "replace",
+      "address": "0x261790",
+      "function": "p3d_queue_screen_draw",
+      "expect": "lea rax, ptr [rip+0x7225b9]",
+      "reason": "half rate: queues a node to draw (rdi = node); nothing in the run that is not shown"
+    },
+    {
+      "address": "0x25d5bd",
+      "function": "p3d_hook_queue_model",
+      "expect": "test rax, rax",
+      "reason": "half rate: queues a model (0x25d520); rax = the function that holds it until it is drawn, 0 in the run that is not shown"
     }
   ]
 }

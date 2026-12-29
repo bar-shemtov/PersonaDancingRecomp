@@ -932,7 +932,7 @@ void BuildDisplay(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& ro
     cap.note = LockNote(host, PS4GPU_MENU_ENV_FRAME_RATE_CAP);
     cap.locked = !cap.note.empty();
     if (!cap.locked) {
-        cap.note = "Applies during songs. Menus run at 60.";
+        cap.note = "120 and 240 apply during songs, menus run at 60. 30 saves battery.";
     }
     rows.push_back(std::move(cap));
     Row fps = Toggle("FPS counter", next.show_fps_counter != 0, [&next](int v) { next.show_fps_counter = v; }, 0);

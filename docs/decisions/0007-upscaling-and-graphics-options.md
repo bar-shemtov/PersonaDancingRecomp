@@ -188,4 +188,5 @@ What each costs in the PS4 version, by leaving it out (song 16 of Persona 4, 108
 - Fewer render passes help every level. A pass that ends early stores and loads the whole picture on a tile GPU. The renderer no longer
   splits one at a target that was only cleared, at masks that write depth or stencil only, at skinning, or at draws that write nothing. On the M1 Pro the
   same song went from 10.4-13.8 ms to 8.2-8.4 ms of GPU time.
+- iPhone Air, song 16 of Persona 4, two runs of 38 s each (2026-12-29): Low, Medium and High at 60 lost 0 or 1 of about 2,290 frames in every run.
 - Not done: leaving out the second geometry pass, and anything on the CPU's side.

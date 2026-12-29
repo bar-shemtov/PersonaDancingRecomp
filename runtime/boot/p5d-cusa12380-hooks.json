@@ -2053,6 +2053,40 @@
       "function": "p3d_hook_shadow_map",
       "expect": "call 0x295dc0",
       "reason": "quality: the size of a shadow map (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x22f370",
+      "function": "p3d_update",
+      "expect": "lea rax, ptr [rip+0x758a59]",
+      "reason": "half rate: P5D counterpart of the P3D hook at 0x22c880 (same instructions)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x263e10",
+      "function": "p3d_queue_draw",
+      "expect": "lea rcx, ptr [rip+0x723fb9]",
+      "reason": "half rate: P5D counterpart of the P3D hook at 0x261320 (same instructions)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x2640a0",
+      "function": "p3d_queue_target_draw",
+      "expect": "lea rax, ptr [rip+0x723d29]",
+      "reason": "half rate: P5D counterpart of the P3D hook at 0x2615b0 (same instructions)"
+    },
+    {
+      "kind": "replace",
+      "address": "0x264280",
+      "function": "p3d_queue_screen_draw",
+      "expect": "lea rax, ptr [rip+0x723b49]",
+      "reason": "half rate: P5D counterpart of the P3D hook at 0x261790 (same instructions)"
+    },
+    {
+      "address": "0x2600ad",
+      "function": "p3d_hook_queue_model",
+      "expect": "test rax, rax",
+      "reason": "half rate: P5D counterpart of the P3D hook at 0x25d5bd (same instructions)"
     }
   ]
 }
