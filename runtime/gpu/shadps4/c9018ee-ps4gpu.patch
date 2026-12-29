@@ -1914,7 +1914,7 @@ index b3acd6e..db63224 100644
      const std::size_t num_physical_devices = static_cast<u16>(physical_devices.size());
      ASSERT_MSG(num_physical_devices > 0, "No physical devices found");
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index 8c63126..4c196c1 100644
+index 8c63126..4fe0ceb 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 @@ -1,8 +1,12 @@
@@ -2031,7 +2031,27 @@ index 8c63126..4c196c1 100644
      key.polygon_mode = regs.polygon_control.PolyMode();
      key.patch_control_points =
          regs.stage_enable.hs_en ? regs.ls_hs_config.hs_input_control_points : 0;
-@@ -508,7 +542,7 @@ bool PipelineCache::RefreshGraphicsStages() {
+@@ -422,7 +456,8 @@ bool PipelineCache::RefreshGraphicsKey() {
+     // First pass to fill render target information needed by shader recompiler
+     for (s32 cb = 0; cb < AmdGpu::NUM_COLOR_BUFFERS && !skip_cb_binding; ++cb) {
+         const auto& col_buf = regs.color_buffers[cb];
+-        if (!col_buf || !regs.color_target_mask.GetMask(cb)) {
++        const bool keep = cb == 0 && keep_color_target;
++        if (!col_buf || (!regs.color_target_mask.GetMask(cb) && !keep)) {
+             // No attachment bound or writing to it is disabled.
+             continue;
+         }
+@@ -455,7 +490,8 @@ bool PipelineCache::RefreshGraphicsKey() {
+     for (s32 cb = 0; cb < key.num_color_attachments && !skip_cb_binding; ++cb) {
+         const auto& col_buf = regs.color_buffers[cb];
+         const u32 target_mask = regs.color_target_mask.GetMask(cb);
+-        if (!col_buf || !target_mask) {
++        const bool keep = cb == 0 && keep_color_target;
++        if (!col_buf || (!target_mask && !keep)) {
+             continue;
+         }
+         if ((key.mrt_mask & (1u << cb)) == 0) {
+@@ -508,7 +544,7 @@ bool PipelineCache::RefreshGraphicsStages() {
          }
  
          const auto* pgm = regs.ProgramForStage(stage_in_idx);
@@ -2040,7 +2060,7 @@ index 8c63126..4c196c1 100644
              key.stage_hashes[stage_out_idx] = 0;
              infos[stage_out_idx] = nullptr;
              return false;
-@@ -586,7 +620,11 @@ bool PipelineCache::RefreshGraphicsStages() {
+@@ -586,7 +622,11 @@ bool PipelineCache::RefreshGraphicsStages() {
          }
          break;
      case AmdGpu::ShaderStageEnable::VgtStages::Vs:
@@ -2053,7 +2073,7 @@ index 8c63126..4c196c1 100644
          break;
      default:
          LOG_WARNING(Render_Vulkan, "unimplemented shader stage {}", (u32)regs.stage_enable.raw);
-@@ -623,6 +661,7 @@ bool PipelineCache::RefreshComputeKey() {
+@@ -623,6 +663,7 @@ bool PipelineCache::RefreshComputeKey() {
  vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
                                                const std::span<const u32>& code, size_t perm_idx,
                                                Shader::Backend::Bindings& binding) {
@@ -2061,7 +2081,7 @@ index 8c63126..4c196c1 100644
      LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
               perm_idx != 0 ? "(permutation)" : "");
      DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");
-@@ -642,7 +681,6 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
+@@ -642,7 +683,6 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
          module = CompileSPV(spv, instance.GetDevice());
      }
  
@@ -2069,7 +2089,7 @@ index 8c63126..4c196c1 100644
  
      const auto name = GetShaderName(info.hw_stage, info.pgm_hash, perm_idx);
      Vulkan::SetObjectName(instance.GetDevice(), module, name);
-@@ -650,6 +688,7 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
+@@ -650,6 +690,7 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
          DebugState.CollectShader(name, info.sw_stage, module, spv, code,
                                   patch ? *patch : std::span<const u32>{}, is_patched);
      }
@@ -2077,7 +2097,7 @@ index 8c63126..4c196c1 100644
      return module;
  }
  
-@@ -666,7 +705,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
+@@ -666,7 +707,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
          auto spec = Shader::StageSpecialization(program->info, runtime_info, profile, start);
          const auto perm_hash = HashCombine(params.hash, 0);
  
@@ -2086,7 +2106,7 @@ index 8c63126..4c196c1 100644
          program->AddPermut(module, std::move(spec));
          if (auto& fetch = program->modules[0].spec.fetch_shader_data; !fetch.Empty()) {
              fetch_shader = &fetch;
-@@ -691,7 +730,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
+@@ -691,7 +732,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
          auto new_info = Shader::Info(hw_stage, sw_stage, params);
          module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding);
  
@@ -2096,7 +2116,7 @@ index 8c63126..4c196c1 100644
      } else {
          info.AddBindings(binding);
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.h b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
-index edd9737..9f21fbd 100644
+index edd9737..a481646 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.h
 @@ -3,6 +3,12 @@
@@ -2112,7 +2132,7 @@ index edd9737..9f21fbd 100644
  #include <variant>
  #include <tsl/robin_map.h>
  #include "shader_recompiler/profile.h"
-@@ -75,15 +81,26 @@ public:
+@@ -75,15 +81,32 @@ public:
                             AmdGpu::Liverpool* liverpool, u32 sparse_page_shift);
      ~PipelineCache();
  
@@ -2137,6 +2157,12 @@ index edd9737..9f21fbd 100644
 +
 +    // ps4gpu: draw the next rectangle list as triangles if its vertex shader allows it
 +    // (SPIRV::EmitsRectAsList); the pipeline's key then has the triangle-list topology.
++    /// ps4gpu: the next graphics pipeline has color buffer 0 as a target although the draw writes no color
++    /// (see KeepsColorTarget in vk_rasterizer.cpp).
++    void SetKeepColorTarget(bool enable) {
++        keep_color_target = enable;
++    }
++
 +    void SetRectAsList(bool enable) {
 +        rect_as_list = enable;
 +    }
@@ -2144,7 +2170,7 @@ index edd9737..9f21fbd 100644
      const ComputePipeline* GetComputePipeline();
  
      using Result = std::tuple<const Shader::Info*, vk::ShaderModule, u64>;
-@@ -118,6 +135,33 @@ private:
+@@ -118,6 +141,33 @@ private:
          return num_new_pipelines > 0;
      }
  
@@ -2178,16 +2204,17 @@ index edd9737..9f21fbd 100644
  private:
      const Instance& instance;
      Scheduler& scheduler;
-@@ -128,6 +172,8 @@ private:
+@@ -128,6 +178,9 @@ private:
      Shader::Profile profile{};
      Shader::Pools pools;
      DrawIndirectParams draw_indirect_params{};
 +    bool draw_as_list{};
++    bool keep_color_target{};
 +    bool rect_as_list{};
      tsl::robin_map<size_t, std::unique_ptr<Program>> program_cache;
      tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
      tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;
-@@ -139,6 +185,23 @@ private:
+@@ -139,6 +192,23 @@ private:
      ComputePipelineKey compute_key{};
      u32 num_new_pipelines{}; // new pipelines added to the cache since the game start
  
@@ -3045,7 +3072,7 @@ index b8f5f9f..e9d1b2b 100644
  concept VulkanHandleType = vk::isVulkanHandleType<T>::value;
  
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 133e45f..9293a02 100644
+index 133e45f..e6cdd0d 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -1,6 +1,7 @@
@@ -3116,7 +3143,48 @@ index 133e45f..9293a02 100644
      });
  }
  
-@@ -191,7 +238,14 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+@@ -117,7 +164,8 @@ void Rasterizer::PrepareRenderState(const GraphicsPipeline* pipeline) {
+         auto& [image_id, desc] = cb_descs[cb];
+         const auto& col_buf = regs.color_buffers[cb];
+         const u32 target_mask = regs.color_target_mask.GetMask(cb);
+-        if (skip_cb_binding || !col_buf || !target_mask || (key.mrt_mask & (1 << cb)) == 0) {
++        if (skip_cb_binding || !col_buf ||
++            (!target_mask && !(cb == 0 && keep_color_target)) || (key.mrt_mask & (1 << cb)) == 0) {
+             image_id = {};
+             continue;
+         }
+@@ -181,6 +229,30 @@ void Rasterizer::EliminateFastClear() {
+     ScopeMarkerEnd();
+ }
+ 
++// ps4gpu: a draw without any target whose shaders write no buffer or image has no effect. It would still
++// open a render pass of the largest size the device has (16384x16384); P3D's songs have two per frame.
++static bool DrawsNothing(const GraphicsPipeline* pipeline) {
++    return std::ranges::none_of(pipeline->GetStages(), [](const Shader::Info* stage) {
++        return stage && (stage->uses_dma || stage->has_storage_images ||
++                         std::ranges::any_of(stage->buffers,
++                                             [](const auto& buffer) { return buffer.is_written; }));
++    });
++}
++
++// ps4gpu: a draw that only writes depth or stencil between draws to a color target. With the color target
++// left out, it ends the render pass and the next draw starts a third one, each a tile store and load on
++// Apple GPUs. The masks of P3D's song screen do so about ten times a frame. The target stays bound,
++// unwritten.
++bool Rasterizer::KeepsColorTarget() const {
++    const auto& regs = liverpool->regs;
++    return last_color_address != 0 &&
++           (regs.depth_control.depth_enable || regs.depth_control.stencil_enable) &&
++           regs.color_control.mode != AmdGpu::ColorControl::OperationMode::Disable &&
++           regs.color_buffers[0] && regs.color_target_mask.GetMask(0) == 0 &&
++           regs.color_buffers[0].Address() == last_color_address &&
++           regs.depth_buffer.DepthAddress() == last_depth_address;
++}
++
+ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+     RENDERER_TRACE;
+ 
+@@ -191,19 +263,43 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
      }
  
      const auto& regs = liverpool->regs;
@@ -3125,13 +3193,24 @@ index 133e45f..9293a02 100644
 +    pipeline_cache.SetDrawAsList(index_rewrite == IndexRewrite::FanToList ||
 +                                 index_rewrite == IndexRewrite::QuadToList);
 +    pipeline_cache.SetRectAsList(index_rewrite == IndexRewrite::RectToList);
++    keep_color_target = KeepsColorTarget();
++    pipeline_cache.SetKeepColorTarget(keep_color_target);
      const GraphicsPipeline* pipeline = pipeline_cache.GetGraphicsPipeline();
++    pipeline_cache.SetKeepColorTarget(false);
 +    pipeline_cache.SetDrawAsList(false);
 +    pipeline_cache.SetRectAsList(false);
      if (!pipeline) {
          return;
      }
-@@ -203,7 +257,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+ 
+     PrepareRenderState(pipeline);
++    keep_color_target = false;
++    if (bound_images.empty() && DrawsNothing(pipeline)) {
++        return;
++    }
+     if (!BindResources(pipeline)) {
+         return;
+     }
      const auto state = BeginRendering(pipeline);
  
      BindVertexBuffers(pipeline);
@@ -3150,15 +3229,20 @@ index 133e45f..9293a02 100644
          BindIndexBuffer(index_offset);
      }
  
-@@ -213,6 +277,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+@@ -213,7 +309,12 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
  
      pipeline->BindResources(set_writes, push_data);
      UpdateDynamicState(pipeline, is_indexed);
 +    index_rewrite_active = false;
      scheduler.BeginRendering(state);
++    last_color_address = state.num_color_attachments == 1 && cb_descs[0].image_id && db_desc.image_id
++                             ? regs.color_buffers[0].Address()
++                             : 0;
++    last_depth_address = regs.depth_buffer.DepthAddress();
  
      const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
-@@ -222,14 +287,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
+     const auto& fetch_shader = pipeline->GetFetchShader();
+@@ -222,14 +323,17 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
      const auto cmdbuf = scheduler.CommandBuffer();
      cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
  
@@ -3179,7 +3263,7 @@ index 133e45f..9293a02 100644
  
      ResetBindings(false);
  }
-@@ -290,6 +358,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
+@@ -290,6 +394,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
      const auto cmdbuf = scheduler.CommandBuffer();
      cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
  
@@ -3187,7 +3271,7 @@ index 133e45f..9293a02 100644
      if (is_indexed) {
          ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
  
-@@ -335,6 +404,16 @@ void Rasterizer::DispatchDirect() {
+@@ -335,6 +440,16 @@ void Rasterizer::DispatchDirect() {
          return;
      }
  
@@ -3204,7 +3288,7 @@ index 133e45f..9293a02 100644
      if (needs_barrier) {
          runtime.FlushBarriers();
      }
-@@ -348,6 +427,17 @@ void Rasterizer::DispatchDirect() {
+@@ -348,6 +463,17 @@ void Rasterizer::DispatchDirect() {
      DebugState.IncDispatch();
  
      ResetBindings(true);
@@ -3222,7 +3306,7 @@ index 133e45f..9293a02 100644
  }
  
  void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
-@@ -434,6 +524,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
+@@ -434,6 +560,7 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
      }
  
      if (uses_dma) {
@@ -3230,7 +3314,23 @@ index 133e45f..9293a02 100644
          buffer_cache.SynchronizeDmaBuffers();
      }
  
-@@ -583,6 +674,188 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
+@@ -475,7 +602,14 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
+     VertexInputs<BufferRange> ranges{};
+     for (const auto& buffer : guest_buffers) {
+         if (buffer.base_address != 0 && buffer.GetSize() > 0) {
+-            ranges.emplace_back(buffer.base_address, buffer.base_address + buffer.GetSize());
++            // ps4gpu: end at the last vertex's attribute, not a whole stride after it. The rest of that
++            // stride belongs to the next mesh, whose skinning dispatch would then conflict with this
++            // draw and split the render pass.
++            const u64 stride = buffer.GetStride();
++            const u64 element = AmdGpu::NumBitsPerElement(buffer.GetDataFmt()) / 8;
++            const u64 unread = element != 0 && element < stride ? stride - element : 0;
++            ranges.emplace_back(buffer.base_address,
++                                buffer.base_address + buffer.GetSize() - unread);
+         }
+     }
+ 
+@@ -583,6 +717,188 @@ void Rasterizer::BindIndexBuffer(u32 index_offset, bool is_indirect) {
      }
  }
  
@@ -3419,7 +3519,7 @@ index 133e45f..9293a02 100644
  void Rasterizer::ResetBindings(bool is_compute) {
      for (auto& image_id : bound_images) {
          texture_cache.GetImage(image_id).binding = {};
-@@ -737,7 +1010,8 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
+@@ -737,7 +1053,8 @@ bool Rasterizer::IsComputeImageClear(const Pipeline* pipeline) {
      }
  
      // Perform image clear
@@ -3429,7 +3529,7 @@ index 133e45f..9293a02 100644
      const vk::ClearValue clear = {
          .color = {.float32 = std::array<float, 4>{values[0], values[1], values[2], values[3]}},
      };
-@@ -1086,6 +1360,11 @@ RenderState Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) {
+@@ -1086,6 +1403,11 @@ RenderState Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) {
      if (auto image_id = db_desc.image_id; image_id) {
          auto& desc = db_desc.desc;
          const auto htile_address = regs.depth_htile_data_base.GetAddress();
@@ -3441,7 +3541,7 @@ index 133e45f..9293a02 100644
          const auto& image_view = texture_cache.FindDepthTarget(image_id, desc);
          auto& image = texture_cache.GetImage(image_id);
  
-@@ -1201,7 +1480,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
+@@ -1201,7 +1523,7 @@ void Rasterizer::FillBuffer(VAddr address, u32 num_bytes, u32 value, bool is_gds
      if (!is_gds) {
          texture_cache.ClearMeta(address);
          if (!buffer_cache.IsRegionGpuModified(address, num_bytes)) {
@@ -3450,7 +3550,7 @@ index 133e45f..9293a02 100644
              std::fill(buffer, buffer + (num_bytes / sizeof(u32)), value);
              return;
          }
-@@ -1220,7 +1499,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
+@@ -1220,7 +1542,8 @@ void Rasterizer::CopyBuffer(VAddr dst, VAddr src, u32 num_bytes, bool dst_gds, b
          if (!src_gds && !buffer_cache.IsRegionGpuModified(src, num_bytes) &&
              !texture_cache.FindImageFromRange(src, num_bytes)) {
              // Both buffers were not transferred to GPU yet. Can safely copy in host memory.
@@ -3460,7 +3560,7 @@ index 133e45f..9293a02 100644
              return;
          }
      }
-@@ -1551,8 +1831,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
+@@ -1551,8 +1874,9 @@ void Rasterizer::UpdatePrimitiveState(const bool is_indexed) const {
                 type == AmdGpu::PrimitiveType::QuadList || type == AmdGpu::PrimitiveType::RectList;
      };
  
@@ -3472,7 +3572,7 @@ index 133e45f..9293a02 100644
          (instance.IsPatchListRestartSupported() || !is_patch_list_topology(regs.primitive_type));
      ASSERT_MSG(!is_indexed || !prim_restart || regs.primitive_restart_index == 0xFFFF ||
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
-index e01715c..abcd07a 100644
+index e01715c..a81c12c 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.h
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.h
 @@ -126,8 +126,23 @@ private:
@@ -3499,9 +3599,14 @@ index e01715c..abcd07a 100644
      bool IsComputeMetaClear(const Pipeline* pipeline);
      bool IsComputeImageCopy(const Pipeline* pipeline);
      bool IsComputeImageClear(const Pipeline* pipeline);
-@@ -175,6 +190,9 @@ private:
+@@ -174,7 +189,14 @@ private:
+     Shader::PushData push_data;
  
      bool attachment_feedback_loop{};
++    bool KeepsColorTarget() const;
++    bool keep_color_target{};       ///< ps4gpu: this draw has color buffer 0 bound without writing it
++    VAddr last_color_address{};     ///< ps4gpu: the only color target of the last draw, or 0
++    VAddr last_depth_address{};
      bool needs_barrier{};
 +    // ps4gpu: set while a draw uses a rewritten index buffer (restart handled on the CPU).
 +    bool index_rewrite_active{};
@@ -3701,10 +3806,23 @@ index 7dffced..80db6f1 100644
  
  } // namespace Vulkan
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index 0cade2b..e72912c 100644
+index 0cade2b..d02b36e 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-@@ -84,7 +84,7 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
+@@ -81,10 +81,20 @@ void Scheduler::BeginRendering(const RenderState& new_state) {
+     };
+ 
+     CommandBuffer().beginRendering(rendering_info);
++
++    // ps4gpu: the clear is done once the pass is open. A next draw to the same targets without a clear
++    // continues it; one that clears again still differs and starts a new pass.
++    for (auto& attachment : render_state.color_attachments) {
++        attachment.is_clear = 0;
++        attachment.clear_value = {};
++    }
++    render_state.depth_stencil_attachment.depth_clear = false;
++    render_state.depth_stencil_attachment.stencil_clear = false;
++    render_state.depth_stencil_attachment.clear_value = {};
  }
  
  void Scheduler::EndRendering() {
