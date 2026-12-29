@@ -17895,6 +17895,152 @@ index 0000000..21c75e6
 +void p3d_song_draw_front(GuestContext *ctx);     // 0x1936f0
 +
 +#endif
+diff --git a/pkg/runtime/games/p3d/p3d_half_rate.c b/pkg/runtime/games/p3d/p3d_half_rate.c
+new file mode 100644
+index 0000000..c3992ad
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_half_rate.c
+@@ -0,0 +1,140 @@
++// 30 pictures per second at the game's normal speed, also in menus (docs/decisions/0006-high-frame-rate.md).
++//
++// The game moves once per picture: its tasks (P3D 0x272930) count frames. With frameRateCap = 30 they run twice
++// before each picture, with half the frame's time each, so all of them see the 60 steps per second they were made
++// for. Tasks also queue what is to be drawn. The first of the two runs must not: nothing it would show is seen.
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "p3d_config_menu.h"
++#include "ps4_config.h"
++#include "ps4_game.h"
++#include "recomp_runtime.h"
++
++void orig_p3d_update(GuestContext *ctx);
++void orig_p3d_queue_draw(GuestContext *ctx);
++void orig_p3d_queue_target_draw(GuestContext *ctx);
++void orig_p3d_queue_screen_draw(GuestContext *ctx);
++
++// Fields of the engine's global block.
++enum { TOTAL_TIME = 4, FRAME_TIME = 8, FRAME_COUNT = 0xc, NODE_MEMORY = 0x48, MODEL_LISTS = 0x2108, MODEL_LIST_COUNT = 3 };
++// Fields of a queued node.
++enum { MODEL_BACK = 0x38 };
++
++static int g_unseen; // in the run whose picture is not shown
++
++static uint64_t read64(GuestContext *ctx, uint64_t at) { uint64_t v; memcpy(&v, ctx->mem_base + at, 8); return v; }
++static void write64(GuestContext *ctx, uint64_t at, uint64_t v) { memcpy(ctx->mem_base + at, &v, 8); }
++static float readf(GuestContext *ctx, uint64_t at) { float v; memcpy(&v, ctx->mem_base + at, 4); return v; }
++static void writef(GuestContext *ctx, uint64_t at, float v) { memcpy(ctx->mem_base + at, &v, 4); }
++
++// Development: PS4_HALF_RATE_TRACE=1 names what was queued in the unseen run only, by its drawing functions.
++enum { KINDS = 512 };
++static struct { uint64_t list, draw, after; unsigned unseen, seen, lost; } g_kinds[KINDS];
++static int g_kind_count, g_trace = -1;
++
++static void trace_node(GuestContext *ctx, unsigned kind_of_list, uint64_t node) {
++    if (g_trace <= 0) return;
++    const uint64_t list = (uint64_t)kind_of_list << 32 | (kind_of_list == 2 ? 0 : (uint32_t)ctx->rdi);
++    const uint64_t draw = read64(ctx, node + 0x18), after = read64(ctx, node + 0x20);
++    int i = 0;
++    while (i < g_kind_count && (g_kinds[i].list != list || g_kinds[i].draw != draw || g_kinds[i].after != after)) i++;
++    if (i == KINDS) return;
++    if (i == g_kind_count) g_kind_count++, g_kinds[i].list = list, g_kinds[i].draw = draw, g_kinds[i].after = after;
++    if (g_unseen) g_kinds[i].unseen++;
++    else g_kinds[i].seen++;
++}
++
++static void trace_frame(GuestContext *ctx) {
++    static uint64_t most;
++    const uint64_t memory = read64(ctx, ps4_game->timing_global + NODE_MEMORY);
++    const uint64_t used = read64(ctx, memory + 0x10) - read64(ctx, memory + 0x18);
++    if (used > most + most / 8) {
++        most = used;
++        fprintf(stderr, "[half-rate] %llu of %llu bytes of the frame's memory used\n", (unsigned long long)used,
++                (unsigned long long)(read64(ctx, memory + 0x20) - read64(ctx, memory + 0x18)));
++    }
++    for (int i = 0; i < g_kind_count; i++) {
++        if (g_kinds[i].unseen > g_kinds[i].seen && ++g_kinds[i].lost <= 3)
++            fprintf(stderr, "[half-rate] list %llx, drawn by 0x%llx, then 0x%llx: %u unseen, %u seen\n",
++                    (unsigned long long)g_kinds[i].list, (unsigned long long)g_kinds[i].draw, (unsigned long long)g_kinds[i].after,
++                    g_kinds[i].unseen, g_kinds[i].seen);
++        g_kinds[i].unseen = g_kinds[i].seen = 0;
++    }
++}
++
++// Replaces P3D 0x261320, 0x2615b0 (edi = list, rsi = node) and 0x261790 (rdi = node).
++void p3d_queue_draw(GuestContext *ctx) {
++    trace_node(ctx, 0, ctx->rsi);
++    if (g_unseen) p3d_guest_return(ctx);
++    else orig_p3d_queue_draw(ctx);
++}
++
++void p3d_queue_target_draw(GuestContext *ctx) {
++    trace_node(ctx, 1, ctx->rsi);
++    if (g_unseen) p3d_guest_return(ctx);
++    else orig_p3d_queue_target_draw(ctx);
++}
++
++void p3d_queue_screen_draw(GuestContext *ctx) {
++    trace_node(ctx, 2, ctx->rdi);
++    if (g_unseen) p3d_guest_return(ctx);
++    else orig_p3d_queue_screen_draw(ctx);
++}
++
++// Before P3D 0x25d5bd `test rax, rax`: rax = the function that keeps a queued model until it is drawn.
++void p3d_hook_queue_model(GuestContext *ctx) {
++    if (g_unseen) ctx->rax = 0;
++}
++
++// Tasks leave work to other threads, on what they hold: motions, for example. A picture ends with a wait for them
++// (0x281ea0, in 0x22c8a0). Without it the second run can free what a thread still reads.
++static void wait_for_workers(GuestContext *ctx) {
++    const uint64_t wait = strcmp(ps4_game->title_id, "CUSA12380") ? 0x281ea0 : 0x284990;
++    for (int group = 1; group <= 2; group++) {
++        const uint64_t rsp = ctx->rsp;
++        ctx->rsp -= 8; // as inside a function
++        ctx->rdi = (uint64_t)group;
++        recomp_call_guest(ctx, wait);
++        ctx->rsp = rsp;
++    }
++}
++
++// Replaces P3D 0x22c880: the tasks' run of a frame.
++void p3d_update(GuestContext *ctx) {
++    if (g_trace < 0) {
++        const char *v = getenv("PS4_HALF_RATE_TRACE");
++        g_trace = v && !strcmp(v, "1");
++    }
++    if (ps4_config_get()->effective.frame_rate_cap != 30) {
++        orig_p3d_update(ctx);
++        return;
++    }
++    const uint64_t engine = ps4_game->timing_global;
++    const float half = readf(ctx, engine + FRAME_TIME) / 2;
++    uint64_t models[MODEL_LIST_COUNT];
++    for (int i = 0; i < MODEL_LIST_COUNT; i++) models[i] = read64(ctx, engine + MODEL_LISTS + 8 * i);
++    writef(ctx, engine + FRAME_TIME, half);
++    writef(ctx, engine + TOTAL_TIME, readf(ctx, engine + TOTAL_TIME) - half);
++    const uint64_t rsp = ctx->rsp, back = read64(ctx, rsp);
++
++    g_unseen = 1;
++    orig_p3d_update(ctx);
++    g_unseen = 0;
++
++    ctx->rsp = rsp;
++    wait_for_workers(ctx);
++    write64(ctx, rsp, back);
++    for (int i = 0; i < MODEL_LIST_COUNT; i++) { // new models are put before the first
++        write64(ctx, engine + MODEL_LISTS + 8 * i, models[i]);
++        if (models[i]) write64(ctx, models[i] + MODEL_BACK, 0);
++    }
++    uint32_t frame;
++    memcpy(&frame, ctx->mem_base + engine + FRAME_COUNT, 4);
++    frame++;
++    memcpy(ctx->mem_base + engine + FRAME_COUNT, &frame, 4);
++    writef(ctx, engine + TOTAL_TIME, readf(ctx, engine + TOTAL_TIME) + half);
++    orig_p3d_update(ctx);
++    if (g_trace) trace_frame(ctx);
++}
 diff --git a/pkg/runtime/games/p3d/p3d_intro.c b/pkg/runtime/games/p3d/p3d_intro.c
 new file mode 100644
 index 0000000..4c8948c

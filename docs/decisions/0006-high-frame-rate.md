@@ -11,11 +11,10 @@ clock. The song clock, note scroll, judgement and the dancers follow the audio; 
 wall time; the menus, the HUD tweens and the judgement pop-ups step once per frame. So:
 
 - `[display] frameRateCap` accepts 30, 60 (default), 120 and 240 (`PS4_FRAME_RATE_CAP` too).
-- Any other than 60 applies **only while a song is played**: while the notes' clock (P3D 0x189b1f) moved in the
+- 120 and 240 apply **only while a song is played**: while the notes' clock (P3D 0x189b1f) moved in the
   last 250 ms. Menus, movies, the pause menu and the result screen stay at 60 and keep their speed. Until
-  2026-12-29 the note-input branch decided it, which View Perfect Play and replays never reach, and 30 applied
-  everywhere, so menus ran at half speed. Counted in P5D, song 101 with View Perfect Play: cap 30 gives 30 frames/s in the
-  song and 60 in its pause menu, cap 120 gives 120 with both clocks even.
+  2026-12-29 the note-input branch decided it, which View Perfect Play and replays never reach.
+- 30 applies **in the whole game, at its normal speed** (2026-12-29, see "30 pictures per second"). Before, menus ran at half speed.
 - The guest-visible vblank stays 60 Hz.
 - Above 60 Hz the song's times are made continuous (2026-12-26, see "Smooth motion"). The first version left
   them as the game makes them, in whole 1/60 s steps, and so showed most 3D pictures twice.
@@ -116,6 +115,21 @@ milliseconds of the audio; judgement with real hits at 60 and 120 has still not 
 
 A song that cannot hold the cap (heavy songs on phones) still shows some frames longer than others. Its motion is
 right for the time each frame is shown, but a steady 60 can look calmer.
+
+## 30 pictures per second
+
+The owner asked for a mode for weaker phones that covers the whole game, as the PS Vita version does.
+
+- The main loop moves everything in one call (P3D 0x22c880, the task scheduler) and draws in another (0x22c8a0). At 30 the first runs twice
+  per picture, with half the time each. Every task sees the 60 steps per second it was made for: menus, movies, the display of
+  a song, the pad, judgement. The GPU's work and the drawing part of the CPU's halve; the tasks cost as much as at 60.
+- Tasks also queue what is to be drawn (0x261320, 0x2615b0, 0x261790, and models at 0x25d520). In the first run these add nothing.
+  `PS4_HALF_RATE_TRACE=1` names what was queued in the first run only. Seen so far: the last step of pictures that go away.
+- Between the runs the game waits for its worker threads (0x281ea0), as it does in every picture. Without that a SOCIAL conversation
+  crashed: a thread still read a motion that the second run had freed.
+- 120 in menus stays out: it would need steps of half the size, and menus count whole ones. Showing each step twice looks the same as 60.
+
+Code: `pkg/runtime/games/p3d/p3d_half_rate.c`.
 
 ## Displays and budget
 
