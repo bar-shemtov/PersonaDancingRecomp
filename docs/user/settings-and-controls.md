@@ -163,6 +163,8 @@ the finger. Hardware keyboards work on iPad.
   directional controls. Tapping or clicking a row directly is disabled for those lists.
 - Short frame-rate dips: about 13 to 36 fps for roughly 4 seconds after a save, and 35 to 47 fps
   around the gameplay fail/result transition (observed on an M1 Pro).
+- On an iPhone, songs drop to 45 to 58 fps for a second or two where a scene gets heavier (observed on an iPhone Air).
+  Keep the resolution at 1080p: 900p was worse, and 1440p gets the phone hot and then runs at about 46 fps.
 - Neo mode at 2160p runs at 44 to 50 fps on an M1 Pro; 60 fps at 1440p and below.
 - The 30 fps cap halves game speed (the menu labels this).
 - The render resolution cannot change during play (the game builds its layers once at boot;
