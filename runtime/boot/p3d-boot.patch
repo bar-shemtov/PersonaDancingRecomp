@@ -22225,10 +22225,10 @@ index 0000000..69ec280
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_song.c b/pkg/runtime/games/p3d/p3d_persona4_song.c
 new file mode 100644
-index 0000000..c5a2b2d
+index 0000000..90726eb
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_song.c
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,629 @@
 +// A Persona 4 song while it is played: its display, the talk, the titles, the results and the wipe before it.
 +// How the port is put together: p3d_persona4.c.
 +#include "p3d_persona4_parts.h"
@@ -22850,6 +22850,13 @@ index 0000000..c5a2b2d
 +    const uint64_t rcx = ctx->rcx;
 +    p4_call(ctx, AT(0x1f51b0), p4_events, 9000 + (wipe - WIPE_OF_4) / WIPES * 20 + (wipe - WIPE_OF_4) % WIPES, 0, 0);
 +    ctx->rcx = rcx;
++}
++
++// Before 0x7b7c0 `call 0x45f10`: a song failed and its curtain falls: the picture esi of the display's sheet. In Persona 4's
++// sheet that number is a ring; its own program takes this one at 0x7bbde.
++void p3d_hook_fail_curtain(GuestContext *ctx) {
++    enum { CURTAIN = 0x8c };
++    if (p4_dancing && g_display) ctx->rsi = CURTAIN;
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_portrait_data.c b/pkg/runtime/games/p3d/p3d_portrait_data.c
 new file mode 100644

@@ -53,7 +53,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 
 ## Menus and progress of both games
 
-- The title screen always looks like the running game.
+- The title screen always looks like the running game. The owner decided on 2026-12-29 to leave it so.
 - Pictures beside SOCIAL's choices are drawn by the running game's window in a build without the other game's code.
 - The saves of P3D and P5D are separate. An outfit or record won in one is not in the other.
 - P5D as the base has been tested less than P3D: no song of Persona 3 was played to its results there, and there are no recorded
@@ -71,7 +71,17 @@ All lists were measured there and tapped once with P3D as the base game. What is
 ## Performance and stability
 
 - **GPU resets on the iPhone Duo.** Five timeouts on iOS 27.3 have no known cause ([the record](../decisions/0009-iphone-gpu-lockup.md)).
-- Frame rate dips after a save and at the end of a song ([the numbers](../user/settings-and-controls.md#known-limits)).
+- Frame rate dips after a save and at the end of a song on an M1 Pro ([the numbers](../user/settings-and-controls.md#known-limits)).
+- **Frame rate dips in songs on an iPhone.** iPhone Air, song 16 of Persona 4, cap 60, 2026-12-29: for one to two seconds at a time,
+  where a scene gets heavier, 45 to 58 fps. They are not tied to a save, a movie or the end of the song.
+  - Likely cause, not proven: iOS keeps the GPU at its lowest clock while that suffices and raises it late. Traces show the
+    lowest clock and 13 to 16 ms of GPU work in a 16.7 ms frame.
+  - Runs of the same build differ widely: 0 to 6.5% of the frames lost in the same 38 s at 1080p. Compare at least four runs
+    of each, in a balanced order, and note the phone's heat in the log.
+  - Resolution, three runs each: 720p lost 5.0, 0 and 0%, 900p 7.0, 6.0 and 6.2%, 1080p 0.3, 0.1 and 2.8%. 1440p was smooth for
+    30 s; over two songs it fell to about 46 fps with the phone's heat at "serious".
+  - Tried and taken out: telling the game that a frame is shown before the wait for a drawable (4 to 10% lost, worse in every run),
+    and presenting a frame at once when it misses its tick by less than 12 ms (2.6% against 4.2%, eight runs each, p = 0.07).
 - The [pipeline cache](pipeline-cache.md) holds what was seen in earlier runs. A song's first run can still
   stutter where a new effect appears.
 - The pinned LibAtrac9 reads outside its memory for damaged input
