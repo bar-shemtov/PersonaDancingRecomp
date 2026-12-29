@@ -58,6 +58,7 @@ static Turn axis(int b) {
 }
 
 static size_t shapes;
+static const char *cloth = "hair";
 static void draw(int other) {
     static Work w;
     memset(file, 0, sizeof file), size = 0;
@@ -72,7 +73,7 @@ static void draw(int other) {
         const Turn above = other && b ? axis(on(&w, b)) : kNone, own = other ? axis(b) : kNone;
         bone(name_of(&w, b), turned(back(above), offset(b, other)), both(back(above), own));
     }
-    bone("hair", (Place){0, 5, 0}, about('x', 40));
+    bone(cloth, (Place){0, 5, 0}, about('x', 40));
     // A long smile, then a blink.
     thing(2, "face_00", 1);
     put(SHAPE, 4), put(7, 4);
@@ -149,12 +150,31 @@ int main(void) {
     for (int clothes = 0; clothes < 2; clothes++) {
         draw(0);
         const P3dPoseHelp help = {.rest = rest, .rests = 1};
-        assert(clothes ? p3d_pose_clothes(file, size, &help) : p3d_pose(file, size, 1, 0, &help));
+        assert(clothes ? p3d_pose_clothes(file, size, 1, 0, &help) : p3d_pose(file, size, 1, 0, &help));
         Motion m;
         assert(read_motion(&m, file, size));
         const Turn hangs = key_of(&m, &m.track[find(&m, "hair")], 1).turn;
         assert(fabsf(hangs.x) < .001f && fabsf(hangs.z - .6f) < .001f && fabsf(hangs.w - .8f) < .001f);
     }
+    // A scarf on a forearm hangs down in every pose, in the dancer's step and in the motion of the outfit.
+    cloth = "R_armsc_02";
+    const P3dRest scarfs[] = {{"R_shoulder", {0, 0, 0, 1}}, {"R_armsc_02", {0, 0, 0, 1}}};
+    assert(p3d_pose_scarves(&(P3dPoseHelp){.rest = scarfs, .rests = 2}) && !p3d_pose_scarves(&(P3dPoseHelp){.rest = rest, .rests = 1}));
+    for (int i = 0; i < 2 * P3D_POSED * P3D_POSES; i++) {
+        const unsigned dancer = (unsigned)i / 2 / P3D_POSES, choice = (unsigned)i / 2 % P3D_POSES;
+        if (!dancer) continue;
+        draw(0);
+        memcpy(before, file, sizeof file);
+        const P3dPoseHelp help = {.rest = scarfs, .rests = 2, .step = before, .step_size = size};
+        Turn forearm[2];
+        assert(pose(file, size, dancer, choice, &help, forearm));
+        if (i & 1) draw(0), assert(p3d_pose_clothes(file, size, dancer, choice, &help));
+        Motion m;
+        assert(read_motion(&m, file, size));
+        const Place down = turned(both(forearm[0], key_of(&m, &m.track[find(&m, cloth)], 0).turn), (Place){0, -1, 0});
+        assert(down.y < -.99f);
+    }
+    cloth = "hair";
     // Other files stay as they are.
     for (int i = 0; i < 6; i++) {
         draw(i & 1);
@@ -177,6 +197,6 @@ int main(void) {
         free(part);
     }
     draw(1);
-    assert(p3d_pose_clothes(file, size, NULL) && !p3d_pose_clothes(file, 30, NULL));
+    assert(p3d_pose_clothes(file, size, 1, 0, NULL) && !p3d_pose_clothes(file, 30, 1, 0, NULL));
     puts("pass");
 }
