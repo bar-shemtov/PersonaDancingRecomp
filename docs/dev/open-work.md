@@ -77,7 +77,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
   - Judge by at least four runs of each, in a balanced order, and note the phone's heat: runs of one build differ. iOS keeps the GPU at a low clock while that suffices.
   - Tried and taken out: telling the game that a frame is shown before the wait for a drawable, and presenting a frame at once when it
     misses its tick by less than 12 ms.
-- The 30 pictures per second mode was run on the Mac only: menus, songs, SOCIAL. No phone older than the iPhone Air has been tried.
+- The 30 pictures per second mode was run on the Mac (menus, songs, SOCIAL) and on an iPhone Air at Low (from the menus into song 16). No phone older than the iPhone Air has been tried.
 - The [pipeline cache](pipeline-cache.md) holds what was seen in earlier runs. A song's first run can still
   stutter where a new effect appears.
 - The pinned LibAtrac9 reads outside its memory for damaged input

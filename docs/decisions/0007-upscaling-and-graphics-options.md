@@ -189,4 +189,5 @@ What each costs in the PS4 version, by leaving it out (song 16 of Persona 4, 108
   splits one at a target that was only cleared, at masks that write depth or stencil only, at skinning, or at draws that write nothing. On the M1 Pro the
   same song went from 10.4-13.8 ms to 8.2-8.4 ms of GPU time.
 - iPhone Air, song 16 of Persona 4, two runs of 38 s each (2026-12-29): Low, Medium and High at 60 lost 0 or 1 of about 2,290 frames in every run.
+- iPhone Air at High, one run of 38 s per song (2026-12-29), frames lost of about 2,295: P3D songs 101, 110 and 118: 1, 1, 3; P5D songs 201, 210 and 218: 1, 2, 1; P4D songs 1 and 9: 3, 2. The phone reported no heat pressure. Long sessions were not measured.
 - Not done: leaving out the second geometry pass, and anything on the CPU's side.
