@@ -39,11 +39,7 @@ Ps4Config *ps4_config_get(void) {
     return &g_config;
 }
 
-/* --- ps4_frame_rate_song_frame stub (libSceVideoOut/ps4_frame_time.c): counts song-play frames --- */
-static int g_song_frames;
-void ps4_frame_rate_song_frame(void) {
-    g_song_frames++;
-}
+void p3d_quality_leave_out(uint32_t effects) { (void)effects; }
 
 // Normal title input, without the development shortcut to CONFIG.
 int p3d_intro_route_title(void) { return 0; }
@@ -1176,7 +1172,6 @@ static void fallback_checks(void) {
     check("fallback: on again once no menu hook ran for a while", pad == 0x80, why);
     // Notes are being judged: clicks must not become note buttons.
     pad = 0;
-    const int song_frames_before = g_song_frames;
     for (int i = 0; i < 20; i++) {
         advance_ms(16);
         ps4_hook_p3d_gameplay_input(&g_ctx);
@@ -1189,9 +1184,6 @@ static void fallback_checks(void) {
     }
     snprintf(why, sizeof(why), "pad=0x%x", pad);
     check("fallback: off while the game judges note input (left and right clicks press nothing)", pad == 0, why);
-    snprintf(why, sizeof(why), "%d song frames signalled", g_song_frames - song_frames_before);
-    check("every note-input frame signals song play (frame-rate caps above 60, decision 0006)",
-          g_song_frames - song_frames_before == 20, why);
     advance_ms(400); // paused or finished: no note input any more
     pad_only();
     advance_ms(16);

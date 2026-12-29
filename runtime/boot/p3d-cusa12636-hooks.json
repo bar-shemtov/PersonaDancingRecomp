@@ -2122,6 +2122,48 @@
       "function": "p3d_hook_first_player",
       "expect": "mov qword ptr [r12], rax",
       "reason": "Persona 4: the first sound player is removed, rax = the next one, which must forget it (pkg/runtime/games/p3d/p3d_persona4.c)"
+    },
+    {
+      "address": "0x2905c0",
+      "function": "p3d_hook_effects",
+      "expect": "test al, 0x4",
+      "reason": "quality: a picture effect a frame is queued with (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "address": "0x290616",
+      "function": "p3d_hook_effects",
+      "expect": "test al, 0x2",
+      "reason": "quality: a picture effect a frame is queued with (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "address": "0x2906b1",
+      "function": "p3d_hook_effects",
+      "expect": "test al, 0x10",
+      "reason": "quality: a picture effect a frame is queued with (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "address": "0x290716",
+      "function": "p3d_hook_effects",
+      "expect": "test ah, 0x8",
+      "reason": "quality: a picture effect a frame is queued with (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "address": "0x28b1a2",
+      "function": "p3d_hook_shadow_map",
+      "expect": "call 0x2932d0",
+      "reason": "quality: the size of a shadow map (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "address": "0x28b1bf",
+      "function": "p3d_hook_shadow_map",
+      "expect": "call 0x2932d0",
+      "reason": "quality: the size of a shadow map (pkg/runtime/games/p3d/p3d_quality.c)"
+    },
+    {
+      "address": "0x28b1dc",
+      "function": "p3d_hook_shadow_map",
+      "expect": "call 0x2932d0",
+      "reason": "quality: the size of a shadow map (pkg/runtime/games/p3d/p3d_quality.c)"
     }
   ]
 }

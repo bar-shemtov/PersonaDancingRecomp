@@ -164,3 +164,28 @@ pixels.
 - A 3D-stage A/B for anisotropic filtering and FXAA (a probe script that starts a song with a 3D stage).
 - SMAA as a second AA mode if FXAA's softening of 2D text is judged too strong.
 - Device measurements (iPad Pro M5, iPhone Air) and per-device default recommendations confirmed by play.
+
+## 6. Quality levels for weaker hardware (2026-12-29)
+
+The owner asked for settings that let weak hardware run the games, as Persona 3's PS Vita version does. The levels are in the
+[user guide](../user/settings-and-controls.md#picture-quality).
+
+What the Vita version leaves out, from the names in its executable: it has the bright pass, bloom, colour balance, blur,
+distortion and a simple depth of field, drawn in a smaller internal buffer. The PS4 version adds a second geometry pass
+for lighting buffers, linear depth, tone mapping by luminance, star glare, outlines, SMAA, ghost and motion blur.
+
+What each costs in the PS4 version, by leaving it out (song 16 of Persona 4, 1080p, M1 Pro):
+
+| Part | Share of the GPU time | Setting |
+| --- | --- | --- |
+| SMAA | about 15% | `gameAntiAliasing` |
+| Depth of field, in scenes that use it | about 2.5 ms | `depthOfField` |
+| Shadow maps, three of 2048x2048 | about 7% | `fullShadows` (off: 1024x1024) |
+| Bloom | - | none: its pass also does the tone mapping, and without it bright floors are blown out |
+
+- The effects are left out where the engine queues them (P3D 0x290570, tests at 0x2905c0, 0x290616, 0x2906b1 and
+  0x290716). Clearing SMAA's bit in the engine's word of switches (0x983d50+0x10) instead shows wrong pictures: other shaders go by it.
+- Fewer render passes help every level. A pass that ends early stores and loads the whole picture on a tile GPU. The renderer no longer
+  splits one at a target that was only cleared, at masks that write depth or stencil only, at skinning, or at draws that write nothing. On the M1 Pro the
+  same song went from 10.4-13.8 ms to 8.2-8.4 ms of GPU time.
+- Not done: leaving out the second geometry pass, and anything on the CPU's side.

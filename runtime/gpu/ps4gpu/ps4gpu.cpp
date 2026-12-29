@@ -479,7 +479,8 @@ constexpr u64 kVblankNum = 1'000'000'000; // ns * hz per tick
 constexpr u32 kVblankHz = 60;
 // A flip requested this soon after a tick is presented on that tick.
 constexpr u64 kFlipSlackNs = 1'000'000;
-// Frame-rate cap (ps4gpu_set_frame_cap) as a minimum flip rate: 0 = 60 FPS, 1 = 30 FPS. The
+// Frame-rate cap (ps4gpu_set_frame_cap) as a minimum flip rate: 0 = 60 FPS, 1 = 30 FPS in songs (menus
+// step once per frame and would run at half speed). The
 // present thread uses the larger of this and the guest's sceVideoOutSetFlipRate.
 std::atomic<u32> g_min_flip_rate{0};
 // High frame rate (decision 0006): the cap above 60 (120, 240; else 60) applies only while the
@@ -494,9 +495,13 @@ std::atomic<u32> g_high_rate_hz{kVblankHz};
 std::atomic<u64> g_high_rate_until_ns{0}; // game-clock ns
 constexpr u64 kHighRateHoldNs = 250'000'000;
 
+bool InSong(u64 game_now_ns) {
+    return game_now_ns < g_high_rate_until_ns.load(std::memory_order_relaxed);
+}
+
 u32 PresentHz(u64 game_now_ns) {
     const u32 hz = g_high_rate_hz.load(std::memory_order_relaxed);
-    if (hz == kVblankHz || game_now_ns >= g_high_rate_until_ns.load(std::memory_order_relaxed)) {
+    if (hz == kVblankHz || !InSong(game_now_ns)) {
         return kVblankHz;
     }
     return hz;
@@ -704,7 +709,10 @@ void PresentThread() {
             }
             request = g_state->requests.front();
             g_state->requests.pop();
-            rate = std::max(g_state->flip_rate, g_min_flip_rate.load(std::memory_order_relaxed));
+            rate = g_state->flip_rate;
+            if (InSong(GameNowNs())) {
+                rate = std::max(rate, g_min_flip_rate.load(std::memory_order_relaxed));
+            }
         }
         // Flip rate: at most one flip per (rate + 1) vblanks (VideoOutDriver::PresentThread),
         // presented on the vblank tick. Ticks are on the game clock: a host pause during the
@@ -1406,7 +1414,7 @@ extern "C" int ps4gpu_set_frame_cap(uint32_t fps) {
     const u32 hz = fps > kVblankHz ? fps : kVblankHz;
     const bool changed = g_min_flip_rate.exchange(rate) != rate;
     if ((g_high_rate_hz.exchange(hz) != hz) || changed) {
-        if (hz > kVblankHz) {
+        if (fps != kVblankHz) {
             std::fprintf(stderr, "[ps4gpu] frame-rate cap %u FPS during songs (60 elsewhere)\n", fps);
         } else {
             std::fprintf(stderr, "[ps4gpu] frame-rate cap %u FPS\n", fps);

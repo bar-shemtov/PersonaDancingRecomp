@@ -11,6 +11,8 @@
 #include "ps4_config.h"
 #include "ps4_game_mouse.h"
 
+static uint32_t g_left_out;
+void p3d_quality_leave_out(uint32_t effects) { g_left_out = effects; }
 static uint64_t g_clock = 1000000;
 uint64_t ps4_game_mouse_now_us(void) { return g_clock; }
 static Ps4Config g_config;
@@ -172,6 +174,15 @@ int main(int argc, char **argv) {
     command(path, "touch 240");
     run(30);
     assert(g_taps == 1);
+    command(path, "without 810");
+    run(30);
+    assert(g_left_out == 0x810);
+    command(path, "without smaa");
+    run(30);
+    assert(g_left_out == 0x810);
+    command(path, "without 0");
+    run(30);
+    assert(!g_left_out);
     command(path, "menus p5");
     run(30);
     assert(g_config.effective.menu_look == PS4_MENU_LOOK_P5);

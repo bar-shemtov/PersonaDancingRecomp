@@ -10494,10 +10494,10 @@ index 0000000..031dc69
 +#endif
 diff --git a/pkg/runtime/core/ps4_config.c b/pkg/runtime/core/ps4_config.c
 new file mode 100644
-index 0000000..f3697f8
+index 0000000..815467d
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.c
-@@ -0,0 +1,1123 @@
+@@ -0,0 +1,1136 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (see ps4_config.h).
 +#include "ps4_config.h"
@@ -10540,6 +10540,9 @@ index 0000000..f3697f8
 +    {"display", "sharpness", PS4_SETTING_SHARPNESS, offsetof(Ps4Settings, sharpness), 0},
 +    {"display", "anisotropicFiltering", PS4_SETTING_ANISOTROPY, offsetof(Ps4Settings, anisotropy), 0},
 +    {"display", "antiAliasing", PS4_SETTING_ANTI_ALIASING, offsetof(Ps4Settings, anti_aliasing), 0},
++    {"display", "gameAntiAliasing", PS4_SETTING_GAME_ANTI_ALIASING, offsetof(Ps4Settings, game_anti_aliasing), 1},
++    {"display", "depthOfField", PS4_SETTING_DEPTH_OF_FIELD, offsetof(Ps4Settings, depth_of_field), 1},
++    {"display", "fullShadows", PS4_SETTING_FULL_SHADOWS, offsetof(Ps4Settings, full_shadows), 1},
 +};
 +#define SETTING_COUNT (sizeof(kSettings) / sizeof(kSettings[0]))
 +
@@ -10629,6 +10632,9 @@ index 0000000..f3697f8
 +    s->sharpness = 8;
 +    s->anisotropy = 0;
 +    s->anti_aliasing = 0;
++    s->game_anti_aliasing = 1;
++    s->depth_of_field = 1;
++    s->full_shadows = 1;
 +    s->pause_button = PS4_PAUSE_BUTTON_AUTO;
 +    s->touch_controls = PS4_TOUCH_CONTROLS_AUTO;
 +    s->button_icons = PS4_BUTTON_ICONS_AUTO;
@@ -11106,7 +11112,7 @@ index 0000000..f3697f8
 +           "showFpsCounter = %s\n"
 +           "# Apple Metal HUD; turning it on needs a restart when it was off at launch.\n"
 +           "metalHud = %s\n"
-+           "# Presented frames per second: 30 or 60.\n"
++           "# Presented frames per second: 30, 60, 120 or 240; other than 60 in songs only.\n"
 +           "frameRateCap = %d\n"
 +           "# Internal render height (16:9, width = height * 16 / 9); applies at next launch.\n"
 +           "# 0 = the game's choice (1080, or 2160 in PS4 Pro mode); else 540..2160 in steps of 180.\n"
@@ -11128,6 +11134,11 @@ index 0000000..f3697f8
 +           "anisotropicFiltering = %d\n"
 +           "# Anti-aliasing of the game image: 0 = off, 1 = FXAA.\n"
 +           "antiAliasing = %d\n"
++           "# What the game draws, for weaker hardware to leave out: its own anti-aliasing (SMAA), the blur of\n"
++           "# what is out of focus, and shadow maps of full size (false = half; next launch).\n"
++           "gameAntiAliasing = %s\n"
++           "depthOfField = %s\n"
++           "fullShadows = %s\n"
 +           "# Pause button at the top centre during songs (tap: the game's pause menu; hold: this menu):\n"
 +           "# \"auto\" (on for touch screens), \"on\" or \"off\".\n"
 +           "pauseButton = \"%s\"\n"
@@ -11138,7 +11149,9 @@ index 0000000..f3697f8
 +           "buttonIcons = \"%s\"\n"
 +           "# The game's own menus: \"auto\" (this game's), \"p3\" (Persona 3) or \"p5\" (Persona 5); next launch.\n"
 +           "menuLook = \"%s\"\n",
-+           s->scaling_filter, s->sharpness, s->anisotropy, s->anti_aliasing, choice_name(s, 0), choice_name(s, 1),
++           s->scaling_filter, s->sharpness, s->anisotropy, s->anti_aliasing,
++           s->game_anti_aliasing ? "true" : "false", s->depth_of_field ? "true" : "false",
++           s->full_shadows ? "true" : "false", choice_name(s, 0), choice_name(s, 1),
 +           choice_name(s, 2), choice_name(s, 3));
 +    append(buf, buf_size, &used,
 +           "\n"
@@ -11590,8 +11603,8 @@ index 0000000..f3697f8
 +            g_config.path, g_config.file_found ? "loaded" : (g_config.file_error ? "malformed" : "not present"),
 +            e->is_ps4_pro, e->show_fps_counter, e->metal_hud, e->frame_rate_cap, e->render_height, e->fullscreen,
 +            e->window_height);
-+    fprintf(stderr, " scalingFilter=%d sharpness=%d anisotropicFiltering=%d antiAliasing=%d", e->scaling_filter,
-+            e->sharpness, e->anisotropy, e->anti_aliasing);
++    fprintf(stderr, " scalingFilter=%d sharpness=%d anisotropicFiltering=%d antiAliasing=%d gameAntiAliasing=%d depthOfField=%d fullShadows=%d", e->scaling_filter,
++            e->sharpness, e->anisotropy, e->anti_aliasing, e->game_anti_aliasing, e->depth_of_field, e->full_shadows);
 +    for (size_t i = 0; i < CHOICE_COUNT; i++) fprintf(stderr, " %s=%s", kChoices[i].key, choice_name(e, i));
 +    for (int i = 0; i < PS4_SETTING_COUNT; i++) {
 +        if (g_config.env_mask & (1u << i)) fprintf(stderr, " [%s]", g_config.env_names[i]);
@@ -11623,10 +11636,10 @@ index 0000000..f3697f8
 +}
 diff --git a/pkg/runtime/core/ps4_config.h b/pkg/runtime/core/ps4_config.h
 new file mode 100644
-index 0000000..300917d
+index 0000000..c23a006
 --- /dev/null
 +++ b/pkg/runtime/core/ps4_config.h
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,248 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Per-title host settings (config.toml) for the in-game menu and the host runtime.
 +//
@@ -11663,6 +11676,9 @@ index 0000000..300917d
 +//   [display] sharpness      = 8       live; 0..10, FSR 1 sharpening (RCAS), 0 = none
 +//   [display] anisotropicFiltering = 0 live; 0 = the game's own, 2, 4, 8 or 16 (mipmapped textures)
 +//   [display] antiAliasing   = 0       live; 0 = off, 1 = FXAA (post-process, at the render size)
++//   [display] gameAntiAliasing = true live; the game's own anti-aliasing (SMAA)
++//   [display] depthOfField   = true    live; the blur of what is out of focus
++//   [display] fullShadows    = true    next launch; false = shadow maps of half the size
 +//   [display] pauseButton    = "auto"  live; "auto" | "on" | "off": the pause button drawn at the top
 +//             centre while a song is played (tap = the game's pause menu, long press = this settings
 +//             menu). "auto" = on for touch screens (iOS), off on macOS.
@@ -11737,6 +11753,9 @@ index 0000000..300917d
 +    int sharpness;        // 0..10 (default 8): FSR 1 RCAS sharpening; 0 = none
 +    int anisotropy;       // 0 = the game's own (default), 2, 4, 8 or 16
 +    int anti_aliasing;    // 0 = off (default), 1 = FXAA
++    int game_anti_aliasing; // 0/1 (default 1): the game's own, SMAA (games/p3d/p3d_quality.c)
++    int depth_of_field;   // 0/1 (default 1)
++    int full_shadows;     // 0/1 (default 1): 0 = shadow maps of half the size (next launch)
 +    int pause_button;     // PS4_PAUSE_BUTTON_AUTO (default), _ON or _OFF ([display] pauseButton, live)
 +    int touch_controls;   // PS4_TOUCH_CONTROLS_* ([display] touchControls, iOS, live)
 +    int button_icons;     // PS4_BUTTON_ICONS_* ([display] buttonIcons, live)
@@ -11775,6 +11794,9 @@ index 0000000..300917d
 +    PS4_SETTING_ANISOTROPY = 1u << 18,
 +    PS4_SETTING_ANTI_ALIASING = 1u << 19,
 +    PS4_SETTING_SKIP_INTRO = 1u << 20,
++    PS4_SETTING_GAME_ANTI_ALIASING = 1u << 21,
++    PS4_SETTING_DEPTH_OF_FIELD = 1u << 22,
++    PS4_SETTING_FULL_SHADOWS = 1u << 23,
 +};
 +#define PS4_SETTING_COUNT 9
 +#define PS4_RENDER_HEIGHT_MIN 540
@@ -16725,12 +16747,13 @@ index 0000000..54a940f
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.c b/pkg/runtime/games/p3d/p3d_dev_control.c
 new file mode 100644
-index 0000000..f561c5f
+index 0000000..825c74e
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.c
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,431 @@
 +// Development control of P3D and P5D (games/p3d/p3d_dev_control.h). Off without its variables.
 +#include "p3d_dev_control.h"
++#include "p3d_quality.h"
 +#include "p3d_persona4.h"
 +#include "p3d_progress.h"
 +#include "ps4_config.h"
@@ -17081,6 +17104,13 @@ index 0000000..f561c5f
 +            if (!strcmp(argument, kActions[i])) action = i;
 +        if (action < 0) finish("songs, allnight, partners, outfits, social, seen or reset?");
 +        else if (p3d_progress_request(action)) finish(NULL); // else once a save is loaded
++    } else if (!strcmp(text, "without")) { // the bits of p3d_quality.h, in hex; 0 = with all
++        char *end;
++        const unsigned long effects = strtoul(argument, &end, 16);
++        if (end == argument || *end)
++            finish("not a hex number");
++        else
++            p3d_quality_leave_out((uint32_t)effects), finish(NULL);
 +    } else if (!strcmp(text, "menus")) { // as the settings, without saving it
 +        const int p5 = !strcmp(argument, "p5");
 +        if (p5 || !strcmp(argument, "p3")) ps4_config_get()->effective.menu_look = p5 ? PS4_MENU_LOOK_P5 : PS4_MENU_LOOK_P3, finish(NULL);
@@ -17154,10 +17184,10 @@ index 0000000..f561c5f
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_dev_control.h b/pkg/runtime/games/p3d/p3d_dev_control.h
 new file mode 100644
-index 0000000..98e7dd5
+index 0000000..08bf839
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_dev_control.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,47 @@
 +// Development control of P3D and P5D for scripts and agents (docs/dev/testing.md, Controlling the game).
 +//
 +// PS4_DEV_CONTROL=<file> makes the game follow commands appended to that file, one per line, and answer
@@ -17177,6 +17207,7 @@ index 0000000..98e7dd5
 +//   stick <left|right> <x> <y> [n]
 +//                           a stick held there for n pad updates (default 3): -100 to 100, right and up
 +//   mash on|off             presses all note buttons over and over while a song is played
++//   without <hex bits>      leaves these effects of the engine out of the picture (p3d_quality.h); 0: none
 +//   sleep <ms>
 +//   state                   the screens shown now, with cursor and item count
 +// Commands run in order; a failure drops the ones that are waiting. Screen names are those the mouse
@@ -28072,6 +28103,55 @@ index 0000000..a609049
 +int p3d_progress_song_open(GuestContext *ctx, uint32_t song);
 +
 +#endif
+diff --git a/pkg/runtime/games/p3d/p3d_quality.c b/pkg/runtime/games/p3d/p3d_quality.c
+new file mode 100644
+index 0000000..47b9168
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_quality.c
+@@ -0,0 +1,24 @@
++// Leaves out what costs weaker hardware much: [display] gameAntiAliasing, depthOfField and fullShadows.
++#include "p3d_quality.h"
++
++#include "ps4_config.h"
++#include "recomp_context.h"
++
++static uint32_t g_left_out;
++
++void p3d_quality_leave_out(uint32_t effects) { g_left_out = effects; }
++
++// Before each test of the engine's word of switches (eax) in the function that queues the effects of a frame: P3D
++// 0x2905c0, 0x290616, 0x2906b1, 0x290716. The word itself stays as it is: other shaders go by SMAA's bit too.
++void p3d_hook_effects(GuestContext *ctx) {
++    const Ps4Settings *settings = &ps4_config_get()->effective;
++    uint32_t out = g_left_out;
++    if (!settings->game_anti_aliasing) out |= P3D_EFFECT_SMAA;
++    if (!settings->depth_of_field) out |= P3D_EFFECT_DEPTH_OF_FIELD;
++    ctx->rax &= ~(uint64_t)out;
++}
++
++// Before the call that makes each of the three shadow maps, of edi x esi texels (P3D 0x28b1a2, 0x28b1bf, 0x28b1dc).
++void p3d_hook_shadow_map(GuestContext *ctx) {
++    if (!ps4_config_get()->launch.full_shadows) ctx->rdi = ctx->rsi = 1024;
++}
+diff --git a/pkg/runtime/games/p3d/p3d_quality.h b/pkg/runtime/games/p3d/p3d_quality.h
+new file mode 100644
+index 0000000..ed390f8
+--- /dev/null
++++ b/pkg/runtime/games/p3d/p3d_quality.h
+@@ -0,0 +1,13 @@
++// The picture effects of P3D and P5D that can be left out (games/p3d/p3d_quality.c).
++#pragma once
++#include <stdint.h>
++
++// Bits of the engine's word of switches: the effects a frame is queued with.
++enum {
++    P3D_EFFECT_BLOOM = 0x2, // the glow, with the tone mapping: without it bright places are blown out
++    P3D_EFFECT_DEPTH_OF_FIELD = 0x10,
++    P3D_EFFECT_SMAA = 0x800,
++};
++
++// Development: leaves these out as well, from the next frame on (p3d_dev_control.h, `without`).
++void p3d_quality_leave_out(uint32_t effects);
 diff --git a/pkg/runtime/games/p3d/p3d_records.c b/pkg/runtime/games/p3d/p3d_records.c
 new file mode 100644
 index 0000000..72a3b6a
@@ -43871,10 +43951,10 @@ index 34be026..6d4e8e1 100644
  void shim_sceNpAuthCreateAsyncRequest(GuestContext *ctx);
 diff --git a/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
 new file mode 100644
-index 0000000..258883c
+index 0000000..3718ec5
 --- /dev/null
 +++ b/pkg/runtime/modules/libScePad/ps4_p3d_menu_mouse.c
-@@ -0,0 +1,2308 @@
+@@ -0,0 +1,2305 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Mouse in P3D's own menus (see ps4_p3d_menu_mouse.h).
 +#include "ps4_p3d_menu_mouse.h"
@@ -43889,7 +43969,6 @@ index 0000000..258883c
 +#include <time.h>
 +
 +#include "ps4_game_mouse.h"
-+#include "ps4_frame_time.h"
 +#include "ps4_game.h"
 +#include "ps4_config.h"
 +#include "ps4_settings_menu.h"
@@ -44301,8 +44380,6 @@ index 0000000..258883c
 +        fprintf(stderr, "[mouse] note input: active (clicks outside menus are ignored while a song is played)\n");
 +    atomic_store(&g_gameplay_seen_us, now ? now : 1);
 +    p3d_dev_screen("note input", -1, -1);
-+    // Frame-rate caps above 60 apply only during song play (docs/decisions/0006-high-frame-rate.md).
-+    ps4_frame_rate_song_frame();
 +}
 +
 +// The dance scene (dance/danceMain.c): its task runs from the moment a song is started (the loading
@@ -48791,10 +48868,10 @@ index c3b2677..bb270d7 100644
  }
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
 new file mode 100644
-index 0000000..2b4d0d7
+index 0000000..2c4bdbf
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.c
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,222 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (see ps4_frame_time.h).
 +#include "ps4_frame_time.h"
@@ -49007,29 +49084,30 @@ index 0000000..2b4d0d7
 +}
 +
 +// Before 0x189b1f `vmovss [rbx+0x228], xmm0`: the notes' time, with the player's timing setting in it.
++// While it moves a song is played, by the player, by View Perfect Play or as a replay: the frame-rate cap applies.
 +void p3d_hook_note_clock(GuestContext *ctx) {
-+    ctx->xmm[0].f32[0] = song_clock(ctx, &g_note_clock, ctx->xmm[0].f32[0], ctx->xmm[0].f32[0]);
-+}
-+
-+void ps4_frame_rate_song_frame(void) {
++    static float last;
++    const float notes = ctx->xmm[0].f32[0];
 +#if PS4_GPU_BACKEND_SHADPS4
-+    ps4gpu_high_rate_frame();
++    if (notes != last) ps4gpu_high_rate_frame();
 +#endif
++    last = notes;
++    ctx->xmm[0].f32[0] = song_clock(ctx, &g_note_clock, ctx->xmm[0].f32[0], ctx->xmm[0].f32[0]);
 +}
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h
 new file mode 100644
-index 0000000..973dc09
+index 0000000..77fa780
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_frame_time.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,26 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// P3D frame timing (docs/decisions/0006-high-frame-rate.md).
 +//
 +// The game's main loop (CUSA12636 0x295a40) measures each frame with sceKernelGetProcessTime and
 +// stores dt in seconds at 0x983d50+8; its song clock, notes, judgement and dance motion follow the
-+// audio in steps of 1/60 s, and its menus and HUD tweens step once per frame. A frame-rate cap above 60 therefore
-+// applies only while a song is played: the gameplay hook calls ps4_frame_rate_song_frame() every
-+// frame of note input, and the GPU present clock runs at the cap for the next 250 ms.
++// audio in steps of 1/60 s, and its menus and HUD tweens step once per frame. A frame-rate cap other than
++// 60 therefore applies only while a song is played: the hook of the notes' clock says so in every frame
++// that moves it, and the cap holds for the next 250 ms.
 +#ifndef PS4_FRAME_TIME_H
 +#define PS4_FRAME_TIME_H
 +
@@ -49046,9 +49124,6 @@ index 0000000..973dc09
 +void p3d_hook_scene_clock_end(GuestContext *ctx);
 +void p3d_hook_note_clock(GuestContext *ctx);
 +void p3d_hook_key_cut(GuestContext *ctx);  // animation keys of a camera cut: nothing between them
-+
-+// A frame of song play (note input active): a cap above 60 may apply now.
-+void ps4_frame_rate_song_frame(void);
 +
 +#endif
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m b/pkg/runtime/modules/libSceVideoOut/ps4_ios_host.m
@@ -53362,10 +53437,10 @@ index 0000000..1af3043
 +#endif // PS4_SETTINGS_MENU_H
 diff --git a/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
 new file mode 100644
-index 0000000..4377e5c
+index 0000000..d751580
 --- /dev/null
 +++ b/pkg/runtime/modules/libSceVideoOut/ps4_settings_menu.m
-@@ -0,0 +1,671 @@
+@@ -0,0 +1,681 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Host side of the in-game settings menu (see ps4_settings_menu.h).
 +#include <TargetConditionals.h>
@@ -53496,6 +53571,9 @@ index 0000000..4377e5c
 +    MENU_TAKE(sharpness)
 +    MENU_TAKE(anisotropy)
 +    MENU_TAKE(anti_aliasing)
++    MENU_TAKE(game_anti_aliasing) // live: read at every frame (games/p3d/p3d_quality.c)
++    MENU_TAKE(depth_of_field)
++    MENU_TAKE(full_shadows)
 +    MENU_TAKE(pause_button) // live: the pause button logic reads effective.pause_button at every pad update
 +    MENU_TAKE(touch_controls) // live: the iOS host reads both at its next layout
 +    MENU_TAKE(button_icons)
@@ -53693,6 +53771,9 @@ index 0000000..4377e5c
 +    s->sharpness = e->sharpness;
 +    s->anisotropy = e->anisotropy;
 +    s->anti_aliasing = e->anti_aliasing;
++    s->game_anti_aliasing = e->game_anti_aliasing;
++    s->depth_of_field = e->depth_of_field;
++    s->full_shadows = e->full_shadows;
 +    s->pause_button = e->pause_button;
 +    s->touch_controls = e->touch_controls;
 +    s->button_icons = e->button_icons;
@@ -53782,12 +53863,16 @@ index 0000000..4377e5c
 +    host.settings.sharpness = e.sharpness;
 +    host.settings.anisotropy = e.anisotropy;
 +    host.settings.anti_aliasing = e.anti_aliasing;
++    host.settings.game_anti_aliasing = e.game_anti_aliasing;
++    host.settings.depth_of_field = e.depth_of_field;
++    host.settings.full_shadows = e.full_shadows;
 +    host.settings.pause_button = e.pause_button;
 +    host.settings.touch_controls = e.touch_controls;
 +    host.settings.button_icons = e.button_icons;
 +    host.settings.menu_look = e.menu_look;
 +    host.window_max_height = max_window_height;
 +    host.ps4_pro_at_launch = cfg->launch.is_ps4_pro;
++    host.full_shadows_at_launch = cfg->launch.full_shadows;
 +    host.render_size_known = ps4_render_size_status(&host.game_render_width, &host.game_render_height,
 +                                                    &host.render_width, &host.render_height);
 +    host.metal_hud_live = g_hud_live;

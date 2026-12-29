@@ -81,6 +81,8 @@ static int same(const Ps4Settings *a, const Ps4Settings *b) {
            !strcmp(a->other_dlc_folder, b->other_dlc_folder) &&
            !memcmp(a->persona4_folder, b->persona4_folder, sizeof a->persona4_folder) && a->scaling_filter == b->scaling_filter &&
            a->sharpness == b->sharpness && a->anisotropy == b->anisotropy && a->anti_aliasing == b->anti_aliasing &&
+           a->game_anti_aliasing == b->game_anti_aliasing && a->depth_of_field == b->depth_of_field &&
+           a->full_shadows == b->full_shadows &&
            a->pause_button == b->pause_button && a->touch_controls == b->touch_controls &&
            a->button_icons == b->button_icons && a->menu_look == b->menu_look;
 }
@@ -199,12 +201,16 @@ static void parse_checks(void) {
 
     // Graphics options (decision 0007).
     check("graphics defaults: linear scaling, sharpness 8, the game's anisotropy, no anti-aliasing",
-          d.scaling_filter == 0 && d.sharpness == 8 && d.anisotropy == 0 && d.anti_aliasing == 0, "wrong defaults");
+          d.scaling_filter == 0 && d.sharpness == 8 && d.anisotropy == 0 && d.anti_aliasing == 0 &&
+              d.game_anti_aliasing == 1 && d.depth_of_field == 1 && d.full_shadows == 1, "wrong defaults");
     s = d;
     rc = ps4_config_parse("[display]\nscalingFilter = 1\nsharpness = 0\nanisotropicFiltering = 16\nantiAliasing = 1\n",
                           &s, err, sizeof(err));
     check("graphics options parse", rc == 0 && s.scaling_filter == 1 && s.sharpness == 0 && s.anisotropy == 16 &&
           s.anti_aliasing == 1 && s.render_height == 0 && s.frame_rate_cap == d.frame_rate_cap, err);
+    s = d;
+    rc = ps4_config_parse("[display]\ngameAntiAliasing = false\ndepthOfField = false\nfullShadows = false\n", &s, err, sizeof(err));
+    check("the game's own effects can be left out", rc == 0 && !s.game_anti_aliasing && !s.depth_of_field && !s.full_shadows, err);
     // Pause button during songs: "auto" (touch screens: iOS), "on", "off".
     check("pauseButton default is auto, which is off on macOS", d.pause_button == PS4_PAUSE_BUTTON_AUTO &&
           !ps4_config_pause_button_on(PS4_PAUSE_BUTTON_AUTO) && ps4_config_pause_button_on(PS4_PAUSE_BUTTON_ON) &&
@@ -282,6 +288,7 @@ static void parse_checks(void) {
         {"anisotropicFiltering 32", "[display]\nanisotropicFiltering = 32\n", "anisotropicFiltering must be 0, 2, 4, 8 or 16"},
         {"antiAliasing 2", "[display]\nantiAliasing = 2\n", "antiAliasing must be 0 (off) or 1 (FXAA)"},
         {"antiAliasing in [system]", "[system]\nantiAliasing = 1\n", "unknown key 'system.antiAliasing'"},
+        {"depthOfField 0", "[display]\ndepthOfField = 0\n", "expected true or false"},
         {"duplicate scalingFilter", "[display]\nscalingFilter = 1\nscalingFilter = 0\n", "line 3: duplicate key"},
         {"pauseButton yes", "[display]\npauseButton = \"yes\"\n", "pauseButton must be \"auto\", \"on\" or \"off\", got 'yes'"},
         {"pauseButton as a bool", "[display]\npauseButton = true\n", "pauseButton must be \"auto\", \"on\" or \"off\""},
@@ -318,6 +325,7 @@ static void parse_checks(void) {
     all.sharpness = 3;
     all.anisotropy = 8;
     all.anti_aliasing = 1;
+    all.game_anti_aliasing = all.depth_of_field = all.full_shadows = 0;
     all.pause_button = PS4_PAUSE_BUTTON_ON;
     all.touch_controls = PS4_TOUCH_CONTROLS_OFF;
     all.button_icons = PS4_BUTTON_ICONS_DS4;
