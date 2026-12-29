@@ -20541,10 +20541,10 @@ index 0000000..e3ae99f
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_files.c b/pkg/runtime/games/p3d/p3d_persona4_files.c
 new file mode 100644
-index 0000000..c103a9d
+index 0000000..52e9171
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_files.c
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,363 @@
 +// The names of Persona 4's files, and what is changed in them as they are read.
 +// How the port is put together: p3d_persona4.c.
 +#ifndef _GNU_SOURCE
@@ -20899,6 +20899,14 @@ index 0000000..c103a9d
 +        n += snprintf(chain + n, sizeof chain - n, " %llx", (unsigned long long)MEM_U64(frame + 8));
 +    const char *file = strrchr(text, '\\');
 +    fprintf(stderr, "[assert] %.60s from%s\n", file ? file + 1 : text, chain);
++}
++
++// Before 0xd5891 `mov rdi, r12`: a dancer's motion (r13) goes on. When it starts again the game lets the hair and the clothes
++// of the outfit fade in from the dancer's step, which for its own dancers has them right as well. Persona 4's steps have only
++// the hair and the clothes of the first outfit: the others' would fly up each time.
++void p3d_hook_motion_again(GuestContext *ctx) {
++    enum { DANCER = 0x10, FADES = 0xb8, OUTFIT = 4, AGAIN = 0x9c }; // the last one in the function's frame: from its start
++    if (MEM_U32(ctx->rbp - AGAIN) && p4_own_dancer(MEM_U32(ctx->r13 + DANCER))) MEM_U8(ctx->r13 + FADES) &= (uint8_t)~OUTFIT;
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_menus.c b/pkg/runtime/games/p3d/p3d_persona4_menus.c
 new file mode 100644

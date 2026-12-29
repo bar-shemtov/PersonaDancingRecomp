@@ -1650,6 +1650,12 @@
       "reason": "Persona 4: the movies that cover the stage in parts of its songs (pkg/runtime/games/p3d/p3d_persona4.c)"
     },
     {
+      "address": "0xd5891",
+      "function": "p3d_hook_motion_again",
+      "expect": "mov rdi, r12",
+      "reason": "Persona 4: the clothes of its dancers stay as they are when a motion starts again (pkg/runtime/games/p3d/p3d_persona4_files.c)"
+    },
+    {
       "address": "0x5834f",
       "function": "p3d_hook_stage_light",
       "expect": "vmovss xmm0, dword ptr [rax+0x374]",
