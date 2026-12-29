@@ -42,7 +42,7 @@ All lists were measured there and tapped once with P3D as the base game. What is
 - The hit sounds that P4D takes from its common sounds were not compared with the original by ear.
 - Every modifier works in its songs. The nine that Persona 4 does not have were made from P3D's code. Only the strength of
   `smallboost` was compared with P3D by numbers ([the gauge](persona4.md#how-it-is-put-together)). In COMBO FAIL a scratch that is missed counts only with SCRATCH MISS.
-- Every song was started once and song 25 was played almost to its end. Most of the others were not played to their end.
+- Every listed song but 30 was played to its results on the Mac, on NORMAL in Free Dance with View Perfect Play. HARD and ALL NIGHT were not.
 - With P5D as the base every song but 30 was started once, and 13 and 16 were played to their results. COLLECTION, the change of
   the voices, FEVER with a partner, Persona 3's look, an outfit after a restart, the preview of glasses, contact lenses and wigs, a
   replay and every modifier ran there; the modifiers' strength was not measured. Not tested there: any iPhone.

@@ -54,6 +54,10 @@ Differences between the two programs that have caused faults:
   the add-ons' songs had the next one's music and title, and the song list played the next one's excerpt (`p3d_hook_excerpt`; it is
   number 78000 and the second number in all three games). The stage tables hold the second one too; it is replaced when they are read.
 - **Voices.** P4D's are in three files that go on from 22000 and 24000, by who speaks. P3D's results only know the first.
+- **The glow of the stages.** The files `dance/env/*.ENV` still hold the values of P4D's version for the Vita. Its PS4 program knows
+  three sets of them (`0x5ca04`, by the numbers it calls middleGray, bloomScale and adaptedLum) and puts softer ones in their place.
+  P3D uses what the file says: the glow was twice as strong and faces were white. `p3d_hook_stage_light` does what P4D does.
+  During the notes the picture is darker than P4D's: that is P3D's setting "BG brightness".
 - **Settings of a song.** Modifiers from `0x8000` on are one bit higher in P4D (`persona4_modifiers`). Nine of P3D's do not exist
   there. `apply_modifiers` does `combofail`, `autogauge` and the full gauge at the start of `maxgauge` after each frame. Hooks in
   P4D's copied functions do `smallboost`, `noimmunity`, the rest of `maxgauge`, `autoscratch`, `scratchmiss`, `speedchange` and
