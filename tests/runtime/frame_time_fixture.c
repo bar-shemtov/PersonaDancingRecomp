@@ -21,7 +21,8 @@ static int g_failures;
 #define EXPECT(cond, ...) do { if (!(cond)) { printf("FAIL %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); g_failures++; } } while (0)
 
 uint32_t ps4gpu_present_hz(void) { return g_hz; }
-void ps4gpu_high_rate_frame(void) {}
+static int g_song_frames;
+void ps4gpu_high_rate_frame(void) { g_song_frames++; }
 
 static void put(uint64_t at, float value) { memcpy(g_memory + at, &value, 4); }
 static float get(uint64_t at) { float value; memcpy(&value, g_memory + at, 4); return value; }
@@ -66,6 +67,11 @@ static float key_blend(float since, float span) {
     return g_ctx.xmm[0].f32[0];
 }
 
+static void notes(float audio) {
+    g_ctx.xmm[0].f32[0] = audio;
+    p3d_hook_note_clock(&g_ctx);
+}
+
 int main(void) {
     float end;
     g_ctx.mem_base = g_memory;
@@ -76,6 +82,12 @@ int main(void) {
     EXPECT(frame(1.001f, 1 / 60.0f) == 61 / 60.0f, "60 Hz: the game's time changed");
     EXPECT(scene(3, 0, &end) == -1 && end == -1, "60 Hz: the scene's steps changed");
     EXPECT(key_blend(0.004f, 1 / 60.0f) == 0.004f, "60 Hz: a key changed");
+
+    // The frame-rate cap applies while the notes move, and not in a pause.
+    for (int i = 1; i <= 10; i++) notes(i / 60.0f);
+    EXPECT(g_song_frames == 10, "%d of 10 frames of a song", g_song_frames);
+    for (int i = 0; i < 10; i++) notes(10 / 60.0f);
+    EXPECT(g_song_frames == 10, "a pause counts as a song");
 
     // 120 Hz: even steps from an uneven audio position and a jittering dt.
     g_hz = 120;

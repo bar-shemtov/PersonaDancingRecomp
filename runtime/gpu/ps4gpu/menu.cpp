@@ -62,6 +62,7 @@ struct HostCopy {
     Ps4GpuMenuSettings settings{0, 1, 60, 0, 0, 0, 0};
     int window_max_height = 0;
     int ps4_pro_at_launch = 0;
+    int full_shadows_at_launch = 1;
     int metal_hud_live = 0;
     unsigned env_mask = 0;
     std::array<std::string, PS4GPU_MENU_ENV_COUNT> env_names;
@@ -839,7 +840,8 @@ bool LaunchPending(const HostCopy& host, const Ps4GpuMenuSettings& next) {
     const int next_height = next.render_height ? next.render_height : (next.is_ps4_pro ? 2160 : 1080);
     const bool size_pending = host.render_size_known && next_height != host.render_height;
     const bool pro_pending = (next.is_ps4_pro != 0) != (host.ps4_pro_at_launch != 0);
-    return size_pending || pro_pending;
+    const bool shadows_pending = (next.full_shadows != 0) != (host.full_shadows_at_launch != 0);
+    return size_pending || pro_pending || shadows_pending;
 }
 
 void AskRestart() {
@@ -861,6 +863,46 @@ void AddRestart(const HostCopy& host, const Ps4GpuMenuSettings& next, std::vecto
 
 const char* RestartNote(const HostCopy& host, const Ps4GpuMenuSettings& next) {
     return LaunchPending(host, next) && !RestartHandler() ? " Close and reopen the app to apply." : "";
+}
+
+// Settings that go together, from weak to strong hardware. High is the game as on the PS4.
+struct Quality {
+    const char* name;
+    int render_height, game_anti_aliasing, anti_aliasing, depth_of_field, full_shadows, anisotropy;
+};
+constexpr Quality kQualities[] = {
+    {"Low", 720, 0, 1, 0, 0, 0},
+    {"Medium", 900, 0, 1, 1, 0, 0},
+    {"High", 1080, 1, 0, 1, 1, 0},
+    {"Ultra", 2160, 1, 0, 1, 1, 16},
+};
+
+int RenderHeight(const Ps4GpuMenuSettings& s) {
+    return s.render_height ? s.render_height : (s.is_ps4_pro ? 2160 : 1080);
+}
+
+int QualityOf(const Ps4GpuMenuSettings& s) { // std::size(kQualities): none of them
+    int i = 0;
+    for (const auto& q : kQualities) {
+        if (RenderHeight(s) == q.render_height && s.game_anti_aliasing == q.game_anti_aliasing &&
+            s.anti_aliasing == q.anti_aliasing && s.depth_of_field == q.depth_of_field &&
+            s.full_shadows == q.full_shadows && s.anisotropy == q.anisotropy) {
+            break;
+        }
+        ++i;
+    }
+    return i;
+}
+
+void SetQuality(Ps4GpuMenuSettings& s, const Quality& q) {
+    if (RenderHeight(s) != q.render_height) {
+        s.render_height = q.render_height;
+    }
+    s.game_anti_aliasing = q.game_anti_aliasing;
+    s.anti_aliasing = q.anti_aliasing;
+    s.depth_of_field = q.depth_of_field;
+    s.full_shadows = q.full_shadows;
+    s.anisotropy = q.anisotropy;
 }
 
 void BuildDisplay(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& rows) {
@@ -885,12 +927,12 @@ void BuildDisplay(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& ro
         rows.push_back(std::move(size));
     }
     static constexpr int caps[] = {30, 60, 120, 240};
-    Row cap = Choice("Frame rate", {"30 (half speed)", "60", "120", "240"}, IndexOf(caps, next.frame_rate_cap, 1),
+    Row cap = Choice("Frame rate", {"30", "60", "120", "240"}, IndexOf(caps, next.frame_rate_cap, 1),
                      [&next](int v) { next.frame_rate_cap = caps[v]; }, 1);
     cap.note = LockNote(host, PS4GPU_MENU_ENV_FRAME_RATE_CAP);
     cap.locked = !cap.note.empty();
     if (!cap.locked) {
-        cap.note = "120 and 240 apply during songs. 30 halves the game speed.";
+        cap.note = "Applies during songs. Menus run at 60.";
     }
     rows.push_back(std::move(cap));
     Row fps = Toggle("FPS counter", next.show_fps_counter != 0, [&next](int v) { next.show_fps_counter = v; }, 0);
@@ -917,6 +959,29 @@ void BuildDisplay(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& ro
                           [&next](int v) { next.button_icons = v; }, 0));
 
     rows.push_back(Section("Graphics"));
+    {
+        std::vector<std::string> names;
+        for (const auto& q : kQualities) {
+            names.emplace_back(q.name);
+        }
+        names.emplace_back("Custom");
+        std::vector<bool> allowed(names.size(), true);
+        allowed.back() = false; // follows from the rows below
+        Row quality = Choice("Quality", names, QualityOf(next),
+                             [&next](int v) {
+                                 if (v < static_cast<int>(std::size(kQualities))) {
+                                     SetQuality(next, kQualities[v]);
+                                 }
+                             },
+                             2);
+        quality.allowed = allowed;
+        quality.note = LockNote(host, PS4GPU_MENU_ENV_RENDER_HEIGHT);
+        quality.locked = !quality.note.empty();
+        if (!quality.locked) {
+            quality.note = std::string("Sets the rows below. High is the game as on the PS4.") + RestartNote(host, next);
+        }
+        rows.push_back(std::move(quality));
+    }
     std::vector<std::string> sizes{next.is_ps4_pro ? "Game default (3840x2160)" : "Game default (1920x1080)"};
     int size_index = 0;
     for (int h = 540, i = 1; h <= 2160; h += 180, ++i) {
@@ -958,8 +1023,22 @@ void BuildDisplay(HostCopy& host, Ps4GpuMenuSettings& next, std::vector<Row>& ro
     static constexpr int aniso[] = {0, 2, 4, 8, 16};
     rows.push_back(Choice("Anisotropic filtering", {"Game", "2\xc3\x97", "4\xc3\x97", "8\xc3\x97", "16\xc3\x97"},
                           IndexOf(aniso, next.anisotropy, 0), [&next](int v) { next.anisotropy = aniso[v]; }, 0));
-    rows.push_back(Choice("Anti-aliasing", {"Off", "FXAA"}, next.anti_aliasing,
-                          [&next](int v) { next.anti_aliasing = v; }, 0));
+    // Two settings in one row: the game's own is the better one, FXAA costs a fraction of it.
+    Row aa = Choice("Anti-aliasing", {"Off", "FXAA", "Game", "Game + FXAA"}, next.game_anti_aliasing * 2 + next.anti_aliasing,
+                    [&next](int v) {
+                        next.game_anti_aliasing = v / 2;
+                        next.anti_aliasing = v % 2;
+                    },
+                    2);
+    aa.note = "Smooth edges. FXAA is the lighter one, for weaker hardware.";
+    rows.push_back(std::move(aa));
+    Row blur = Toggle("Depth of field", next.depth_of_field != 0, [&next](int v) { next.depth_of_field = v; }, 1);
+    blur.note = "Blurs what the camera does not look at.";
+    rows.push_back(std::move(blur));
+    Row shadows = Choice("Shadows", {"Half size", "Full size"}, next.full_shadows,
+                         [&next](int v) { next.full_shadows = v; }, 1);
+    shadows.note = std::string("Applies when the game restarts.") + RestartNote(host, next);
+    rows.push_back(std::move(shadows));
     AddRestart(host, next, rows);
 }
 
@@ -3860,6 +3939,7 @@ extern "C" void ps4gpu_menu_configure(const Ps4GpuMenuHost* host) {
     g_host.attached = true;
     g_host.settings = host->settings;
     g_host.ps4_pro_at_launch = host->ps4_pro_at_launch;
+    g_host.full_shadows_at_launch = host->full_shadows_at_launch;
     g_host.metal_hud_live = host->metal_hud_live;
     g_host.window_max_height = host->window_max_height;
     g_host.env_mask = host->env_mask;

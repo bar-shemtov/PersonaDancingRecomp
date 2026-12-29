@@ -203,6 +203,7 @@ int main(int argc, char** argv) {
     host.settings.frame_rate_cap = 60;
     host.settings.game_mouse = 1;
     host.settings.sharpness = 8;
+    host.settings.game_anti_aliasing = host.settings.depth_of_field = host.settings.full_shadows = host.full_shadows_at_launch = 1;
     host.settings.menu_look = std::atoi(argv[6]);
     host.render_size_known = 1;
     host.render_width = host.game_render_width = 1920;

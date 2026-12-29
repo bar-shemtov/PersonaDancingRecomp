@@ -121,6 +121,7 @@ so they need no timing, and a failure drops the commands after it.
 | `menus p3 \| p5` | Changes the menus' style as the settings do, without saving it |
 | `touch <x> <y>` | A finger taps there, in the 960x540 of the menus |
 | `tap <button> <ms>` | Presses it three times a second for that long, to read through a conversation |
+| `without <hex bits>` | Leaves effects of the engine out, for measuring: `800` SMAA, `10` depth of field, `2` bloom and tone mapping; `0` draws all again |
 | `sleep <ms>`, `state` | Waits; logs the screens shown and their cursors |
 
 - Songs are 101 and up (P3D) and 201 and up (P5D); [all IDs, modifiers and screen names](game-ids.md). The difficulty is `easy`, `normal` (default), `hard` or

@@ -227,6 +227,10 @@ typedef struct Ps4GpuMenuSettings {
     int sharpness;        /* 0..10, FSR 1 sharpening */
     int anisotropy;       /* 0 = the game's own, 2, 4, 8, 16 */
     int anti_aliasing;    /* 0 = off, 1 = FXAA */
+    /* What the game draws; the host's game code reads these (0 or 1). */
+    int game_anti_aliasing; /* [display] gameAntiAliasing, live */
+    int depth_of_field;   /* [display] depthOfField, live */
+    int full_shadows;     /* [display] fullShadows, next launch */
     int pause_button;     /* [display] pauseButton: 0 = auto (touch screens), 1 = on, 2 = off; live */
     int touch_controls;   /* [display] touchControls (iOS): 0 = auto (no controller), 1 = on, 2 = off; live */
     int button_icons;     /* [display] buttonIcons: 0 = the controller's own, 1 = DualShock 4, 2 = Xbox; live */
@@ -395,6 +399,7 @@ void ps4gpu_menu_set_games(void (*view)(Ps4GpuGamesView *view));
 typedef struct Ps4GpuMenuHost {
     Ps4GpuMenuSettings settings; /* values in effect now */
     int ps4_pro_at_launch;       /* value the running game was given */
+    int full_shadows_at_launch;  /* the same */
     int metal_hud_live;          /* Apple's HUD was enabled at launch, so it can be shown/hidden */
     unsigned env_mask;           /* PS4GPU_MENU_ENV_* fixed by an environment variable at launch */
     const char *env_names[PS4GPU_MENU_ENV_COUNT]; /* per bit index: the variable name (or NULL) */

@@ -51,6 +51,9 @@ static int on_menu_change(const Ps4GpuMenuSettings *s, char *error, size_t error
     MENU_TAKE(sharpness)
     MENU_TAKE(anisotropy)
     MENU_TAKE(anti_aliasing)
+    MENU_TAKE(game_anti_aliasing) // live: read at every frame (games/p3d/p3d_quality.c)
+    MENU_TAKE(depth_of_field)
+    MENU_TAKE(full_shadows)
     MENU_TAKE(pause_button)
     MENU_TAKE(touch_controls)
     MENU_TAKE(button_icons)
@@ -204,12 +207,16 @@ void ps4_settings_menu_attach(void *layer) {
     host.settings.sharpness = e.sharpness;
     host.settings.anisotropy = e.anisotropy;
     host.settings.anti_aliasing = e.anti_aliasing;
+    host.settings.game_anti_aliasing = e.game_anti_aliasing;
+    host.settings.depth_of_field = e.depth_of_field;
+    host.settings.full_shadows = e.full_shadows;
     host.settings.pause_button = e.pause_button;
     host.settings.touch_controls = e.touch_controls;
     host.settings.button_icons = e.button_icons;
     host.settings.menu_look = e.menu_look;
     host.window_max_height = linux_host_window_max_height();
     host.ps4_pro_at_launch = cfg->launch.is_ps4_pro;
+    host.full_shadows_at_launch = cfg->launch.full_shadows;
     host.render_size_known = ps4_render_size_status(&host.game_render_width, &host.game_render_height,
                                                     &host.render_width, &host.render_height);
     host.metal_hud_live = 0; // Apple's Metal HUD does not exist here

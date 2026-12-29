@@ -24,7 +24,8 @@
 
 static Ps4GpuMenuSettings g_settings = {
     .show_fps_counter = 1, .frame_rate_cap = 60, .render_height = 540, .game_mouse = 1,
-    .scaling_filter = 1, .sharpness = 8, .anisotropy = 0, .anti_aliasing = 0, .pause_button = 0,
+    .scaling_filter = 1, .sharpness = 8, .anisotropy = 0, .anti_aliasing = 0,
+    .game_anti_aliasing = 1, .depth_of_field = 1, .full_shadows = 1, .pause_button = 0,
 };
 static int g_open;
 
@@ -137,6 +138,7 @@ int ps4_settings_host_snapshot(Ps4GpuMenuHost *out) {
     memset(out, 0, sizeof(*out));
     out->settings = g_settings;
     out->ps4_pro_at_launch = 0;
+    out->full_shadows_at_launch = 1;
     out->render_size_known = 1;
     out->game_render_width = 1920;
     out->game_render_height = 1080;

@@ -10,11 +10,12 @@ P3D runs its frame loop as fast as its flips are presented, but only part of the
 clock. The song clock, note scroll, judgement and the dancers follow the audio; the main loop's dt follows
 wall time; the menus, the HUD tweens and the judgement pop-ups step once per frame. So:
 
-- `[display] frameRateCap` accepts 30, 60 (default), 120 and 240 (`PS4_FRAME_RATE_CAP` too). 30 and 60
-  behave as before.
-- 120 and 240 apply **only while a song is played**: the present clock runs at the cap while the game's
-  note-input branch ran in the last 250 ms, else at 60 Hz. Menus, movies, pause menu, replays and the
-  result screen stay at 60 and keep their speed.
+- `[display] frameRateCap` accepts 30, 60 (default), 120 and 240 (`PS4_FRAME_RATE_CAP` too).
+- Any other than 60 applies **only while a song is played**: while the notes' clock (P3D 0x189b1f) moved in the
+  last 250 ms. Menus, movies, the pause menu and the result screen stay at 60 and keep their speed. Until
+  2026-12-29 the note-input branch decided it, which View Perfect Play and replays never reach, and 30 applied
+  everywhere, so menus ran at half speed. Counted in P5D, song 101 with View Perfect Play: cap 30 gives 30 frames/s in the
+  song and 60 in its pause menu, cap 120 gives 120 with both clocks even.
 - The guest-visible vblank stays 60 Hz.
 - Above 60 Hz the song's times are made continuous (2026-12-26, see "Smooth motion"). The first version left
   them as the game makes them, in whole 1/60 s steps, and so showed most 3D pictures twice.
@@ -134,6 +135,5 @@ right for the time each frame is shown, but a steady 60 can look calmer.
 - iOS: the iPhone Air stayed at 60 presents per second at cap 120 until a `CADisplayLink`
   `preferredFrameRateRange` request was added (decision 0009, which also covers the GPU lockups seen with
   the Metal HUD and the iPhone's 120 Hz performance).
-- Pause menu during a song falls back to 60 Hz after 250 ms (by design, not probed).
 - The present thread's time-constraint policy keeps the 60 Hz period (computation 8.3 ms); fine in the
   probes, revisit if 240 Hz presents are late.

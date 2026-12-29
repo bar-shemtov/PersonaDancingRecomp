@@ -20,6 +20,20 @@ moving an input from another action. On iPhone and iPad, choose the action in
 **Controller & Buttons**. Keyboard bindings appear with a keyboard connected.
 Mobile groups save imports and DLC under **Saves & DLC**.
 
+## Picture quality
+
+**CONFIG → PORT → Display → Quality** sets several rows at once. Each can also be changed by itself, which shows as **Custom**.
+
+| Quality | Resolution | Anti-aliasing | Depth of field | Shadows | Anisotropic filtering |
+| --- | --- | --- | --- | --- | --- |
+| Low | 720p | FXAA | Off | Half size | Game |
+| Medium | 900p | FXAA | On | Half size | Game |
+| High (default, as on the PS4) | 1080p | Game | On | Full size | Game |
+| Ultra | 2160p | Game | On | Full size | 16× |
+
+Resolution and shadows change when the game restarts, the rest at once. A **frame rate** of 30 halves the work of the GPU
+and saves battery. It applies while a song runs, at its normal speed.
+
 ## Menus of either game
 
 **CONFIG → PORT → System and saves → Menus** chooses whose menus you see, in either game: this game's, Persona 3's
@@ -88,7 +102,7 @@ then per-run overrides. On desktop `PS4_CONFIG_PATH` selects a different file.
 | Section | Keys |
 | --- | --- |
 | `[system]` | `isPS4Pro` (Neo mode), `skipIntro` (both next launch) |
-| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; 120 and 240 apply in songs, 240 has not been tested on a 240 Hz screen), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox), `menuLook` ([whose menus](#menus-of-either-game): auto, p3, p5; from the next main menu) |
+| `[display]` | `showFpsCounter`, `metalHud` (macOS, Apple's Metal HUD, default off), `frameRateCap` (30, 60, 120, 240; applies in songs, menus run at 60; 240 has not been tested on a 240 Hz screen), `renderHeight` (0 or 540 to 2160 step 180, next launch), `fullscreen`, `windowHeight`, `scalingFilter` (0 linear, 1 FSR 1), `sharpness` (0 to 10), `anisotropicFiltering` (0, 2, 4, 8, 16), `antiAliasing` (0 off, 1 FXAA), `gameAntiAliasing` (the game's own, default on), `depthOfField` (default on), `fullShadows` (default on; off: half size, next launch), `pauseButton` (auto, on, off), `touchControls` (iPhone and iPad: auto, on, off), `buttonIcons` (auto, ds4 = PlayStation, xbox), `menuLook` ([whose menus](#menus-of-either-game): auto, p3, p5; from the next main menu) |
 | `[dlc]`, `[saves]` | `folder` (DLC root; save-data root, default `~/Library/Application Support/PS4Recomp/saves`) |
 | `[otherGame]` | `folder`: your folder of the other game, `dlcFolder`: its DLC; [both are added to this game](#songs-of-the-other-game) (next launch) |
 | `[persona4]` | `folder`: your folder of Persona 4: Dancing All Night, `dlcFolder`: its DLC, `japaneseFolder`: a copy with Japanese voices; [more](#persona-4s-songs) (next launch) |
@@ -166,10 +180,10 @@ the finger. Hardware keyboards work on iPad.
 - On an iPhone, songs drop to 45 to 58 fps for a second or two where a scene gets heavier (observed on an iPhone Air).
   Keep the resolution at 1080p: 900p was worse, and 1440p gets the phone hot and then runs at about 46 fps.
 - Neo mode at 2160p runs at 44 to 50 fps on an M1 Pro; 60 fps at 1440p and below.
-- The 30 fps cap halves game speed (the menu labels this).
 - The render resolution cannot change during play (the game builds its layers once at boot;
   restart to apply it). The 4K-to-window downscale is a plain linear blit.
-- Frame caps of 120 and 240 apply during songs only; menus and the HUD step per frame.
+- The frame rate setting applies during songs only; menus step once per frame. Some moving parts of a song's display
+  do too: at 30 they take twice as long, at 120 half.
 - Binding several keyboard keys to one button is confusing in the controls page.
 
 The original feature design (rationale, reference projects, implementation order) is kept in
