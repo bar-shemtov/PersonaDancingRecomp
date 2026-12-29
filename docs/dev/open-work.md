@@ -24,8 +24,8 @@ All lists were measured there and tapped once with P3D as the base game. What is
 
 ## Pictures and poses
 
-- The poses of Persona 4's dancers before a song were looked at in their usual outfits. Other outfits, above all long skirts
-  and wide sleeves, were not.
+- The poses of Persona 4's dancers before a song were looked at in about 60 outfits of the eleven main dancers. The other
+  outfits of the add-on dancers and the swimsuits were not. A strand of Yukiko's hair goes through the front of her maid apron.
 
 ## Persona 4's songs
 

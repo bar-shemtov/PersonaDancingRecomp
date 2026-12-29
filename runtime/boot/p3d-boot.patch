@@ -20541,10 +20541,10 @@ index 0000000..e3ae99f
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_files.c b/pkg/runtime/games/p3d/p3d_persona4_files.c
 new file mode 100644
-index 0000000..7362ac9
+index 0000000..52e9171
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_persona4_files.c
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,363 @@
 +// The names of Persona 4's files, and what is changed in them as they are read.
 +// How the port is put together: p3d_persona4.c.
 +#ifndef _GNU_SOURCE
@@ -20855,8 +20855,16 @@ index 0000000..7362ac9
 +        if (clothes) sscanf(path + end, "_%2u", &outfit);
 +        outfit_rest(id, outfit, &help);
 +        if (!clothes && id == MARGARET) own_pose(pose, &help);
-+        if (!(clothes ? p3d_pose_clothes(ctx->mem_base + data, size, &help) : p3d_pose(ctx->mem_base + data, size, id, pose, &help)))
++        Bytes step = {0};
++        if (clothes && p3d_pose_scarves(&help)) {
++            char name[64];
++            snprintf(name, sizeof name, "dance/player/step/pcs%03u.GAP", id);
++            step = persona4_file(name);
++            help.step = step.data, help.step_size = step.size;
++        }
++        if (!(clothes ? p3d_pose_clothes(ctx->mem_base + data, size, id, pose, &help) : p3d_pose(ctx->mem_base + data, size, id, pose, &help)))
 +            fprintf(stderr, "[persona4] %s keeps its own motion\n", path);
++        free(step.data);
 +        return;
 +    }
 +    if (!strncmp(path, FACES_MARK, sizeof FACES_MARK - 1)) {
@@ -20891,6 +20899,14 @@ index 0000000..7362ac9
 +        n += snprintf(chain + n, sizeof chain - n, " %llx", (unsigned long long)MEM_U64(frame + 8));
 +    const char *file = strrchr(text, '\\');
 +    fprintf(stderr, "[assert] %.60s from%s\n", file ? file + 1 : text, chain);
++}
++
++// Before 0xd5891 `mov rdi, r12`: a dancer's motion (r13) goes on. When it starts again the game lets the hair and the clothes
++// of the outfit fade in from the dancer's step, which for its own dancers has them right as well. Persona 4's steps have only
++// the hair and the clothes of the first outfit: the others' would fly up each time.
++void p3d_hook_motion_again(GuestContext *ctx) {
++    enum { DANCER = 0x10, FADES = 0xb8, OUTFIT = 4, AGAIN = 0x9c }; // the last one in the function's frame: from its start
++    if (MEM_U32(ctx->rbp - AGAIN) && p4_own_dancer(MEM_U32(ctx->r13 + DANCER))) MEM_U8(ctx->r13 + FADES) &= (uint8_t)~OUTFIT;
 +}
 diff --git a/pkg/runtime/games/p3d/p3d_persona4_menus.c b/pkg/runtime/games/p3d/p3d_persona4_menus.c
 new file mode 100644
@@ -26829,10 +26845,10 @@ index 0000000..351f6cd
 +#endif
 diff --git a/pkg/runtime/games/p3d/p3d_pose.c b/pkg/runtime/games/p3d/p3d_pose.c
 new file mode 100644
-index 0000000..6804c9a
+index 0000000..8b4fc65
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_pose.c
-@@ -0,0 +1,619 @@
+@@ -0,0 +1,653 @@
 +// Poses for Persona 4's dancers while they wait (p3d_pose.h).
 +//
 +// A motion, all numbers with the high byte first: a head of 16 bytes, "GFS0" at its start; a part of {version, 0x100fd, size,
@@ -27301,7 +27317,27 @@ index 0000000..6804c9a
 +        if (t->letters > 1 && t->letters - 1 == strlen(kShares[i].name) && !memcmp(kShares[i].name, t->name + 1, t->letters - 1)) return 1;
 +    return 0;
 +}
-+static void calm(uint8_t *data, const Motion *m, const P3dPoseHelp *help) {
++// Scarves on the forearms (Rise's Arabian Armor) hang down however the arm is held, and to the side the forearm points to, or
++// to the elbow's when the hand is up. In the model the arms are down a little, by the turn of the shoulder there.
++static const Turn *rest_of(const P3dPoseHelp *help, const char *name) {
++    for (int k = 0; help && k < help->rests; k++)
++        if (!strcmp(help->rest[k].name, name)) return (const Turn *)help->rest[k].turn;
++    return NULL;
++}
++int p3d_pose_scarves(const P3dPoseHelp *help) { return rest_of(help, "R_armsc_02") != NULL; }
++static int scarf(const Track *t, const Turn *forearm, const P3dPoseHelp *help, Turn *hangs) {
++    const int right = named(t, "R_armsc_02");
++    const Turn *shoulder = rest_of(help, right ? "R_shoulder" : "L_shoulder");
++    if (!forearm || !shoulder || (!right && !named(t, "L_armsc_02"))) return 0;
++    const Turn arm_turn = forearm[!right];
++    const Place out = {right ? -1 : 1, 0, 0}, along = turned(arm_turn, out);
++    const Place side = times((Place){along.x, 0, along.z}, along.y > .3f ? -1 : 1);
++    const Turn aside = length(side) > .05f ? onto(out, unit(side)) : (Turn){0, 0, 0, 1};
++    *hangs = whole(both(back(arm_turn), both(aside, *shoulder)));
++    return 1;
++}
++// forearm: how the right and the left one are turned in the world, or NULL.
++static void calm(uint8_t *data, const Motion *m, const P3dPoseHelp *help, const Turn *forearm) {
 +    const float sway = .06f, most = 1.5f, seconds = 3.4f; // of the largest swing; degrees; for one sway
 +    for (int i = 0; i < m->count; i++) {
 +        const Track *t = &m->track[i];
@@ -27323,6 +27359,7 @@ index 0000000..6804c9a
 +        Turn hangs = mean;
 +        for (int k = 0; help && k < help->rests; k++)
 +            if (named(t, help->rest[k].name)) { memcpy(&hangs, help->rest[k].turn, sizeof hangs); break; }
++        scarf(t, forearm, help, &hangs);
 +        const float swing = lower(most, sway * asinf(lower(1, length(way))) * 360 / (float)M_PI) * (float)M_PI / 360;
 +        const char last = t->name[t->letters - 1];
 +        const float late = last >= '0' && last <= '9' ? .7f * (float)(last - '0') : 0, sways = fmaxf(1, roundf(m->seconds / seconds));
@@ -27332,14 +27369,6 @@ index 0000000..6804c9a
 +            write_key(data, t, k, both(whole(hangs), (Turn){by.x, by.y, by.z, cosf(angle)}), NULL, (Place){1, 1, 1});
 +        }
 +    }
-+}
-+
-+int p3d_pose_clothes(uint8_t *motion, size_t size, const P3dPoseHelp *help) {
-+    Motion *m = calloc(1, sizeof *m);
-+    const int ok = m && read_motion(m, motion, size);
-+    if (ok) calm(motion, m, help), rest_face(motion, m);
-+    free(m);
-+    return ok;
 +}
 +
 +// Reads a motion and learns the skeleton from it. Returns 0 without all the bones a pose needs.
@@ -27401,21 +27430,21 @@ index 0000000..6804c9a
 +    *root = (Place){now.x - was.x - mine.x, lowest + w->toes - lower(here[R_TOE].at.y, here[L_TOE].at.y), now.z - was.z - mine.z};
 +}
 +
-+int p3d_pose(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help) {
++static int pose(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help, Turn forearm[2]) {
 +    Work *w = calloc(2, sizeof *w);
 +    if (!w || dancer >= P3D_POSED || p3d_poses[dancer][0].height <= 0 || !prepare(w, motion, size)) { free(w); return 0; }
 +    const Work *from = help && help->own && prepare(w + 1, help->own, help->own_size) ? w + 1 : NULL;
 +
 +    const float rate = 30;
 +    const int frames = (int)lower((float)lrintf(w->motion.seconds * rate) + 1, FRAMES);
-+    const P3dPose *pose = &p3d_poses[dancer][choice % P3D_POSES];
++    const P3dPose *one = &p3d_poses[dancer][choice % P3D_POSES];
 +    Place most = {1, 1, 1};
 +    for (int i = 0; i < frames; i++) {
 +        const float part = (float)i / (float)(frames > 1 ? frames - 1 : 1);
 +        if (from) { // as often as it fits
 +            const float times_over = fmaxf(1, roundf(w->motion.seconds / from->motion.seconds)) * part;
 +            follow(w, from, times_over - floorf(times_over), w->frame[i].turn, &w->frame[i].root);
-+        } else pose_at(w, pose, part, w->frame[i].turn, &w->frame[i].root);
++        } else pose_at(w, one, part, w->frame[i].turn, &w->frame[i].root);
 +        w->frame[i].turn[ROOT] = both(back(w->below), w->frame[i].turn[ROOT]);
 +        w->frame[i].root = turned(back(w->below), w->frame[i].root);
 +        const Place r = w->frame[i].root;
@@ -27447,17 +27476,38 @@ index 0000000..6804c9a
 +            }
 +        }
 +    }
-+    calm(motion, &w->motion, help);
++    Stand own[BONES];
++    place(w, w->frame[0].turn, w->frame[0].root, own);
++    forearm[0] = both(own[R_ELBOW].turn, back(w->axes[R_ELBOW])), forearm[1] = both(own[L_ELBOW].turn, back(w->axes[L_ELBOW]));
++    calm(motion, &w->motion, help, forearm);
 +    rest_face(motion, &w->motion);
 +    free(w);
 +    return 1;
 +}
++
++int p3d_pose(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help) {
++    Turn forearm[2];
++    return pose(motion, size, dancer, choice, help, forearm);
++}
++
++int p3d_pose_clothes(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help) {
++    Turn forearm[2];
++    uint8_t *step = help && help->step ? malloc(help->step_size) : NULL;
++    if (step) memcpy(step, help->step, help->step_size);
++    const int held = step && pose(step, help->step_size, dancer, choice, help, forearm);
++    free(step);
++    Motion *m = calloc(1, sizeof *m);
++    const int ok = m && read_motion(m, motion, size);
++    if (ok) calm(motion, m, help, held ? forearm : NULL), rest_face(motion, m);
++    free(m);
++    return ok;
++}
 diff --git a/pkg/runtime/games/p3d/p3d_pose.h b/pkg/runtime/games/p3d/p3d_pose.h
 new file mode 100644
-index 0000000..6e7e041
+index 0000000..a76d1cc
 --- /dev/null
 +++ b/pkg/runtime/games/p3d/p3d_pose.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,21 @@
 +// Poses for Persona 4's dancers while they wait for a song to start.
 +#pragma once
 +#include <stddef.h>
@@ -27468,8 +27518,9 @@ index 0000000..6e7e041
 +int p3d_pose_rest(const uint8_t *model, size_t size, P3dRest *to, int most); // from a .GMD file; returns how many
 +
 +// What a pose is made with; all may be missing. "own" is a motion of the same person in Persona 3 or 5, which they follow
-+// instead of our pose.
-+typedef struct { const uint8_t *own; size_t own_size; const P3dRest *rest; int rests; } P3dPoseHelp;
++// instead of our pose. "step" is for the motion of an outfit with scarves on the arms (p3d_pose_scarves): the dancer's step.
++typedef struct { const uint8_t *own; size_t own_size; const P3dRest *rest; int rests; const uint8_t *step; size_t step_size; } P3dPoseHelp;
++int p3d_pose_scarves(const P3dPoseHelp *help);
 +
 +// Changes a motion of a Persona 4 dancer (their step, a .GAP file as it was loaded) in place: they hold one of their poses
 +// and breathe. The face is at rest and blinks, the hair and the clothes hang and sway a little. Returns 0 and changes
@@ -27477,7 +27528,7 @@ index 0000000..6e7e041
 +int p3d_pose(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help);
 +
 +// The same for the motion of an outfit, which is a file of its own: only the clothes and the face.
-+int p3d_pose_clothes(uint8_t *motion, size_t size, const P3dPoseHelp *help);
++int p3d_pose_clothes(uint8_t *motion, size_t size, unsigned dancer, unsigned choice, const P3dPoseHelp *help);
 diff --git a/pkg/runtime/games/p3d/p3d_pose_data.c b/pkg/runtime/games/p3d/p3d_pose_data.c
 new file mode 100644
 index 0000000..1827467
